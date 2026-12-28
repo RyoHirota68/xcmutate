@@ -675,22 +675,42 @@ final class MutantExecutor: @unchecked Sendable {
     /// the baseline's; the suites run first, in the process of the one unit that holds them all (`firstSuitesUnit`).
     /// Neither with `--launch-directly` (`UnitFirstFailure`).
     func stopsAtFirstFailure(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?), mutant: Mutant, provisional: Bool) -> Bool {
-        guard inputs.runner == nil, inputs.config.stopAtFirstFailure, let setup = inputs.shared else { return false }
+        firstFailureRefusal(planned: planned, mutant: mutant, provisional: provisional) == nil
+    }
+
+    /// Why a run of `mutant` alone does not stop at its first failing test (`stopsAtFirstFailure`), as a key of
+    /// `durations.breakdown.firstFailureSkipped`, or nil when it does. `FirstFailureSkip.narrowed`: a run against
+    /// narrowed tests other than the suites run first, for which neither path is meant.
+    private func firstFailureRefusal(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?), mutant: Mutant,
+                                     provisional: Bool) -> String? {
+        typealias Skip = FirstFailureSkip
+        guard Self.mayStopAtFirstFailure(selected: planned.selected, firstSuites: firstSuites(of: mutant.id)?.suites) else { return Skip.narrowed }
+        guard inputs.runner == nil else { return Skip.runner }
+        guard inputs.config.stopAtFirstFailure else { return Skip.disabled }
+        guard let setup = inputs.shared else { return Skip.noSharedProcess }
         if setup.units.count == 1 {
-            guard planned.selected == nil || planned.selected == firstSuites(of: mutant.id)?.suites,
-                  !provisional || (directOnly && !inputs.sharedDestination) else { return false }
+            guard !provisional || (directOnly && !inputs.sharedDestination) else { return Skip.provisional }
         } else {
-            guard !provisional, !directOnly else { return false }
+            guard !provisional else { return Skip.provisional }
+            guard !directOnly else { return Skip.launchDirectlyUnits }
             if planned.selected == nil {
-                guard unitCounts(planned: planned) != nil else { return false }
+                if let refusal = Self.unitCountsRefusal(setup, known: locked { unitTests }, total: planned.evidence.testCount) {
+                    return refusal
+                }
             } else {
-                guard firstSuitesUnit(planned: planned, mutant: mutant) != nil else { return false }
+                guard let selector = inputs.selector, let selected = planned.selected else { return Skip.suitesUnknown }
+                if let refusal = Self.unitHolding(selected, setup: setup, known: locked { unitTests }, expectedTests: planned.evidence.testCount,
+                                                  testCount: { selector.testCount(of: $0) }).refusal {
+                    return refusal
+                }
             }
         }
         return locked {
-            guard sharedUnusable == nil, !schedule.isRechecking(mutant.id), !schedule.isConfirmingAgainstAll(mutant.id) else { return false }
+            if sharedUnusable != nil { return Skip.sharedUnusable }
+            if schedule.isRechecking(mutant.id) { return Skip.recheck }
+            if schedule.isConfirmingAgainstAll(mutant.id) { return Skip.confirmation }
             // --launch-directly: only in a process started by the tool, while that works on this run's destination
-            if directOnly, directUnusable != nil { return false }
+            if directOnly, directUnusable != nil { return Skip.directUnusable }
             if setup.units.contains(where: \.target.randomOrder) {
                 if !randomOrderNoted {
                     randomOrderNoted = true
@@ -698,12 +718,66 @@ final class MutantExecutor: @unchecked Sendable {
                     progress(message)
                     warnings.append(RunWarning(kind: "randomTestOrder", message: message))
                 }
-                return false
+                return Skip.randomOrder
             }
-            return true
+            return nil
         }
     }
     private var randomOrderNoted = false
+
+    /// Whether a run of a mutant alone against `selected` is one that may stop at its first failing test: against all
+    /// selected tests (nil), or against the suites run first for it (`firstSuites`), not against other narrowed tests.
+    static func mayStopAtFirstFailure(selected: [String]?, firstSuites: [String]?) -> Bool {
+        selected == nil || selected == firstSuites
+    }
+
+    /// The keys of `durations.breakdown.firstFailureSkipped`: why a mutant run alone against all selected tests, or
+    /// against the suites run first, was not stopped at its first failing test (#565).
+    enum FirstFailureSkip {
+        /// Not counted: a run against narrowed tests, for which neither path is meant.
+        static let narrowed = "narrowed"
+        /// Choices of the run: a stand-in for `xcodebuild` (the tool's own tests; `--runner swiftpm` runs without
+        /// shared processes, `noSharedProcess`), `--no-stop-at-first-failure`, no shared processes.
+        static let runner = "runner"
+        static let disabled = "disabled"
+        static let noSharedProcess = "noSharedProcess"
+        /// A provisional run (while workers run side by side), with several units or without its own simulator.
+        static let provisional = "provisional"
+        /// `--launch-directly` with several units.
+        static let launchDirectlyUnits = "launchDirectlyUnits"
+        /// Several units, against the whole selection (`unitCounts`).
+        static let configurations = "configurations"
+        static let unitOrder = "unitOrder"
+        static let unitsNotCounted = "unitsNotCounted"
+        static let unitCountsDisagree = "unitCountsDisagree"
+        /// Several units, the suites run first (`unitHoldingAll`).
+        static let suitesUnknown = "suitesUnknown"
+        static let suitesInSeveralUnits = "suitesInSeveralUnits"
+        static let suitesInNoUnit = "suitesInNoUnit"
+        static let unitNotCounted = "unitNotCounted"
+        static let suitesTestCount = "suitesTestCount"
+        /// The state of the run or of the mutant.
+        static let sharedUnusable = "sharedUnusable"
+        static let recheck = "recheck"
+        static let confirmation = "confirmation"
+        static let directUnusable = "directUnusable"
+        static let directLaunchFailed = "directLaunchFailed"
+        /// The run went to the driver, which gave no answer: it was made again under `xcodebuild`, to the end.
+        static let noAnswer = "noAnswer"
+        static let randomOrder = "randomOrder"
+    }
+
+    /// Mutant id → why the run alone that gave it its result, against all selected tests (or the suites run first),
+    /// was not stopped at its first failing test. A mutant whose result came from a run stopped there, from a run of
+    /// narrowed tests, from a shared process or from a new process started by the tool is not in it.
+    private var firstFailureSkips: [Int: String] = [:]
+    /// Mutant id → the decision of its run alone under way (nil: stopped at the first failure), until that run gives
+    /// it its result (`settleResult`).
+    private var firstFailurePending: [Int: String?] = [:]
+    /// `firstFailureSkips` by reason, for `durations.breakdown.firstFailureSkipped`.
+    var firstFailureSkipped: [String: Int] {
+        locked { firstFailureSkips.values.reduce(into: [:]) { $0[$1, default: 0] += 1 } }
+    }
 
     /// The number of tests of each unit, in the order the units run, for a run of all selected tests one unit after
     /// another: nil unless there are several units of a single configuration, every unit's count is known from a run
@@ -736,14 +810,22 @@ final class MutantExecutor: @unchecked Sendable {
     /// them under `xcodebuild` with `-only-testing`.
     static func unitHoldingAll(_ selected: [String], setup: SharedProcess.Setup, known: [Int: Int], expectedTests: Int,
                                testCount: ([String]) -> Int?) -> UnitHolding? {
-        guard setup.configurations.count == 1 else { return nil }
+        unitHolding(selected, setup: setup, known: known, expectedTests: expectedTests, testCount: testCount).holding
+    }
+
+    /// `unitHoldingAll`, or why there is none (a key of `FirstFailureSkip`).
+    static func unitHolding(_ selected: [String], setup: SharedProcess.Setup, known: [Int: Int], expectedTests: Int,
+                            testCount: ([String]) -> Int?) -> (holding: UnitHolding?, refusal: String?) {
+        guard setup.configurations.count == 1 else { return (nil, FirstFailureSkip.configurations) }
         for (unit, target) in setup.units.map(\.target.blueprintName).enumerated() {
             let prefix = target + "/"
             guard selected.contains(where: { $0.hasPrefix(prefix) }) else { continue }
-            guard selected.allSatisfy({ $0.hasPrefix(prefix) }), known[unit] != nil, testCount(selected) == expectedTests else { return nil }
-            return UnitHolding(unit: unit, only: selected.map { String($0.dropFirst(prefix.count)) })
+            guard selected.allSatisfy({ $0.hasPrefix(prefix) }) else { return (nil, FirstFailureSkip.suitesInSeveralUnits) }
+            guard known[unit] != nil else { return (nil, FirstFailureSkip.unitNotCounted) }
+            guard testCount(selected) == expectedTests else { return (nil, FirstFailureSkip.suitesTestCount) }
+            return (UnitHolding(unit: unit, only: selected.map { String($0.dropFirst(prefix.count)) }), nil)
         }
-        return nil
+        return (nil, FirstFailureSkip.suitesInNoUnit)
     }
 
     /// The counts of `unitCounts` from the counts known so far (`unitTests`), without the lock. Only for units taken
@@ -751,10 +833,18 @@ final class MutantExecutor: @unchecked Sendable {
     /// the file's and so the order in which `xcodebuild` runs them; an older file lists its targets as the keys of a
     /// dictionary, and their order is the tool's own.
     static func unitCounts(_ setup: SharedProcess.Setup, known: [Int: Int], total: Int) -> [Int]? {
-        guard setup.units.count > 1, setup.configurations.count == 1, setup.units.allSatisfy({ $0.target.configurationName != nil }) else { return nil }
+        guard setup.units.count > 1, unitCountsRefusal(setup, known: known, total: total) == nil else { return nil }
+        return setup.units.indices.compactMap { known[$0] }
+    }
+
+    /// Why `unitCounts` has no counts for several units (a key of `FirstFailureSkip`), or nil when it has them.
+    static func unitCountsRefusal(_ setup: SharedProcess.Setup, known: [Int: Int], total: Int) -> String? {
+        guard setup.configurations.count == 1 else { return FirstFailureSkip.configurations }
+        guard setup.units.allSatisfy({ $0.target.configurationName != nil }) else { return FirstFailureSkip.unitOrder }
         let counts = setup.units.indices.compactMap { known[$0] }
-        guard counts.count == setup.units.count, setup.countsAgree(known), counts.reduce(0, +) == total else { return nil }
-        return counts
+        guard counts.count == setup.units.count else { return FirstFailureSkip.unitsNotCounted }
+        guard setup.countsAgree(known), counts.reduce(0, +) == total else { return FirstFailureSkip.unitCountsDisagree }
+        return nil
     }
 
     /// One run of `mutant` against all selected tests by the driver, with the mutant on from the start, stopped at the
@@ -1229,6 +1319,13 @@ final class MutantExecutor: @unchecked Sendable {
         mutantWarnings[mutant.id] = nil
         store(mutant, record)
         ledger.settled(mutant.id, via: settlement)
+        // Why a result from a run alone did not come from a run stopped at its first failing test (#565)
+        let decided = firstFailurePending.removeValue(forKey: mutant.id)
+        if case .alone = settlement, let decided, let reason = decided, reason != FirstFailureSkip.narrowed {
+            firstFailureSkips[mutant.id] = reason
+        } else {
+            firstFailureSkips[mutant.id] = nil
+        }
         report(mutant, status, seconds: duration, how: how, plain: plain)
     }
 
@@ -1316,6 +1413,7 @@ final class MutantExecutor: @unchecked Sendable {
         guard let result = results.removeValue(forKey: mutant.id) else { return }
         executedCount -= 1
         ledger.unsettled(mutant.id)
+        firstFailureSkips[mutant.id] = nil
         if inputs.selector != nil {
             if result.selectedTests == nil {
                 unnarrowedCount -= 1
@@ -2834,7 +2932,8 @@ final class MutantExecutor: @unchecked Sendable {
         }
         // A run of all selected tests goes to the driver and stops at its first failing test, as long as the driver
         // gives an answer (a pass of every test, or failing tests); anything else is run under xcodebuild as before
-        var stopEarly = stopsAtFirstFailure(planned: planned, mutant: mutant, provisional: provisional)
+        var refusal = firstFailureRefusal(planned: planned, mutant: mutant, provisional: provisional)
+        var stopEarly = refusal == nil
         // --launch-directly: no verdict comes from a process started by the tool before such a process has run the
         // tests without mutants on this destination, all passing and as many as the baseline (once per run)
         if stopEarly, directOnly {
@@ -2843,7 +2942,11 @@ final class MutantExecutor: @unchecked Sendable {
                 locked { schedule.leavePending(mutant) }
                 return
             }
+            if !stopEarly { refusal = FirstFailureSkip.directLaunchFailed }
         }
+        // Why it was not stopped at its first failing test, for the report (#565): counted when this run gives the
+        // mutant its result (`settleResult`), not when it is set back or left pending
+        locked { firstFailurePending[mutant.id] = .some(refusal) }
         /// Runs the mutant until it has a result that is not a RunnerError (twice at most). False: stop here.
         func observe() throws -> Bool {
             var tries = 0
@@ -2862,6 +2965,9 @@ final class MutantExecutor: @unchecked Sendable {
                     early = try runToFirstFailure(mutant, worker: worker, planned: planned, attempt: attempt, lost: &lost, noResult: &noResult)
                     if early == nil {
                         stopEarly = false
+                        // The driver gave no answer (a crash, a hang, a launch that failed, another count): the run
+                        // goes to xcodebuild, to the end (#565)
+                        if !runStop.isStopped { locked { firstFailurePending[mutant.id] = .some(FirstFailureSkip.noAnswer) } }
                         // Interrupted, or the time limit was reached: nothing more runs for this mutant
                         if runStop.isStopped {
                             locked { schedule.leavePending(mutant) }

@@ -860,6 +860,7 @@ public final class RunSession {
                 firstRunDetected: executor.firstRunCount > 0 ? executor.firstRunDetected : nil,
                 unitLaunchesSkipped: executor.unitLaunchesSkipped > 0 ? executor.unitLaunchesSkipped : nil,
                 unitFallbacks: executor.unitFallbacks.isEmpty ? nil : executor.unitFallbacks,
+                firstFailureSkipped: executor.firstFailureSkipped.isEmpty ? nil : executor.firstFailureSkipped,
                 ownTestsSeconds: b.ownTestsSeconds, ownTestsMutants: b.ownTestsMutants, recheckSeconds: b.recheckSeconds, recheckMutants: b.recheckMutants,
                 controlSeconds: executor.controlSeconds, finalBaselineSeconds: durations.finalBaselineSeconds, lostProcesses: b.lostProcesses,
                 otherSeconds: 0, totalSeconds: 0), phaseSeconds: phase, parallel: executor.parallelSpan.map { span in

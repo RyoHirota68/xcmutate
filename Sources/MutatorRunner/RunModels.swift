@@ -184,6 +184,19 @@ public struct RunDurations: Codable, Sendable {
         /// `not activated`). (Absent when there were none, and from reports of earlier versions.)
         public var unitLaunchesSkipped: Int? = nil
         public var unitFallbacks: [String: Int]? = nil
+        /// Mutants whose result came from a run by itself (in a process of its own: under `xcodebuild` or the tool's
+        /// driver) against all selected tests (also a recheck, a confirmation against all tests), or against the suites
+        /// run first, that was not stopped at its first failing test, by the reason the run gave. Not counted: results
+        /// from shared processes, from a new process started by the tool (`--launch-directly`), from narrowed tests
+        /// (`MutantExecutor.FirstFailureSkip`): choices of the run (`runner`, only in the tool's own tests; `disabled`,
+        /// `noSharedProcess`), `provisional`, `launchDirectlyUnits`, with several units against
+        /// the whole selection (`configurations`, `unitOrder`, `unitsNotCounted`, `unitCountsDisagree`) or the suites
+        /// run first (`configurations`, `suitesUnknown`, `suitesInSeveralUnits`, `suitesInNoUnit`, `unitNotCounted`,
+        /// `suitesTestCount`), and the state of the run or the mutant (`sharedUnusable`, `recheck`, `confirmation`,
+        /// `directUnusable`, `directLaunchFailed`, `randomOrder`), and `noAnswer` (the driver gave no answer, and the run
+        /// was made again under `xcodebuild`). It only reports decisions; verdicts do not depend on
+        /// it (#565). (Absent when there were none, and from reports of earlier versions.)
+        public var firstFailureSkipped: [String: Int]? = nil
         /// Runs of a mutant by itself against its own narrowed tests (after a crash or a hang of a shared process,
         /// for a confirmation, or without shared processes), also those followed by a recheck or a deferral.
         public var ownTestsSeconds: Double
@@ -253,6 +266,17 @@ public struct RunDurations: Codable, Sendable {
             return words.map { "; " + $0 }.joined()
         }
 
+        /// Why mutants run alone against all tests (also rechecks, confirmations and the suites run first) were not
+        /// stopped at their first failing test, for `line`, whatever the time of those runs; the run's own choices (the
+        /// tool's stand-in runner, the option, no shared processes) need no explaining. Empty when there is nothing to say.
+        var firstFailureNote: String {
+            let skipped = (firstFailureSkipped ?? [:]).filter { !["runner", "disabled", "noSharedProcess"].contains($0.key) && $0.value > 0 }
+            guard !skipped.isEmpty else { return "" }
+            let total = skipped.values.reduce(0, +)
+            let reasons = skipped.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { "\($0.value) \($0.key)" }
+            return "\(total) mutant\(total == 1 ? "" : "s") run alone not stopped at the first failing test (\(reasons.joined(separator: ", ")))"
+        }
+
         /// The breakdown in one line, the largest parts first; parts of no time are left out.
         public var line: String {
             func time(_ seconds: Double) -> String {
@@ -277,7 +301,9 @@ public struct RunDurations: Codable, Sendable {
             parts.sort { $0.0 > $1.0 }
             if otherSeconds >= 0.5 { parts.append((otherSeconds, "the rest \(time(otherSeconds)) (mutants in shared processes, starting processes)")) }
             let perWorker = workers.map { " (\($0) workers side by side: their time is divided among them)" } ?? ""
+            let note = firstFailureNote
             return "time of the mutant phase and the final baseline \(time(totalSeconds))\(perWorker): " + parts.map(\.1).joined(separator: "; ")
+                + (note.isEmpty ? "" : "; " + note)
         }
     }
 

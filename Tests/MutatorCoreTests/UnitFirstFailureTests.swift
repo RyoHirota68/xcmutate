@@ -90,6 +90,76 @@ import Testing
         #expect(MutantExecutor.unitCounts(older, known: [0: 4, 1: 3], total: 7) == nil)
     }
 
+    /// Why several units do not run one after another, or the suites run first not in their unit: each condition of
+    /// `unitCounts` and `unitHoldingAll` has a key of its own in `durations.breakdown.firstFailureSkipped` (#565).
+    @Test func eachConditionThatKeepsAMutantFromTheStopAtTheFirstFailureHasItsOwnReason() {
+        typealias Units = UnitsAndDirectLaunchTests
+        typealias Skip = MutantExecutor.FirstFailureSkip
+        let two = Units.setup([Units.target("A", configuration: "Default"), Units.target("B", configuration: "Default")], expectedTests: 7)
+        #expect(MutantExecutor.unitCountsRefusal(two, known: [0: 4, 1: 3], total: 7) == nil)
+        #expect(MutantExecutor.unitCountsRefusal(two, known: [0: 4], total: 7) == Skip.unitsNotCounted)
+        #expect(MutantExecutor.unitCountsRefusal(two, known: [0: 4, 1: 2], total: 7) == Skip.unitCountsDisagree)
+        #expect(MutantExecutor.unitCountsRefusal(two, known: [0: 4, 1: 3], total: 8) == Skip.unitCountsDisagree)
+        let configurations = Units.setup([Units.target("A", configuration: "ja"), Units.target("B", configuration: "ja"),
+                                          Units.target("A", configuration: "en"), Units.target("B", configuration: "en")], expectedTests: 7)
+        #expect(MutantExecutor.unitCountsRefusal(configurations, known: [0: 4, 1: 3, 2: 4, 3: 3], total: 7) == Skip.configurations)
+        let older = Units.setup([Units.target("A", configuration: nil), Units.target("B", configuration: nil)], expectedTests: 7)
+        #expect(MutantExecutor.unitCountsRefusal(older, known: [0: 4, 1: 3], total: 7) == Skip.unitOrder)
+
+        let counts = ["A/SlowTests": 5, "B/FareTests": 1]
+        func refusal(_ selected: [String], setup: SharedProcess.Setup? = nil, known: [Int: Int] = [0: 6, 1: 3], expected: Int) -> String? {
+            let holding = MutantExecutor.unitHolding(selected, setup: setup ?? two, known: known, expectedTests: expected,
+                                                     testCount: { ids in ids.reduce(0) { $0 + (counts[$1] ?? 0) } })
+            // Exactly one of the two
+            #expect((holding.holding == nil) == (holding.refusal != nil))
+            return holding.refusal
+        }
+        #expect(refusal(["B/FareTests"], expected: 1) == nil)
+        #expect(refusal(["A/SlowTests", "B/FareTests"], expected: 6) == Skip.suitesInSeveralUnits)
+        #expect(refusal(["B/FareTests"], known: [0: 6], expected: 1) == Skip.unitNotCounted)
+        #expect(refusal(["B/FareTests"], expected: 2) == Skip.suitesTestCount)
+        #expect(refusal(["Other/FareTests"], expected: 0) == Skip.suitesInNoUnit)
+        #expect(refusal(["B/FareTests"], setup: configurations, known: [0: 6, 1: 3, 2: 6, 3: 3], expected: 1) == Skip.configurations)
+
+        // Which runs may stop at their first failure at all: against every test, or against the suites run first;
+        // a run of other narrowed tests is not counted
+        #expect(MutantExecutor.mayStopAtFirstFailure(selected: nil, firstSuites: nil))
+        #expect(MutantExecutor.mayStopAtFirstFailure(selected: nil, firstSuites: ["B/FareTests"]))
+        #expect(MutantExecutor.mayStopAtFirstFailure(selected: ["B/FareTests"], firstSuites: ["B/FareTests"]))
+        #expect(!MutantExecutor.mayStopAtFirstFailure(selected: ["B/FareTests"], firstSuites: nil))
+        #expect(!MutantExecutor.mayStopAtFirstFailure(selected: ["B/FareTests"], firstSuites: ["A/SlowTests"]))
+    }
+
+    /// The line of the breakdown says why mutants were not stopped at their first failing test, the most frequent
+    /// reason first, without the run's own choices (another runner, the option, no shared processes) (#565).
+    @Test func theBreakdownSaysWhyMutantsWereNotStoppedAtTheFirstFailure() {
+        var breakdown = RunDurations.Breakdown(startupRunSeconds: 0, startupRunProcesses: 0, wholeSelectionSeconds: 30, wholeSelectionMutants: 3,
+                                               wholeSelectionReasons: [:], ownTestsSeconds: 0, ownTestsMutants: 0,
+                                               recheckSeconds: 0, recheckMutants: 0, controlSeconds: 0, finalBaselineSeconds: 0, lostProcesses: 0,
+                                               otherSeconds: 0, totalSeconds: 30)
+        breakdown.firstFailureSkipped = ["unitsNotCounted": 7, "provisional": 3, "recheck": 3]
+        #expect(breakdown.firstFailureNote == "13 mutants run alone not stopped at the first failing test (7 unitsNotCounted, 3 provisional, 3 recheck)")
+        #expect(breakdown.line.hasSuffix("; 13 mutants run alone not stopped at the first failing test (7 unitsNotCounted, 3 provisional, 3 recheck)"))
+        #expect(breakdown.unitNote == "")
+        // Also when the runs against all tests took no time of their own (only rechecks, their time elsewhere)
+        breakdown.wholeSelectionSeconds = 0
+        breakdown.firstFailureSkipped = ["recheck": 40]
+        #expect(breakdown.line.hasSuffix("; 40 mutants run alone not stopped at the first failing test (40 recheck)"), "\(breakdown.line)")
+        breakdown.firstFailureSkipped = ["runner": 4, "noAnswer": 1, "recheck": 0]
+        #expect(breakdown.firstFailureNote == "1 mutant run alone not stopped at the first failing test (1 noAnswer)")
+        // A reason with no mutant says nothing, and nothing is said when every reason has none
+        breakdown.firstFailureSkipped = ["recheck": 0]
+        #expect(breakdown.firstFailureNote == "")
+        breakdown.firstFailureSkipped = ["runner": 4, "disabled": 1, "noSharedProcess": 2]
+        #expect(breakdown.firstFailureNote == "")
+        #expect(!breakdown.line.contains("not stopped at the first failing test"))
+        // In the JSON report, all of them; absent when there were none
+        let encoded = String(decoding: try! JSONEncoder().encode(breakdown), as: UTF8.self)
+        #expect(encoded.contains("\"firstFailureSkipped\""))
+        breakdown.firstFailureSkipped = nil
+        #expect(!String(decoding: try! JSONEncoder().encode(breakdown), as: UTF8.self).contains("firstFailureSkipped"))
+    }
+
     @Test func theBreakdownSaysWhatTheRunsOneTargetAfterAnotherSavedAndWhereTheyFellBack() {
         var breakdown = RunDurations.Breakdown(startupRunSeconds: 0, startupRunProcesses: 0, wholeSelectionSeconds: 30, wholeSelectionMutants: 3,
                                                wholeSelectionReasons: [:], wholeSelectionStopped: 2, ownTestsSeconds: 0, ownTestsMutants: 0,
