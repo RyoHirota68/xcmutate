@@ -105,13 +105,12 @@ import Testing
     /// A stand-in for scripts/verify-regressions.sh that fails for the fixture `Middle`.
     static func fakeVerify(in directory: URL) throws -> URL {
         let fake = directory.appendingPathComponent("verify.sh")
-        try """
+        try writeExecutable("""
         #!/bin/sh
         echo "running $1"
         [ "$1" = Middle ] && { echo "Middle (shared-process): FAILED: exit status 1, expected 0"; exit 1; }
         echo "all regression checks passed"
-        """.write(to: fake, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        """, to: fake)
         return fake
     }
 
@@ -142,8 +141,7 @@ import Testing
     @Test func goesOnAfterOutputThatIsNotUTF8OrACheckThatCannotStart() throws {
         try withTemporaryDirectory { directory in
             let fake = directory.appendingPathComponent("verify.sh")
-            try "#!/bin/sh\nprintf 'caf\\351 \\377\\n'\n[ \"$1\" = Bad ] && exit 3\necho done\n".write(to: fake, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+            try writeExecutable("#!/bin/sh\nprintf 'caf\\351 \\377\\n'\n[ \"$1\" = Bad ] && exit 3\necho done\n", to: fake)
             let logs = directory.appendingPathComponent("logs"), file = directory.appendingPathComponent("results.json")
             let result = try Self.run(["run", "--results", file.path, "--logs", logs.path, "Bad", "Good"],
                                       environment: ["REGRESSION_VERIFY": fake.path])
