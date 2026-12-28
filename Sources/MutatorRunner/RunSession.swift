@@ -444,88 +444,18 @@ public final class RunSession {
         }
 
         // Record (journal): start anew, or continue from the previous run with --resume
-        // One reading of the repository for the fingerprint and for what it says changed
-        let (fingerprint, fingerprintComponents) = RunFingerprint.snapshot(copyRoot: layout.copyRoot, parts: fingerprintParts(selected), ignoring: config.fingerprintIgnoredPaths, interruptedBy: stop)
-        if config.resume {
-            guard journal.load(), let header = journal.header else {
-                throw RunError.stage("resume", "no journal of an earlier run in \(journal.url.path); run without --resume", log: nil)
-            }
-            guard header.fingerprint == fingerprint else {
-                let changed = RunFingerprint.differences(earlier: header.components, now: fingerprintComponents).map { "What changed: \($0). " } ?? ""
-                throw RunError.stage("resume", "the sources, the options or the tool version changed since the run that was started at \(header.startedAt) (tool \(header.toolVersion)); its results cannot be continued. \(changed)Run without --resume, or with the same options and sources as then", log: nil)
-            }
-            // The fingerprint holds the form of the journal, so this is the second line of defence
-            guard !journal.hasOlderObservations else {
-                throw RunError.stage("resume", "the journal of the run that was started at \(header.startedAt) (tool \(header.toolVersion)) records one observation per line, a form this version does not continue: a line may be half of a mutant's result. Run without --resume to start anew", log: nil)
-            }
-            progress("resuming the run started at \(header.startedAt): \(journal.settled.count) mutants already observed, \(journal.compileErrors.count) known compile errors")
-            // What the journal recorded about the checks of the earlier runs, before this run adds its own
-            let earlierChecks = journal.stoppedChecks
-            noteChecksNotRepeated(Self.checksNotRepeated(earlierChecks))
-            // What the earlier run saw before it was stopped stays in the report
-            for leak in earlierChecks.flatMap({ $0.stateLeaks ?? [] }) where !warnings.contains(leak) {
-                warnings.append(leak)
-            }
-        } else {
-            // A run that was stopped before its end left results that --resume would use; starting anew discards them
-            let earlier = Journal(url: journal.url)
-            if earlier.load(), let header = earlier.header, !earlier.finished, earlier.recordedCount > 0 {
-                if header.fingerprint == fingerprint {
-                    progress("note: the run started at \(header.startedAt) with the same sources and options did not finish; its \(earlier.recordedCount) results are discarded now. --resume would have continued from them")
-                } else if let root = header.components?["root"], root != fingerprintComponents["root"] {
-                    // Without --work-dir this happens only when every default directory of the repository is taken
-                    // (`WorkDirectoryInfo.choose` skips those that hold such a run); with --work-dir, when two roots share one
-                    progress("note: this work directory held a run with another --root that started at \(header.startedAt) and did not finish; its \(earlier.recordedCount) results are discarded now, and --resume cannot continue it any more")
-                }
-            }
-            // Only now, when the run is past its checks and starts its own record: a run that stops earlier leaves them
-            for note in WorkDirectoryInfo.giveUp(config.giveUpUnfinished, root: config.root, now: config.workDirectory) { progress("note: " + note) }
-            try journal.start(fingerprint: fingerprint, components: fingerprintComponents)
-        }
-        func stopIfInterrupted() throws {
-            if stop.isStopped { throw RunError.interrupted }
+        let journalStart = try startJournal(selected: selected)
+        noteChecksNotRepeated(journalStart.checksNotRepeated)
+        // What the earlier run saw before it was stopped stays in the report
+        for leak in journalStart.stateLeaks where !warnings.contains(leak) {
+            warnings.append(leak)
         }
 
         // 2. Work copy
         start = Date()
-        beginPhase("work copy")
-        let copied = try WorkCopy.create(from: layout.copyRoot, to: layout.sourceDirectory, interruptedBy: stop)
-        // Clone the SPM package cache into DerivedData's default location (SourcePackages).
-        // Some projects have build scripts that reference `$BUILD_DIR/../../SourcePackages`, so this is
-        // more reliable than pointing elsewhere with -clonedSourcePackagesDirPath.
-        if let cache = config.packageCache {
-            let target = derivedData.appendingPathComponent("SourcePackages")
-            if !FileManager.default.fileExists(atPath: target.path) {
-                try FileManager.default.createDirectory(at: derivedData, withIntermediateDirectories: true)
-                let log = logsDirectory.appendingPathComponent("package-cache.log")
-                let outcome = try Subprocess.run(["/bin/cp", "-cR", cache.path, target.path], logPath: log.path, interruptedBy: stop)
-                guard outcome.status == 0 else {
-                    throw RunError.stage("prepare", "failed to clone the package cache \(cache.path)", log: log.path)
-                }
-                progress("package cache cloned into \(target.path)")
-            }
-        }
-        if let command = config.prepareCommand {
-            let log = logsDirectory.appendingPathComponent("prepare.log")
-            // Pass the original root in an environment variable so that ignored files (generated artifacts, secret settings) can be copied from their original location
-            let outcome = try Subprocess.run(["/bin/sh", "-c", command], cwd: sourceDirectory.path,
-                                             environment: [RunSession.originalRootEnvironmentVariable: config.root.path], logPath: log.path, interruptedBy: stop)
-            try stopIfInterrupted()
-            guard outcome.status == 0 else {
-                throw RunError.stage("prepare", "prepare command failed with status \(outcome.status)", log: log.path)
-            }
-        }
-        // --package: xcodebuild builds a workspace or project that it finds in the package directory instead of the
-        // package (it has no option that names a package), so those are removed from the copy, after the command
-        var removedBesidePackage: [String] = []
-        if config.xcode.runner == .xcodebuild, config.xcode.container.isEmpty, let directory = config.xcode.workingDirectory {
-            removedBesidePackage = try PackageContainers.remove(in: URL(fileURLWithPath: directory), insideCopy: layout.sourceDirectory)
-            if !removedBesidePackage.isEmpty {
-                progress("work copy: removed \(removedBesidePackage.joined(separator: ", ")) beside Package.swift in the copy, so that xcodebuild builds the package (--package)")
-            }
-        }
+        let workCopy = try prepareWorkCopy()
+        let removedBesidePackage = workCopy.removedBesidePackage
         durations.copySeconds = Date().timeIntervalSince(start)
-        progress("work copy: \(copied) files at \(layout.sourceDirectory.path)")
 
         // 3. Instrumentation and build. Mutants that do not compile are removed and the build is repeated
         let preparation = XcodePreparation(xcode: xcode, stop: stop)
@@ -560,7 +490,7 @@ public final class RunSession {
         for message in destinationBoot.wait(source: Self.source(of: "destination", settings: config.settings), githubActions: DestinationAdvice.onGitHubActions) {
             progress(message)
         }
-        try stopIfInterrupted()
+        try throwIfStopped()
 
         // 4. Baseline: all tests must pass with all mutants off. The reached switches are recorded at the same time
         // --confirm-kills restore: the copy of the destination that later replaces the runs without mutants, taken
