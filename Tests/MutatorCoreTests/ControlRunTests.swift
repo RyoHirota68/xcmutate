@@ -123,6 +123,8 @@ struct ControlRunTests {
         var bAloneFailures = 0
         /// The runs without mutants that fail name no test that failed (a process that ended without a result).
         var controlFailuresNameNoTest = false
+        /// The runs without mutants with these numbers (from 1) fail naming no test, whatever `controlFailuresNameNoTest` says.
+        var controlsWithoutAResult: Set<Int> = []
         /// No run without mutants passes (the destination stopped working).
         var controlsStopPassing = false
         /// On this worker, only the first run without mutants (the one before it is used) passes.
@@ -327,6 +329,7 @@ struct ControlRunTests {
                 failNextControl = false
                 return (false, controlFailuresNameNoTest ? [] : ["A/one()"], "log", 0.1)
             }
+            if controlsWithoutAResult.contains(controlCount) { return (false, [], "log", 0.1) }
             let failedTest = controlFailuresNameNoTest ? [] : ["B/two()"]
             if bNeedsA, let only, only.contains("T/B"), !only.contains("T/A") {
                 bAloneFailures += 1
@@ -534,6 +537,52 @@ struct ControlRunTests {
             #expect(warning.message.contains("A/one()") && warning.message.contains("of mutant #0"), "\(warning.message)")
             #expect(!failed.warnings.contains { $0.kind == "stateLeak" })
             #expect(failed.warnings.filter { $0.kind == "restoreCalendarNotPassed" }.count == 1)
+        }
+    }
+
+    /// --confirm-kills restore, after a put-back that found only a calendar of holidays that the system added, before a
+    /// mutant whose run is narrowed to suite B (mutant 2: mutant 0 was killed by suite B, which then passed by itself
+    /// without mutants, and mutant 1, reached by no suite, was killed by every test; the put-back before mutant 1 found
+    /// nothing). The first run without mutants runs every test. When it ends without a
+    /// result, the calendar is neither refused nor taken (that run says nothing, and a later attempt starts from what
+    /// the run before it left), and the next attempt still runs every test, also when that one fails a test. When tests
+    /// fail in the first run, the calendar is refused, and the next attempt runs only what is due, as with auto.
+    @Test func aRunWithoutAResultAfterACalendarOfHolidaysNeitherTakesNorRefusesIt() throws {
+        func project(_ configure: (Project) -> Void) -> Project {
+            let project = Project()
+            project.readsLikeXcodebuild = true
+            project.suites = [0: "B", 2: "B"]
+            project.behaviours = [0: .fails, 1: .fails, 2: .passes]
+            configure(project)
+            return project
+        }
+        try withTemporaryDirectory { directory in
+            // Without a result, then a pass
+            let noResult = project { $0.controlsWithoutAResult = [2] }
+            let pending = FakeRestore([nil, SimulatorRestore.calendarAddedReason])
+            let first = try run(noResult, mutants: 3, restore: pending, in: directory)
+            #expect(noResult.log == ["m0", "c:T/B", "m1", "c", "c", "m2"], "\(noResult.log)")
+            #expect(pending.calls == ["putBack", "putBack"])
+            #expect(!first.warnings.contains { $0.kind == "restoreCalendarNotPassed" })
+
+            // Without a result, then a failed test: not the run right after the put-back, so the calendar is not refused
+            let thenFails = project {
+                $0.controlsWithoutAResult = [2]
+                $0.controlsThatFail = [3]
+            }
+            let stillPending = FakeRestore([nil, SimulatorRestore.calendarAddedReason])
+            let second = try run(thenFails, mutants: 3, restore: stillPending, in: directory)
+            #expect(thenFails.log.prefix(5) == ["m0", "c:T/B", "m1", "c", "c"], "\(thenFails.log)")
+            #expect(stillPending.calls == ["putBack", "putBack"])
+            #expect(!second.warnings.contains { $0.kind == "restoreCalendarNotPassed" })
+
+            // A failed test in the run right after the put-back: refused, and then only what is due (with the suite of
+            // the test that failed)
+            let failing = project { $0.controlsThatFail = [2] }
+            let refused = FakeRestore([nil, SimulatorRestore.calendarAddedReason])
+            _ = try run(failing, mutants: 3, restore: refused, in: directory)
+            #expect(refused.calls == ["putBack", "putBack", "refuse"])
+            #expect(failing.log == ["m0", "c:T/B", "m1", "c", "c:T/A+T/B", "m2"], "\(failing.log)")
         }
     }
 

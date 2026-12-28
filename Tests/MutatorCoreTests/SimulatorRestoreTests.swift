@@ -342,6 +342,15 @@ struct SimulatorRestoreTests {
         #expect(refused.differingCalendars == ["items 3 → 3, calendars of holidays 0 → 1, other subscribed calendars 0 → 0"])
     }
 
+    /// The Calendar's values that differed are kept for the warning each once, and at most `maxPasteboardNotes` of them.
+    @Test func atMostAFewDifferingCalendarsAreKept() {
+        let restore = SimulatorRestore(udid: "xcmutate-tests-no-such-simulator", bundleIdentifier: "dev.example.App",
+                                       directory: Scratch.unique("restore-calendar-notes"))
+        for items in [4, 4, 5, 6, 7] { #expect(restore.compareCalendar(expected: "3 0 0", now: "\(items) 0 0") == .differs) }
+        #expect(SimulatorRestore.maxPasteboardNotes == 3)
+        #expect(restore.differingCalendars == (4...6).map { "items 3 → \($0), calendars of holidays 0 → 0, other subscribed calendars 0 → 0" })
+    }
+
     /// Only a calendar of holidays that the system added stands for the snapshot; whatever a test can change does not.
     @Test func onlyTheSystemsCalendarOfHolidaysIsAddedToTheSnapshot() {
         #expect(SimulatorRestore.calendarFromTheSystem(expected: "3 0 1", now: "3 1 1"))
