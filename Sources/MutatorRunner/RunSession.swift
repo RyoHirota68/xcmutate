@@ -640,10 +640,13 @@ public final class RunSession {
                                             confirmedDirectly: executor.confirmedDirectly, pausedAlone: executor.pausedCount,
                                             withoutStartupRuns: executor.ungatedSessions, narrowedStartupRuns: executor.narrowedGates,
                                             timedOut: executor.sharedTimeouts,
-                                            killedInsteadOfAlone: (sharedSetup?.units.count ?? 1) > 1 ? executor.killedInsteadOfAlone : nil)
+                                            killedInsteadOfAlone: (sharedSetup?.units.count ?? 1) > 1 ? executor.killedInsteadOfAlone : nil,
+                                            killedWhilePaused: (sharedSetup?.units.count ?? 1) > 1 ? executor.killedWhilePaused : nil)
+            let killedNotes = [executor.killedInsteadOfAlone > 0 ? "\(executor.killedInsteadOfAlone) by another target than one that could not run them" : nil,
+                               executor.killedWhilePaused > 0 ? "\(executor.killedWhilePaused) by another target while one that reaches them was paused" : nil].compactMap { $0 }
             progress(String(format: "shared processes: %d (%.0fs in total, %d started without xcodebuild, %d without the two runs at the start), %d mutants killed there%@, %d timed out there, %d passed there%@, %d runs under xcodebuild%@",
                             executor.sharedProcesses, executor.sharedSeconds, executor.directSessions, executor.ungatedSessions, executor.sharedKilled,
-                            executor.killedInsteadOfAlone > 0 ? " (\(executor.killedInsteadOfAlone) by another target than one that could not run them)" : "",
+                            killedNotes.isEmpty ? "" : " (" + killedNotes.joined(separator: "; ") + ")",
                             executor.sharedTimeouts, executor.sharedSurvived,
                             policy.trustSharedSurvivors ? " (not run again)" : " (\(executor.confirmedDirectly) confirmed in a new process started by the tool)",
                             executor.aloneCount, executor.pausedCount > 0 ? " (\(executor.pausedCount) of them while shared processes were paused)" : ""))

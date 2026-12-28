@@ -43,8 +43,9 @@ struct PhaseLedger {
 
     /// Where a mutant's verdict came from.
     enum Settlement: Equatable, Sendable {
-        /// A shared process; `insteadOfAlone`: a unit could not run the mutant and another unit detected it.
-        case shared(Outcome, insteadOfAlone: Bool)
+        /// A shared process; `insteadOfAlone`: a unit could not run the mutant and another unit detected it;
+        /// `whilePaused`: a unit that reaches it was paused (#494) and another unit detected it.
+        case shared(Outcome, insteadOfAlone: Bool, whilePaused: Bool = false)
         /// A pass in a new process started by the tool.
         case newProcess
         /// A run of its own; `stoppedWholeSelection`: against all selected tests, other than a recheck, and stopped at
@@ -90,6 +91,8 @@ struct PhaseLedger {
     private(set) var sharedKilled = 0
     /// Of `sharedKilled`: mutants that a unit could not run in its shared process and that another unit detected.
     private(set) var killedInsteadOfAlone = 0
+    /// Of `sharedKilled`: mutants that a paused unit reaches and that another unit detected while it was paused.
+    private(set) var killedWhilePaused = 0
     /// Verdicts of Timeout that came from a shared process.
     private(set) var sharedTimeouts = 0
     /// Verdicts that came from a pass in a new process started by the tool.
@@ -152,12 +155,13 @@ struct PhaseLedger {
 
     private mutating func count(_ settlement: Settlement, by step: Int) {
         switch settlement {
-        case let .shared(.detected, insteadOfAlone):
+        case let .shared(.detected, insteadOfAlone, whilePaused):
             sharedKilled += step
             if insteadOfAlone { killedInsteadOfAlone += step }
-        case .shared(.timedOut, _):
+            if whilePaused { killedWhilePaused += step }
+        case .shared(.timedOut, _, _):
             sharedTimeouts += step
-        case .shared(.passed, _):
+        case .shared(.passed, _, _):
             break
         case .newProcess:
             confirmedDirectly += step

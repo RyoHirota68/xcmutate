@@ -326,19 +326,6 @@ struct UnitsAndDirectLaunchTests {
         #expect(source.contains("plan.mode == \"single\""))
     }
 
-    // MARK: Pausing shared processes
-
-    @Test func sharedProcessesPauseWhenLossesOutnumberGains() {
-        func unfavourable(_ text: String) -> Bool { MutantExecutor.sharingUnfavourable(text.map { $0 == "k" }) }
-        // k: a mutant killed in a shared process (a launch saved); x: a process lost to a crash or a hang
-        #expect(!unfavourable(""))
-        #expect(!unfavourable("xx"))
-        #expect(unfavourable("xxx"))
-        #expect(!unfavourable("kkkxxx"))
-        #expect(unfavourable("kkxxx"))
-        #expect(!unfavourable("xxxkkkk"))
-    }
-
     @Test func aConfirmationStartedByTheToolIsJudgedLikeARunAlone() {
         let baseline = BaselineEvidence(testCount: 94, passedTests: 94, skippedTests: 0)
         let summary = TestSummary(result: "Passed", totalTestCount: 94, passedTests: 94, failedTests: 0, skippedTests: 0, expectedFailures: 0, failures: [])

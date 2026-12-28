@@ -54,12 +54,16 @@ import Testing
 
     /// What the executor tells the schedule: shared processes are usable until a reason against them is known.
     @Test func theExecutorsConditionsFollowWhatItKnows() {
-        let usable = MutantExecutor.conditions(sharedUnusable: nil, recentOutcomes: [], mutants: 40, workers: 1, directUsable: true)
+        let usable = MutantExecutor.conditions(sharedUnusable: nil, pausedEverywhere: false, mutants: 40, workers: 1, directUsable: true)
         #expect(usable == Schedule.Conditions(sharingUsable: true, sharingPaused: false, chunk: 25, directUsable: true))
-        let unusable = MutantExecutor.conditions(sharedUnusable: "the host crashed", recentOutcomes: [], mutants: 8, workers: 2, directUsable: false)
+        let unusable = MutantExecutor.conditions(sharedUnusable: "the host crashed", pausedEverywhere: false, mutants: 8, workers: 2, directUsable: false)
         #expect(unusable == Schedule.Conditions(sharingUsable: false, sharingPaused: false, chunk: 4, directUsable: false))
-        // Three shared processes lost and no kill: what waits for one runs alone for now
-        #expect(MutantExecutor.conditions(sharedUnusable: nil, recentOutcomes: [false, false, false], mutants: 1, workers: 1, directUsable: true).sharingPaused)
+        // Every unit paused: what waits for a shared process runs alone for now, and no unit is named on its own
+        let everywhere = MutantExecutor.conditions(sharedUnusable: nil, pausedEverywhere: true, pausedUnits: [0, 1], mutants: 1, workers: 1, directUsable: true)
+        #expect(everywhere.sharingPaused && everywhere.pausedUnits.isEmpty)
+        // One unit paused: the others go on sharing, and the schedule is told which unit is paused
+        let one = MutantExecutor.conditions(sharedUnusable: nil, pausedEverywhere: false, pausedUnits: [1], mutants: 1, workers: 1, directUsable: true)
+        #expect(!one.sharingPaused && one.pausedUnits == [1])
     }
 
     @Test func workIsTakenInTheOrderOfTheExecutor() {

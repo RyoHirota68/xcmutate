@@ -11,6 +11,9 @@ import MutatorCore
 /// - `shared`: mutants that wait for a shared process. Filled once by `start`; a shared process that ends puts back
 ///   what it did not settle (`returnFromShared`); `abandonSharing` empties it when shared processes cannot be used.
 /// - `sentBackBeforePause`: mutants of `shared` that a unit sent back before the other units had run them.
+/// - `owed`: mutants of `shared` that the other units ran and did not detect while units that reach them were paused
+///   (#494), with those units: while one of them is paused, such a mutant runs alone; once none is, it goes to a shared
+///   process again.
 /// - `confirm`: mutants whose tests passed in a shared process, waiting for a new process started by the tool.
 /// - `alone`: mutants that wait for a run of their own, with the note that the report gives for it.
 /// - `recheck`: survivors of their narrowed tests that wait for the run against the whole selection.
@@ -27,6 +30,7 @@ struct Schedule {
 
     private(set) var shared: [Mutant] = []
     private(set) var sentBackBeforePause: Set<Int> = []
+    private(set) var owed: [Int: Set<Int>] = [:]
     private(set) var confirm: [Mutant] = []
     private(set) var alone: [Item] = []
     private(set) var recheck: [Mutant] = []
@@ -84,8 +88,11 @@ struct Schedule {
     struct Conditions: Equatable {
         /// Shared processes can be used in this run (false after they failed).
         var sharingUsable: Bool
-        /// Shared processes lose more launches than they save: what waits for one runs alone.
+        /// Shared processes lose more launches than they save in every unit: what waits for one runs alone.
         var sharingPaused: Bool
+        /// The units that are paused while others still run shared processes (`SharingPause`): a mutant that they owe
+        /// runs alone.
+        var pausedUnits: Set<Int> = []
         /// The most mutants given to one shared process.
         var chunk: Int
         /// New processes started by the tool can be used now.
@@ -105,16 +112,19 @@ struct Schedule {
             }
         }
         if conditions.sharingUsable, !shared.isEmpty {
-            if !conditions.sharingPaused {
+            // A mutant that a paused unit still owes runs alone first, one at a time: its result may end the pause
+            let owing = conditions.sharingPaused ? nil : shared.firstIndex { !(owed[$0.id] ?? []).isDisjoint(with: conditions.pausedUnits) }
+            if !conditions.sharingPaused, owing == nil {
                 let count = min(shared.count, max(1, conditions.chunk))
                 let chunk = Array(shared.prefix(count))
                 shared.removeFirst(count)
+                for mutant in chunk { owed[mutant.id] = nil }
                 taken += 1
                 return .shared(chunk)
             }
             taken += 1
             pausedCount += 1
-            let mutant = shared.removeFirst()
+            let mutant = shared.remove(at: owing ?? 0)
             return .paused(mutant, sentBackBeforePause: sentBackBeforePause.contains(mutant.id))
         }
         if !confirm.isEmpty {
@@ -214,11 +224,19 @@ struct Schedule {
 
     // MARK: Shared processes
 
-    /// After a shared process, while sharing can go on: `rest` (what it did not settle, without what a unit sent back)
-    /// waits first, and `sentBack` (sent back by a unit) last, when another unit may detect it in a later process.
-    mutating func returnFromShared(rest: [Mutant], sentBack: [Mutant]) {
+    /// After a shared process, while sharing can go on: `owed` (run and not detected by the other units while units
+    /// that reach them were paused, with those units) and `rest` (what it did not settle, without what a unit sent
+    /// back) wait first, and `sentBack` (sent back by a unit) last, when another unit may detect it in a later process.
+    mutating func returnFromShared(rest: [Mutant], sentBack: [Mutant], owed owing: [(mutant: Mutant, units: Set<Int>)] = []) {
         sentBackBeforePause.formUnion(sentBack.map(\.id))
-        shared = rest + shared + sentBack
+        for item in owing { owed[item.mutant.id] = item.units }
+        shared = owing.map(\.mutant) + rest + shared + sentBack
+    }
+
+    /// The paused units that a mutant given as `.paused` owed (empty when every unit was paused); taken once.
+    mutating func takeOwing(_ id: Int) -> Set<Int> {
+        defer { owed[id] = nil }
+        return owed[id] ?? []
     }
 
     /// Shared processes cannot be used: `rest` and every mutant that waits for one run alone. Returns the mutants
@@ -227,6 +245,7 @@ struct Schedule {
         let sentBack = shared.filter { sentBackBeforePause.contains($0.id) }
         alone += (rest + shared).map { ($0, nil) }
         shared = []
+        owed = [:]
         return sentBack
     }
 

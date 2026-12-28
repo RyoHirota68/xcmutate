@@ -16,10 +16,12 @@ import MutatorCore
 /// 4. Then it runs, one `xcodebuild` invocation per mutant, whatever is left: what a shared process could not
 ///    settle and what did not pass in step 3.
 ///
-/// Shared processes are paused while they lose more than they gain: a mutant that crashes the process or hangs it
-/// costs a new launch, a mutant that is killed there saves one. Over the last twelve of these two kinds of
-/// outcome, when the losses are three or more and outnumber the gains, the next mutants are run alone, one by
-/// one, until the balance has turned.
+/// Shared processes are paused while they lose more than they gain, per unit (`SharingPause`): a mutant that crashes
+/// the process or hangs it costs a new launch, a mutant that is killed there saves one. Over the last twelve of these
+/// two kinds of outcome of a unit, when the losses are three or more and outnumber the gains, the unit runs no shared
+/// processes until the balance has turned. The other units go on: a mutant that a paused unit reaches is Killed when
+/// another unit detects it, and otherwise runs alone, one at a time. When every unit is paused, the next mutants run
+/// alone, one by one.
 ///
 /// With several workers a Timeout is provisional: the mutant is run once more after the workers are done, alone on
 /// the first destination, and that result is the one reported (a destination that shares the CPU with others is slower,
@@ -169,6 +171,9 @@ final class MutantExecutor: @unchecked Sendable {
     var killedInsteadOfAlone: Int { ledger.killedInsteadOfAlone }
     /// Runs: runs in a shared process in which the mutant's tests passed (each mutant at most once).
     var sharedSurvived: Int { ledger.sharedPasses }
+    /// Settled mutants: of `sharedKilled`, mutants that a paused unit reaches and that another unit detected while it
+    /// was paused (#494); without that detection they would have run alone.
+    var killedWhilePaused: Int { ledger.killedWhilePaused }
     private(set) var sharedProcesses = 0
     private(set) var sharedSeconds = 0.0
     /// Runs: runs of a mutant in a process of its own.
@@ -284,8 +289,14 @@ final class MutantExecutor: @unchecked Sendable {
     private var xcodebuildControlNext: Set<Int> = []
     /// Number of tests in the first run without mutants, per unit.
     private var unitTests: [Int: Int] = [:]
-    /// The last outcomes that cost or saved a launch (false: a shared process was lost, true: a mutant was killed).
-    private var recentOutcomes: [Bool] = []
+    /// The outcomes that cost or saved a launch, per unit, and which units are paused.
+    private var pause: SharingPause
+    /// Mutants given to run alone during a pause → the units whose pause their result counts for.
+    private var pausedOwing: [Int: Set<Int>] = [:]
+    /// The failures of a unit's tests with a mutant on that have counted as a gain (`SharingPause.countsFailuresWhenSeen`).
+    private var countedFailures: Set<SharingPause.Pair> = []
+    /// Of `pausedOwing`: mutants that the units that were not paused ran in shared processes and did not detect.
+    private var pausedWhileOthersShared: [Int: Bool] = [:]
     private var pauseNoted = false
     /// The tool stopped starting hosts itself because a shared process that it started could not be used.
     private(set) var directGivenUpBySession = false
@@ -527,6 +538,12 @@ final class MutantExecutor: @unchecked Sendable {
     init(inputs: Inputs, workers: [Worker]) {
         self.inputs = inputs
         self.workers = workers
+        var scope = SharingPause.Scope.unit
+        #if DEBUG
+        // To compare the two rules on one project (#494)
+        if let named = ProcessInfo.processInfo.environment["XCMUTATE_TEST_SHARING_PAUSE"].flatMap(SharingPause.Scope.init(rawValue:)) { scope = named }
+        #endif
+        pause = SharingPause(scope: scope, units: inputs.shared?.units.count ?? 1)
         killerHints = KillerHints(earlier: inputs.earlierKillers)
         likelyKillers = inputs.config.killerSuitesFirst ? inputs.selector.flatMap { $0.usable ? LikelyKillers(suites: $0.suites, totalTestCount: inputs.evidence.testCount) : nil } : nil
         if let shared = inputs.shared, shared.directLaunch {
@@ -545,18 +562,34 @@ final class MutantExecutor: @unchecked Sendable {
         }
     }
 
-    static let outcomeWindow = 12
+    /// What `SharingPause` saw, for the tests.
+    var pauseTrace: [SharingPause.Event] { locked { pause.trace } }
 
-    /// Whether shared processes lose more launches than they save, judged by the last outcomes.
-    static func sharingUnfavourable(_ recent: [Bool]) -> Bool {
-        let lost = recent.filter { !$0 }.count
-        return lost >= 3 && lost > recent.count - lost
+    /// Call with the lock held. Every unit is paused, or one is that cannot be left out: one whose number of tests is
+    /// not known yet, without which no mutant can be settled in the others. What waits for a shared process runs alone.
+    private var sharingPausedEverywhere: Bool {
+        pause.allPaused || pause.pausedUnits.contains { unitTests[$0] == nil }
     }
 
-    /// Call with the lock held.
-    private func note(gain: Bool) {
-        recentOutcomes.append(gain)
-        if recentOutcomes.count > Self.outcomeWindow { recentOutcomes.removeFirst() }
+    /// Call with the lock held. Where an outcome happened, for the trace.
+    private func pauseContext(_ mutant: Mutant?, worker: Worker, launcher: SharedProcess.Launcher?) -> SharingPause.Context {
+        SharingPause.Context(key: mutant?.key, worker: worker.index, launcher: launcher.map { $0 == .direct ? "tool" : "xcodebuild" },
+                             seconds: Date().timeIntervalSince(started))
+    }
+
+    /// Call with the lock held. Says once per unit when a unit is paused while others go on, and when it runs shared
+    /// processes again.
+    private func notePauseChange(since count: Int) {
+        guard let setup = inputs.shared, setup.units.count > 1, !sharingPausedEverywhere else { return }
+        for event in pause.trace.dropFirst(count) {
+            guard let unit = event.unit else { continue }
+            let name = setup.units[unit].target.label
+            if event.kind == .paused {
+                progress("shared processes of \(name) are paused: crashes and hangs there cost more launches than kills save; the other units go on, and a mutant that \(name) reaches runs alone when none of them detects it")
+            } else if event.kind == .resumed {
+                progress("shared processes of \(name) run again")
+            }
+        }
     }
 
     /// The tests of `mutant` in one unit; nil if none of its tests are in that unit.
@@ -1369,9 +1402,11 @@ final class MutantExecutor: @unchecked Sendable {
     }
 
     /// What `Schedule.next` is told when a worker asks for work: shared processes are usable while no reason against
-    /// them is known (`sharedUnusable`).
-    static func conditions(sharedUnusable: String?, recentOutcomes: [Bool], mutants total: Int, workers: Int, directUsable: Bool) -> Schedule.Conditions {
-        Schedule.Conditions(sharingUsable: sharedUnusable == nil, sharingPaused: sharingUnfavourable(recentOutcomes),
+    /// them is known (`sharedUnusable`); `pausedEverywhere`: every unit is paused, or one whose test count is not
+    /// known yet; otherwise `pausedUnits` run no shared processes (#494).
+    static func conditions(sharedUnusable: String?, pausedEverywhere: Bool, pausedUnits: Set<Int> = [], mutants total: Int, workers: Int,
+                           directUsable: Bool) -> Schedule.Conditions {
+        Schedule.Conditions(sharingUsable: sharedUnusable == nil, sharingPaused: pausedEverywhere, pausedUnits: pausedEverywhere ? [] : pausedUnits,
                             chunk: chunk(mutants: total, workers: workers), directUsable: directUsable)
     }
 
@@ -1642,7 +1677,8 @@ final class MutantExecutor: @unchecked Sendable {
         case let .confirm(mutant):
             try runConfirm(mutant, worker: worker)
         case let .alone(mutant, note, paused):
-            try runAlone(mutant, note: note, worker: worker, provisional: provisional, paused: paused)
+            // During a pause the note says which units were paused, and whether the others ran it (`pausedNote`)
+            try runAlone(mutant, note: paused ? pausedNote(mutant) : note, worker: worker, provisional: provisional, paused: paused)
         }
     }
 
@@ -1707,6 +1743,15 @@ final class MutantExecutor: @unchecked Sendable {
         }
     }
 
+    /// The note of a run alone during a pause: the paused units when others go on.
+    private func pausedNote(_ mutant: Mutant) -> String {
+        locked {
+            guard let setup = inputs.shared, setup.units.count > 1, pausedWhileOthersShared[mutant.id] == true, let owing = pausedOwing[mutant.id] else { return "shared processes are paused" }
+            let names = owing.sorted().map { setup.units[$0].target.label }
+            return "shared processes of \(names.joined(separator: ", ")) are paused, and the other units did not detect it"
+        }
+    }
+
     /// The tests once without mutants on a worker's destination.
     private func warmUp(_ worker: Worker) -> Bool {
         if let runner = inputs.runner {
@@ -1736,12 +1781,24 @@ final class MutantExecutor: @unchecked Sendable {
     /// The next work for a worker (`Schedule.next` keeps the order), with what taking it changes outside the queues.
     private func takeNext() -> Schedule.Assignment? {
         locked {
-            let conditions = Self.conditions(sharedUnusable: sharedUnusable, recentOutcomes: recentOutcomes, mutants: total,
-                                             workers: workers.count, directUsable: directUsable)
+            let everywhere = sharingPausedEverywhere
+            let conditions = Self.conditions(sharedUnusable: sharedUnusable, pausedEverywhere: everywhere, pausedUnits: everywhere ? [] : pause.pausedUnits,
+                                             mutants: total, workers: workers.count, directUsable: directUsable)
             let assignment = schedule.next(conditions)
             if case let .paused(mutant, sentBackBeforePause) = assignment {
-                // While shared processes are paused: the next mutant that waits for one, to be run alone
-                if !pauseNoted {
+                // While shared processes are paused: the next mutant that waits for one, to be run alone. The units
+                // whose pause it counts for: those it owes, or (every unit paused) those whose tests reach it
+                // Only the units paused now: one that owed it may share again since
+                var owing = schedule.takeOwing(mutant.id).intersection(pause.pausedUnits)
+                // Whether the other units ran it and did not detect it (what the note of its run says)
+                pausedWhileOthersShared[mutant.id] = !everywhere && !owing.isEmpty
+                if owing.isEmpty, let setup = inputs.shared {
+                    owing = Set(setup.units.indices.filter { pause.isPaused($0) && entry(mutant, unit: $0) != nil })
+                    // No paused unit reaches it: its result counts for the paused units, never for one that shares
+                    if owing.isEmpty { owing = pause.pausedUnits }
+                }
+                pausedOwing[mutant.id] = owing
+                if everywhere, !pauseNoted {
                     pauseNoted = true
                     progress("shared processes are paused: crashes and hangs cost more launches than kills save; the next mutants run alone until that changes")
                 }
@@ -2379,6 +2436,20 @@ final class MutantExecutor: @unchecked Sendable {
         /// unequally often in two runs without mutants ("launch", "uneven"). With several units the others still run
         /// it: a detection there that is confirmed as any other stands; otherwise it is run alone against all tests.
         var sentBackBy: [Int: [Int: String]] = [:]
+        /// Mutant → the units that did not run it because they were paused while the others went on (#494). As for a
+        /// unit that sent it back, a detection by another unit stands; otherwise it goes back to wait, owed by them.
+        var pausedBy: [Int: Set<Int>] = [:]
+        /// Mutants that the units that ran them did not detect and that paused units still owe: they wait again.
+        var owedBack: [Int: Set<Int>] = [:]
+
+        /// Call with the lock held. Unit `unit` is paused: the mutants of `todo` that it has not judged are left to the
+        /// other units.
+        func leaveToOthers(_ todo: [Mutant], unit: Int) {
+            for mutant in todo where verdicts[mutant.id]?[unit] == nil {
+                verdicts[mutant.id, default: [:]][unit] = .alone("shared processes of \(units[unit].target.label) are paused")
+                pausedBy[mutant.id, default: []].insert(unit)
+            }
+        }
 
         /// Call with the lock held. Takes over what a process says about the mutants of `todo` in unit `unit`.
         func absorb(_ events: SharedProcess.Events, ending: SharedProcess.Ending?, unit: Int, todo: [Mutant], hang: SharedProcess.Hang? = nil) {
@@ -2407,6 +2478,15 @@ final class MutantExecutor: @unchecked Sendable {
                     break
                 }
                 verdicts[mutant.id, default: [:]][unit] = verdict
+                // The unit's tests failed with the mutant on, after they had passed without mutants in the same process:
+                // a launch saved, counted now rather than when the other units have run it too. Not while workers run
+                // side by side, where such a failure is decided by one more run alone at the end
+                // Once per mutant and unit: a mutant that goes back unsettled and runs there again is not a second gain
+                if case .killed = verdict, pause.countsFailuresWhenSeen, !confirmsSerially, countedFailures.insert(SharingPause.Pair(mutant: mutant.id, unit: unit)).inserted {
+                    let count = pause.trace.count
+                    pause.detected(units: [unit], pauseContext(mutant, worker: worker, launcher: nil))
+                    notePauseChange(since: count)
+                }
             }
         }
 
@@ -2424,21 +2504,22 @@ final class MutantExecutor: @unchecked Sendable {
         /// Call with the lock held. Settles the mutants that have a verdict in every unit, or that one unit sent
         /// to a process of their own.
         func settle(session index: Int) throws {
-            for mutant in chunk where !settled.contains(mutant.id) {
+            for mutant in chunk where !settled.contains(mutant.id) && owedBack[mutant.id] == nil {
                 let own = verdicts[mutant.id] ?? [:]
+                let pausedHere = pausedBy[mutant.id] ?? []
                 let alone = own.sorted { $0.key < $1.key }.compactMap { item -> String? in
-                    if case let .alone(reason) = item.value { return reason }
+                    if case let .alone(reason) = item.value, !pausedHere.contains(item.key) { return reason }
                     return nil
                 }.first
-                // Units that could not run it (its switch is evaluated there before the tests or unequally often)
-                // say nothing against a detection by another unit: the other units are run first
+                // Units that could not run it (its switch is evaluated there before the tests or unequally often),
+                // and paused units, say nothing against a detection by another unit: the other units are run first
                 let sentBackHere = sentBackBy[mutant.id] ?? [:]
                 var detectedElsewhere = false
-                switch Self.afterSendingBack(own, sentBackBy: Set(sentBackHere.keys), units: units.count) {
+                switch Self.afterSendingBack(own, sentBackBy: Set(sentBackHere.keys).union(pausedHere), units: units.count) {
                 case .notSentBack: break
                 case .wait: continue
                 case .detected: detectedElsewhere = true
-                case .alone: markUnnarrowed(mutant.id)
+                case .alone: if !sentBackHere.isEmpty { markUnnarrowed(mutant.id) }
                 }
                 if let alone, !detectedElsewhere {
                     settled.insert(mutant.id)
@@ -2471,6 +2552,11 @@ final class MutantExecutor: @unchecked Sendable {
                                detail: (judged.detail.map { $0 + " " } ?? "") + "in a shared process, directly after the same tests had passed there without mutants",
                                duration: hung.seconds, attempts: 1, selected: planned.selected, sharedProcess: true,
                                via: .shared(.timedOut, insteadOfAlone: false), how: "shared process \(index)")
+                    continue
+                }
+                if !pausedHere.isEmpty, !detectedElsewhere {
+                    // Not detected by the units that ran it: the paused units still owe their part
+                    owedBack[mutant.id] = pausedHere
                     continue
                 }
                 guard own.count == units.count, unitTests.count == units.count, setup.countsAgree(unitTests) else { continue }
@@ -2518,7 +2604,10 @@ final class MutantExecutor: @unchecked Sendable {
                         if !sentBackHere.isEmpty { markUnnarrowed(mutant.id) }
                         continue
                     }
-                    note(gain: true)
+                    if !pause.countsFailuresWhenSeen {
+                        let killing = Set(units.indices.filter { if case .killed? = own[$0] { return true } else { return false } })
+                        pause.detected(units: killing, pauseContext(mutant, worker: worker, launcher: nil))
+                    }
                     if next == .queued { continue }
                     let summary = TestSummary(result: "Failed", totalTestCount: tests, passedTests: max(tests - failed.count, 0), failedTests: max(failed.count, 1),
                                               skippedTests: 0, expectedFailures: 0,
@@ -2532,6 +2621,13 @@ final class MutantExecutor: @unchecked Sendable {
                     let judged = Judgement.classify(observation, baseline: planned.evidence)
                     var detail = judged.detail
                     var how = "shared process \(index)"
+                    if !pausedHere.isEmpty {
+                        // Without this detection it would have run alone (counted as `killedWhilePaused` when it settles)
+                        let names = pausedHere.sorted().map { units[$0].target.label }.joined(separator: ", ")
+                        let note = "shared processes of \(names) were paused (crashes and hangs there cost more launches than kills saved); detected by the tests of another target"
+                        detail = (detail.map { $0 + "; " } ?? "") + note
+                        how += "; " + note
+                    }
                     if !sentBackHere.isEmpty {
                         // Without this detection it would have been run alone against all tests (counted as
                         // `killedInsteadOfAlone` when it settles)
@@ -2544,7 +2640,7 @@ final class MutantExecutor: @unchecked Sendable {
                     }
                     try settleResult(mutant, [observation], evidence: planned.evidence, status: judged.status, killedBy: judged.killedBy, detail: detail,
                                duration: seconds, attempts: 1, selected: planned.selected, sharedProcess: true,
-                               via: .shared(.detected, insteadOfAlone: !sentBackHere.isEmpty), how: how)
+                               via: .shared(.detected, insteadOfAlone: !sentBackHere.isEmpty, whilePaused: !pausedHere.isEmpty), how: how)
                     continue
                 }
                 // Passed its narrowed tests: the run against every test is also the run in a new process
@@ -2576,8 +2672,10 @@ final class MutantExecutor: @unchecked Sendable {
         var paused = false
         unitLoop: for unit in units.indices {
             var todo: [Mutant] = []
-            locked {
-                for mutant in chunk where !settled.contains(mutant.id) {
+            // Every unit paused: what is left waits, one by one alone. This unit paused while others go on: they judge
+            // what it reaches without it
+            let (everywhere, unitPaused) = locked { () -> (Bool, Bool) in
+                for mutant in chunk where !settled.contains(mutant.id) && owedBack[mutant.id] == nil {
                     if entry(mutant, unit: unit) == nil {
                         // None of the mutant's tests are in this unit: nothing here can detect it
                         verdicts[mutant.id, default: [:]][unit] = .unreached
@@ -2585,6 +2683,18 @@ final class MutantExecutor: @unchecked Sendable {
                         todo.append(mutant)
                     }
                 }
+                return (sharingPausedEverywhere, pause.isPaused(unit))
+            }
+            if everywhere {
+                paused = true
+                break unitLoop
+            }
+            if unitPaused {
+                try locked {
+                    leaveToOthers(todo, unit: unit)
+                    if unit == units.count - 1 { try settle(session: sharedProcesses) }
+                }
+                continue
             }
             var stalled = 0
             // A unit without work still has to say how many tests it runs: the counts of all units are compared with the baseline
@@ -2593,6 +2703,21 @@ final class MutantExecutor: @unchecked Sendable {
             var precheckFailed = false
             while !todo.isEmpty || needsCount {
                 if runStop.isStopped || locked({ sharedUnusable != nil || failure != nil }) { break unitLoop }
+                // Another worker may have paused this unit, or every unit, since the last process
+                let (pausedNow, everywhereNow) = locked { (pause.isPaused(unit), sharingPausedEverywhere) }
+                if everywhereNow {
+                    paused = true
+                    break unitLoop
+                }
+                if pausedNow {
+                    try locked {
+                        leaveToOthers(todo, unit: unit)
+                        todo = []
+                        needsCount = false
+                        try settle(session: sharedProcesses)
+                    }
+                    break
+                }
                 let (launcher, gate) = try locked { () -> (SharedProcess.Launcher, SharedProcess.Gate) in
                     let launcher = sessionLauncher
                     guard let known = gates[GateKey(worker: worker.index, unit: unit, launcher: launcher)], classes[unit] != nil else { return (launcher, .full) }
@@ -2710,8 +2835,18 @@ final class MutantExecutor: @unchecked Sendable {
                     if outcome.ending == .exited || outcome.ending == .timedOut {
                         ledger.lostProcess()
                         // The process was lost to a crash or a hang
-                        note(gain: false)
-                        if Self.sharingUnfavourable(recentOutcomes) { paused = true }
+                        let count = pause.trace.count
+                        let lostWith = events.current.flatMap { id in chunk.first { $0.id == id } }
+                        pause.lost(unit: unit, pauseContext(lostWith, worker: worker, launcher: launcher))
+                        notePauseChange(since: count)
+                        if sharingPausedEverywhere {
+                            paused = true
+                        } else if pause.isPaused(unit) {
+                            // The other units judge what is left here
+                            leaveToOthers(todo, unit: unit)
+                            todo = []
+                            try settle(session: index)
+                        }
                     }
                     if before > 0, todo.count == before, outcome.ending != .interrupted {
                         // Processes that settle nothing would repeat forever
@@ -2743,11 +2878,14 @@ final class MutantExecutor: @unchecked Sendable {
                 }
                 for mutant in schedule.abandonSharing(rest: rest) { markUnnarrowed(mutant.id) }
             } else {
-                // Interrupted (reported as pending), or paused (taken one by one). A mutant that a unit sent back
-                // goes last: by then shared processes may run again, and another unit may detect it there
+                // Interrupted (reported as pending), or paused (taken one by one). A mutant that paused units owe goes
+                // first, to run alone while they are paused; one that a unit sent back goes last: by then shared
+                // processes may run again, and another unit may detect it there
+                let owed = rest.compactMap { mutant in owedBack[mutant.id].map { (mutant: mutant, units: $0) } }
+                rest.removeAll { owedBack[$0.id] != nil }
                 let sentBackHere = rest.filter { sentBackBy[$0.id] != nil }
                 rest.removeAll { sentBackBy[$0.id] != nil }
-                schedule.returnFromShared(rest: rest, sentBack: sentBackHere)
+                schedule.returnFromShared(rest: rest, sentBack: sentBackHere, owed: owed)
             }
         }
     }
@@ -3200,8 +3338,12 @@ final class MutantExecutor: @unchecked Sendable {
             schedule.lastRunnerError[worker.index] = outcome.status == .runnerError ? (mutant, note) : nil
             // While shared processes are paused, the runs alone show whether sharing would pay again
             if paused {
-                if outcome.status == .killed { self.note(gain: true) }
-                if outcome.status == .crash || outcome.status == .timeout { self.note(gain: false) }
+                let owing = pausedOwing.removeValue(forKey: mutant.id) ?? []
+                pausedWhileOthersShared[mutant.id] = nil
+                let count = pause.trace.count
+                if outcome.status == .killed { pause.alone(killed: true, units: owing, pauseContext(mutant, worker: worker, launcher: nil)) }
+                if outcome.status == .crash || outcome.status == .timeout { pause.alone(killed: false, units: owing, pauseContext(mutant, worker: worker, launcher: nil)) }
+                notePauseChange(since: count)
             }
             let (stopped, stoppedWholeSelection) = Self.stoppedAtFirstFailure(
                 lastRunStopped: observed.last?.stoppedAtFirstFailure == true, status: outcome.status, selected: planned.selected,

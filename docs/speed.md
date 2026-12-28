@@ -105,7 +105,7 @@ What the option saves depends on what your mutants do:
 
   The difference between the last two rows is the time the app itself takes to start on that simulator. The tool can remove `xcodebuild`'s share of a launch, not the app's.
 - A mutant that never ends: the limit of one run of its tests, in the shared process, when the same tests had just passed there without mutants (11.5 s on the fixture, 22 s on the load fixture). The shared process is lost and a new one is started.
-- A crash: the shared process is lost, and the mutant is run under `xcodebuild`, twice (a Crash must repeat). When crashes and hangs come more often than kills, the tool stops sharing for a while and runs mutants one at a time. Such code costs about what it costs without the option (FFCParserCombinator above).
+- A crash: the shared process is lost, and the mutant is run under `xcodebuild`, twice (a Crash must repeat). When crashes and hangs come more often than kills in a test target, the tool stops sharing there for a while; the other targets go on, and mutants that only that target can judge run one at a time. Such code costs about what it costs without the option (FFCParserCombinator above).
 - Code that runs at app launch or once per process: always a run under `xcodebuild` against all selected tests (21 of 377 mutants on the fixture).
 
 `--trust-shared-survivors` reports a mutant whose tests passed in the shared process as Survived without the second run. The second run exists because a process that has already run the tests can hide a failure. Without it, a survivor in the report may be a mutant that a clean process would have killed ([usage.md](usage.md#running-faster) has the example). Since the second run is cheap, there is little to gain from skipping it.
