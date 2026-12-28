@@ -1189,14 +1189,18 @@ def same_change(source, target, record, path=None, plans=None):
                 same["main"] = MAIN_CHANGED_CODE
         except Failure:
             same["main"] = "git could not tell what main changed between the merge bases"
-        # ... unless a plan at the merged head makes the same mutants as the run did (#558): then every mutant it
-        # detected, and every one it did not reach, runs again at the candidate
+        # ... unless a plan at the merged head makes every mutant that the run detected or that Survived (#558, #586):
+        # then every mutant it detected, and every other one of the plan, runs again at the candidate
         if same.get("main") == MAIN_CHANGED_CODE and path is not None:
-            agreed, why = same_mutants_or_why(plans, target, path, record)
+            agreed, why, others = plan_covers_run(plans, target, path, record)
             if agreed:
                 same.pop("main")
                 # Nothing to run again when neither made a mutant of the pull request's lines
-                same["rerunAll" if run_keys(path, record) else "noMutants"] = agreed
+                if others or named_keys_or_why(path, record)[0]:
+                    same["rerunAll"] = agreed
+                    same["planOthers"] = others
+                else:
+                    same["noMutants"] = agreed
             else:
                 same["main"] = f"{MAIN_CHANGED_CODE}; {why}"
     return same
@@ -1257,7 +1261,8 @@ def local_pull_items(paths, target, explains, head=None, others=None, source=Non
                 common["sameChange"] = same
             line = record.get("line") or ""
             if same and same.get("rerunAll"):
-                common.update(rerunAll=same["rerunAll"], reach={"head": record["head"], "keys": not_reached_of(path, record)})
+                # The plan's mutants that the run did not name run again with those it detected (#586)
+                common.update(rerunAll=same["rerunAll"], reach={"head": record["head"], "keys": same["planOthers"]})
             mark = len(items)
             # A run compared with another commit is another pull request's (at the candidate) or no one's: first, so
             # that it never hides this pull request's run as the newest
@@ -1273,8 +1278,11 @@ def local_pull_items(paths, target, explains, head=None, others=None, source=Non
                 items.append(item("self-mutation", "incomplete", f"{FALLBACK_REASON}, not on the lines that changed"
                                   " (that run's scripts found no change of code)", **common))
             elif record.get("result") == "passed":
-                items.append(item("self-mutation", "passed", (line or "passed") + rebased(same),
-                                  killed=killed_by(path, record), **common))
+                killed = killed_by(path, record)
+                # A run that mutated nothing detected nothing: the plan's mutants run again at the candidate (#586)
+                if same and same.get("rerunAll") and not isinstance(killed, dict) and NO_MUTANT_LINE.match(line):
+                    killed = {}
+                items.append(item("self-mutation", "passed", (line or "passed") + rebased(same), killed=killed, **common))
             elif record.get("result") == "interrupted" or "INCOMPLETE" in line or record.get("exit") == 130:
                 items.append(item("self-mutation", "incomplete", f"not finished: {line}", **common))
             elif survived_explained(record["survived"] if "survived" in record else legacy_survived(path, record),
@@ -1453,6 +1461,33 @@ def run_keys_or_why(path, record):
     return keys, None
 
 
+def named_keys_or_why(path, record):
+    """(the keys that a whole run's line of results.jsonl names with a result that the plan's comparison needs: the
+    mutants its tests detected and the Survived ones, None), or (None, why they are not known). None for a passed run
+    with no mutant in the pull request's lines. The NotReached ones, and those with another result, are not needed:
+    every key of the plan that is not named runs again at the candidate (#586)."""
+    line = record.get("line") or ""
+    if record.get("result") == "passed" and NO_MUTANT_LINE.match(line):
+        return set(), None
+    if not re.search(r"\bself-mutation: (\d+) mutants?:", line):
+        return None, "its line counts no mutants of a whole run"
+    killed = killed_by(path, record)
+    if not isinstance(killed, dict):
+        return None, "its record does not name the mutants that its tests detected"
+    survived = [] if record.get("result") == "passed" else (
+        record["survived"] if "survived" in record else legacy_survived(path, record))
+    if not isinstance(survived, list):
+        return None, "its record does not name its Survived mutants"
+    if set(killed) & set(survived):
+        return None, "its record names a mutant both as detected and as Survived"
+    # As many keys as its line counts detected (Killed, Crash, Timeout) and Survived mutants
+    counted = sum(int(n) for n, _ in re.findall(r"\b(\d+) (Killed|Crash|Timeout|Survived)\b", line.split(" (", 1)[0]))
+    if counted != len(killed) + len(survived):
+        return None, (f"its line counts {counted} mutants detected or Survived, its record names"
+                      f" {len(killed) + len(survived)}")
+    return set(killed) | set(survived), None
+
+
 def same_mutants(plans, target, path, record):
     """The note of a run on an earlier head whose mutants a plan at the merged head, since its merge base, makes the
     same (#558), or None: the merged head's tool and code make those mutants of the pull request's lines and no other,
@@ -1462,22 +1497,39 @@ def same_mutants(plans, target, path, record):
 
 def same_mutants_or_why(plans, target, path, record):
     """(`same_mutants`, None), or (None, why a plan at the merged head did not count the run), for the reason of the
-    row: no plan, plans that disagree, a run whose keys are not known, or other keys."""
+    row: no plan, plans that disagree, a run whose keys are not known, or a key of the run that the plan does not make."""
+    note, why, _ = plan_covers_run(plans, target, path, record)
+    return note, why
+
+
+def plan_covers_run(plans, target, path, record):
+    """(the note, None, the keys of the plan that the run does not name) when a plan at the merged head, since its
+    merge base, makes every mutant that the run detected or that Survived (#558, #586): the run's results stand for
+    those, and each other mutant of the merged head runs again at the candidate (with every one the run detected).
+    The run's NotReached mutants need no keys: those that the merged head still makes are among the plan's others.
+    Else (None, why the plan did not count the run, None)."""
     pair = (target["head"], target["since"])
     if pair not in (plans or {}):
         return None, (f"no usable plan at the merged head {target['head'][:12]} since {target['since'][:12]} was given"
-                      " (scripts/self-mutation.sh --plan, in a folder given with --self-mutation-dir)")
+                      " (scripts/self-mutation.sh --plan, in a folder given with --self-mutation-dir)"), None
     planned = plans[pair]
     if planned is None:
-        return None, f"two plans at the merged head {target['head'][:12]} make other mutants"
-    keys, why = run_keys_or_why(path, record)
-    if keys is None:
-        return None, f"the plan at the merged head cannot be compared with the run: {why}"
-    if planned != keys:
-        return None, (f"the plan at the merged head makes {len(planned)} mutant{'s' if len(planned) != 1 else ''}, the"
-                      f" run made {len(keys)}, {len(planned ^ keys)} of them in one of the two only")
-    return (f"main changed code after its merge base, and a plan at the merged head makes the same {len(keys)}"
-            f" mutant{'s' if len(keys) != 1 else ''}"), None
+        return None, f"two plans at the merged head {target['head'][:12]} make other mutants", None
+    named, why = named_keys_or_why(path, record)
+    if named is None:
+        return None, f"the plan at the merged head cannot be compared with the run: {why}", None
+    # Every key the run names is one of the plan's: as many as it names plus the plan's others are the plan's
+    if not named <= planned:
+        gone = len(named - planned)
+        return None, (f"{gone} of the {len(named)} mutant{'s' if len(named) != 1 else ''} that the run detected or that"
+                      f" Survived {'are' if gone != 1 else 'is'} not among the {len(planned)} of the plan at the merged"
+                      " head"), None
+    others = planned - named
+    note = (f"main changed code after its merge base, and a plan at the merged head makes the {len(named)}"
+            f" mutant{'s' if len(named) != 1 else ''} that the run detected or that Survived")
+    if others:
+        note += f" and {len(others)} other{'s' if len(others) != 1 else ''}, which run again at the candidate"
+    return note, None, sorted(others)
 
 
 def only_runs(directories):
@@ -1628,7 +1680,7 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate, plan
                         " a newer one of this pull request (fetch its head, or give its line a time)")
     # Main changed code between the merge bases: the run counts only when a plan at the merged head makes the same
     # mutants (#558), and then every mutant detected and not reached runs again at the candidate
-    rerun, why = same_mutants_or_why(plans, target, path, record) if relation == "main" else (None, None)
+    rerun, why, others = plan_covers_run(plans, target, path, record) if relation == "main" else (None, None, None)
     if relation == "main" and not rerun:
         return unusable(f"ran before {MAIN_CHANGED_CODE}; {why}")
     try:
@@ -1660,7 +1712,8 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate, plan
         after = None
     if after is None:
         return unusable("git could not tell which tests changed after it")
-    reach = not_reached_of(path, record) if after or rerun else []
+    # With a plan at the merged head: its mutants that the run did not name run again in place of its NotReached ones
+    reach = others if rerun else (not_reached_of(path, record) if after else [])
     if reach is None:
         return unusable("recorded no keys of its NotReached mutants, which the tests changed after it may reach")
     # (3) every survivor detected by a later run of --only at a head with the same code, or explained
@@ -2892,7 +2945,10 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         gone = [k for k in keys if k not in results]
         # A mutant that no test reached on the earlier head may stay so at the candidate
         weak = [k for k in keys if results.get(k) == "Survived" or (results.get(k) == "NotReached" and k not in reached)]
-        odd = [k for k in keys if k in results and results[k] not in DETECTED + ("Survived", "NotReached")]
+        # ... and one that did not compile there, as at the head itself, where self-mutation passes with it (#586):
+        # a mutant detected on the earlier head is answered only by a verdict
+        odd = [k for k in keys if k in results and results[k] not in DETECTED + ("Survived", "NotReached")
+               and not (results[k] == "CompileError" and k in reached)]
         if weak:
             status, reason = "failed", (f"{len(weak)} of its mutants are no longer detected at the candidate"
                                         f" ({', '.join(f'{k}: {results[k]}' for k in weak)}): add a test or accept them")
