@@ -684,7 +684,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func firstFailureRefusal(planned: (xcode: Xcode, evidence: BaselineEvidence, selected: [String]?), mutant: Mutant,
                                      provisional: Bool) -> String? {
         typealias Skip = FirstFailureSkip
-        guard planned.selected == nil || planned.selected == firstSuites(of: mutant.id)?.suites else { return Skip.narrowed }
+        guard Self.mayStopAtFirstFailure(selected: planned.selected, firstSuites: firstSuites(of: mutant.id)?.suites) else { return Skip.narrowed }
         guard inputs.runner == nil else { return Skip.runner }
         guard inputs.config.stopAtFirstFailure else { return Skip.disabled }
         guard let setup = inputs.shared else { return Skip.noSharedProcess }
@@ -724,6 +724,12 @@ final class MutantExecutor: @unchecked Sendable {
         }
     }
     private var randomOrderNoted = false
+
+    /// Whether a run of a mutant alone against `selected` is one that may stop at its first failing test: against all
+    /// selected tests (nil), or against the suites run first for it (`firstSuites`), not against other narrowed tests.
+    static func mayStopAtFirstFailure(selected: [String]?, firstSuites: [String]?) -> Bool {
+        selected == nil || selected == firstSuites
+    }
 
     /// The keys of `durations.breakdown.firstFailureSkipped`: why a mutant run alone against all selected tests, or
     /// against the suites run first, was not stopped at its first failing test (#565).

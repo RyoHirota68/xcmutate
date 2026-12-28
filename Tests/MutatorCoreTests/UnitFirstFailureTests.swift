@@ -120,6 +120,14 @@ import Testing
         #expect(refusal(["B/FareTests"], expected: 2) == Skip.suitesTestCount)
         #expect(refusal(["Other/FareTests"], expected: 0) == Skip.suitesInNoUnit)
         #expect(refusal(["B/FareTests"], setup: configurations, known: [0: 6, 1: 3, 2: 6, 3: 3], expected: 1) == Skip.configurations)
+
+        // Which runs may stop at their first failure at all: against every test, or against the suites run first;
+        // a run of other narrowed tests is not counted
+        #expect(MutantExecutor.mayStopAtFirstFailure(selected: nil, firstSuites: nil))
+        #expect(MutantExecutor.mayStopAtFirstFailure(selected: nil, firstSuites: ["B/FareTests"]))
+        #expect(MutantExecutor.mayStopAtFirstFailure(selected: ["B/FareTests"], firstSuites: ["B/FareTests"]))
+        #expect(!MutantExecutor.mayStopAtFirstFailure(selected: ["B/FareTests"], firstSuites: nil))
+        #expect(!MutantExecutor.mayStopAtFirstFailure(selected: ["B/FareTests"], firstSuites: ["A/SlowTests"]))
     }
 
     /// The line of the breakdown says why mutants were not stopped at their first failing test, the most frequent
@@ -137,8 +145,11 @@ import Testing
         breakdown.wholeSelectionSeconds = 0
         breakdown.firstFailureSkipped = ["recheck": 40]
         #expect(breakdown.line.hasSuffix("; 40 mutants run alone not stopped at the first failing test (40 recheck)"), "\(breakdown.line)")
-        breakdown.firstFailureSkipped = ["runner": 4, "noAnswer": 1]
+        breakdown.firstFailureSkipped = ["runner": 4, "noAnswer": 1, "recheck": 0]
         #expect(breakdown.firstFailureNote == "1 mutant run alone not stopped at the first failing test (1 noAnswer)")
+        // A reason with no mutant says nothing, and nothing is said when every reason has none
+        breakdown.firstFailureSkipped = ["recheck": 0]
+        #expect(breakdown.firstFailureNote == "")
         breakdown.firstFailureSkipped = ["runner": 4, "disabled": 1, "noSharedProcess": 2]
         #expect(breakdown.firstFailureNote == "")
         #expect(!breakdown.line.contains("not stopped at the first failing test"))
