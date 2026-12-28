@@ -119,6 +119,14 @@ import Testing
         #expect(BuildTestIdentity.toolchain(runner: .xcodebuild, interruptedBy: nil, capture: { _ in "xcode-select: error: tool 'xcodebuild' requires Xcode" }) == nil)
     }
 
+    /// The version lines are read without the spaces around them: an output with indented lines or spaces at their
+    /// ends names the same toolchain as one without, and an indented version line is still found.
+    @Test func theVersionLinesAreReadWithoutTheSpacesAroundThem() {
+        #expect(BuildTestIdentity.versionLines("  Xcode 27.2 \n\tBuild version 27C100\t\n", xcodebuild: true) == "Xcode 27.2\nBuild version 27C100")
+        #expect(BuildTestIdentity.versionLines("Apple Swift version 6.4 \n  Target: arm64-apple-macosx27.0\n", xcodebuild: false)
+            == "Apple Swift version 6.4\nTarget: arm64-apple-macosx27.0")
+    }
+
     /// The version commands run where the build runs, where a toolchain manager may pick the toolchain from a file.
     @Test func theToolchainIsReadWhereTheBuildRuns() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-cwd-\(UUID().uuidString)")
