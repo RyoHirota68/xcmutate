@@ -210,6 +210,18 @@ import Testing
         #expect(!manual.heartbeatRunning)
     }
 
+    /// The timer ticks at most every 5 s, and more often for a short interval (a quarter of it): with an interval of
+    /// 0.04 s, the first heartbeat comes well before 5 s.
+    @Test func theTimerTicksOftenEnoughForAShortInterval() {
+        let beat = DispatchSemaphore(value: 0)
+        let timed = ProgressRecorder(interval: 0.04, standardError: { line in if line.contains("still running") { beat.signal() } }, heartbeat: .timer)
+        let start = Date()
+        timed.begin("build")
+        #expect(beat.wait(timeout: .now() + 30) == .success)
+        timed.end()
+        #expect(Date().timeIntervalSince(start) < 4)
+    }
+
     /// Ending a phase by its identity leaves a phase that began after it open.
     @Test func endingAnEarlierPhaseLeavesTheLaterOneOpen() {
         let recorder = Self.recorder(Clock())
