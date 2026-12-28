@@ -1192,10 +1192,13 @@ def same_change(source, target, record, path=None, plans=None):
         # ... unless a plan at the merged head makes the same mutants as the run did (#558): then every mutant it
         # detected, and every one it did not reach, runs again at the candidate
         if same.get("main") == MAIN_CHANGED_CODE and path is not None:
-            agreed = same_mutants(plans, target, path, record)
+            agreed, why = same_mutants_or_why(plans, target, path, record)
             if agreed:
                 same.pop("main")
-                same["rerunAll"] = agreed
+                # Nothing to run again when neither made a mutant of the pull request's lines
+                same["rerunAll" if run_keys(path, record) else "noMutants"] = agreed
+            else:
+                same["main"] = f"{MAIN_CHANGED_CODE}; {why}"
     return same
 
 
@@ -1399,7 +1402,9 @@ def plans_of(directories):
                     and isinstance(arguments, list) and len(arguments) == 2 and arguments[0] == "--since"
                     and entry.get("builtFromHead") is True and entry.get("dirty") is False
                     and entry.get("runOptionsOf") == "head"
-                    and entry.get("exitStatus") == 0 and entry.get("status") == "ready"
+                    and ((entry.get("exitStatus") == 0 and entry.get("status") == "ready")
+                         # No mutant on the pull request's lines at the merged head: `xcmutate plan` exits with 4
+                         or (entry.get("exitStatus") == 4 and entry.get("status") == "noCandidates" and keys == []))
                     and isinstance(keys, list) and all(isinstance(k, str) and k for k in keys)
                     and entry.get("selected") == len(keys) and entry.get("candidates") == len(keys)
                     and entry.get("maxMutants") is None and entry.get("shard") is None and not entry.get("skipped")):
@@ -1410,30 +1415,69 @@ def plans_of(directories):
 
 
 def run_keys(path, record):
-    """The keys of every mutant of a whole run, from its line of results.jsonl: those detected by tests (killed), the
-    Survived and the NotReached ones, when they are as many as the mutants its line counts (no other result, such as a
-    mutant that did not compile or an accepted one); else None."""
-    count = re.search(r"\bself-mutation: (\d+) mutants?:", record.get("line") or "")
+    """The keys of every mutant of a whole run, from its line of results.jsonl (`run_keys_or_why`), or None."""
+    return run_keys_or_why(path, record)[0]
+
+
+# How scripts/run-checks.py ends a whole run since the merge base that mutated nothing: no line that the pull request
+# changed in Sources/ has a mutant (its own check, not the run on a file instead)
+NO_MUTANT_LINE = re.compile(r"^self-mutation: no mutant in the lines of Sources/ that changed since [0-9a-f]{7,40}$")
+
+
+def run_keys_or_why(path, record):
+    """(the keys of every mutant of a whole run, None) from its line of results.jsonl: those detected by tests
+    (killed), the Survived and the NotReached ones, when they are as many as the mutants its line counts (no other
+    result, such as a mutant that did not compile or an accepted one); none for a passed run with no mutant in the
+    pull request's lines. Else (None, why its keys are not known)."""
+    line = record.get("line") or ""
+    if record.get("result") == "passed" and NO_MUTANT_LINE.match(line):
+        return set(), None
+    count = re.search(r"\bself-mutation: (\d+) mutants?:", line)
+    if not count:
+        return None, "its line counts no mutants of a whole run"
     killed = killed_by(path, record)
+    if not isinstance(killed, dict):
+        return None, "its record does not name the mutants that its tests detected"
     survived = [] if record.get("result") == "passed" else (
         record["survived"] if "survived" in record else legacy_survived(path, record))
+    if not isinstance(survived, list):
+        return None, "its record does not name its Survived mutants"
     reach = not_reached_of(path, record)
-    if not count or not isinstance(killed, dict) or not isinstance(survived, list) or reach is None:
-        return None
+    if reach is None:
+        return None, ("its record does not name its NotReached mutants (scripts/run-checks.py records them from #542"
+                      " on), and no report of the run was kept next to it")
     keys = set(killed) | set(survived) | set(reach)
-    return keys if len(keys) == len(killed) + len(survived) + len(reach) == int(count.group(1)) else None
+    if not len(keys) == len(killed) + len(survived) + len(reach) == int(count.group(1)):
+        return None, (f"its line counts {count.group(1)} mutants, of which {len(keys)} were detected, Survived or"
+                      " NotReached (others, such as one that did not compile, have no key in the record)")
+    return keys, None
 
 
 def same_mutants(plans, target, path, record):
     """The note of a run on an earlier head whose mutants a plan at the merged head, since its merge base, makes the
     same (#558), or None: the merged head's tool and code make those mutants of the pull request's lines and no other,
     so the run's results stand for them, with every mutant it detected and did not reach run again at the candidate."""
-    planned = (plans or {}).get((target["head"], target["since"]))
-    keys = run_keys(path, record)
-    if not planned or keys is None or planned != keys:
-        return None
+    return same_mutants_or_why(plans, target, path, record)[0]
+
+
+def same_mutants_or_why(plans, target, path, record):
+    """(`same_mutants`, None), or (None, why a plan at the merged head did not count the run), for the reason of the
+    row: no plan, plans that disagree, a run whose keys are not known, or other keys."""
+    pair = (target["head"], target["since"])
+    if pair not in (plans or {}):
+        return None, (f"no usable plan at the merged head {target['head'][:12]} since {target['since'][:12]} was given"
+                      " (scripts/self-mutation.sh --plan, in a folder given with --self-mutation-dir)")
+    planned = plans[pair]
+    if planned is None:
+        return None, f"two plans at the merged head {target['head'][:12]} make other mutants"
+    keys, why = run_keys_or_why(path, record)
+    if keys is None:
+        return None, f"the plan at the merged head cannot be compared with the run: {why}"
+    if planned != keys:
+        return None, (f"the plan at the merged head makes {len(planned)} mutant{'s' if len(planned) != 1 else ''}, the"
+                      f" run made {len(keys)}, {len(planned ^ keys)} of them in one of the two only")
     return (f"main changed code after its merge base, and a plan at the merged head makes the same {len(keys)}"
-            f" mutant{'s' if len(keys) != 1 else ''}")
+            f" mutant{'s' if len(keys) != 1 else ''}"), None
 
 
 def only_runs(directories):
@@ -1584,9 +1628,9 @@ def whole_then_only_items(source, target, paths, runs, explains, candidate, plan
                         " a newer one of this pull request (fetch its head, or give its line a time)")
     # Main changed code between the merge bases: the run counts only when a plan at the merged head makes the same
     # mutants (#558), and then every mutant detected and not reached runs again at the candidate
-    rerun = same_mutants(plans, target, path, record) if relation == "main" else None
+    rerun, why = same_mutants_or_why(plans, target, path, record) if relation == "main" else (None, None)
     if relation == "main" and not rerun:
-        return unusable(f"ran before {MAIN_CHANGED_CODE}")
+        return unusable(f"ran before {MAIN_CHANGED_CODE}; {why}")
     try:
         current = contains(source, earlier, FAILS_ON_SURVIVED)
     except Failure:
