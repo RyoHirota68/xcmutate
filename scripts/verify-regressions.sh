@@ -46,7 +46,7 @@ OUT="${OUT:-$REPO/.build/regression}"
 CHECKER="${CHECKER:-$REPO/scripts/check-regression.py}"
 
 # The fixtures, in the default order. Each has a function fixture_<name> below with all its runs.
-FIXTURES="StateLeak WorkCopyLeftover SharedState Shapes StateAcrossSuites FlakyOutsideReach DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment InfectionWitness CodableDecoding OwnLeftover LeftoverAfterSuitesFirst"
+FIXTURES="StateLeak WorkCopyLeftover SharedState Shapes StateAcrossSuites FlakyOutsideReach FlakyOutsideUneven DependentSuites LeftoverElsewhere HiddenByOtherSuite OnceOutsideGate UnevenInOneTarget KillerSuitesFirst InlinableBodies ToolEnvironment InfectionWitness CodableDecoding OwnLeftover LeftoverAfterSuitesFirst"
 
 usage() { echo "usage: $0 [--list] [--first \"<fixture> ...\"] [<fixture>]"; }
 ONLY=""
@@ -183,6 +183,14 @@ fixture_FlakyOutsideReach() {
   EXPECTED=expected-unconfirmed.json
   flaky_marker; run FlakyOutsideReach reach-unconfirmed FlakyOutsideReach --select-tests reach --confirm-kills none
   EXPECTED=expected.json
+}
+
+# A mutant run against all tests for another reason than a recheck (its code runs once per process): one failure of a
+# test outside its reach is repeated after a passing run without mutants, as in a recheck (#559)
+flaky_uneven_marker() { [ "$LIST" = 1 ] || rm -f "$SCRATCH/xcmutate-regression-flaky-outside-uneven.marker"; }
+fixture_FlakyOutsideUneven() {
+  flaky_uneven_marker; run FlakyOutsideUneven reach FlakyOutsideUneven --select-tests reach
+  flaky_uneven_marker; run FlakyOutsideUneven reach-shared FlakyOutsideUneven --select-tests reach --shared-process
 }
 
 # A suite that needs what another suite leaves in the process: it passes in a run of all tests and fails by itself.

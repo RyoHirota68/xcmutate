@@ -385,7 +385,10 @@ import Testing
             #expect(strict.confirmationRuns == 2)
             #expect(strict.unconfirmedKills == 1)
             #expect(strict.warnings.filter { $0.kind == "unconfirmedKill" }.map(\.key) == [ConfigJournalAndReportTests.mutant(1).key])
-            #expect(strict.results[1]?.detail?.contains("state left by an earlier run") == true)
+            // No test failed outside a reach (there is none): the leftover is the one cause named
+            #expect(strict.results[1]?.detail?.hasSuffix("passed: the first failure came from state left by an earlier run") == true,
+                    "\(strict.results[1]?.detail ?? "")")
+            #expect(strict.warnings.first { $0.kind == "unconfirmedKill" }?.message.hasSuffix("the first failure came from state that an earlier run left behind.") == true)
             #expect(strict.results[2]?.detail?.contains("confirmed") == true)
             #expect(strict.results[2]?.attempts == 2)
         }

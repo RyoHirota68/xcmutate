@@ -92,6 +92,9 @@ struct ControlRunTests {
         var suites: [Int: String] = [:]
         /// Mutants that the tests of both suites reach: narrowing to them is the whole selection.
         var everySuite: Set<Int> = []
+        /// Mutants of `suites` that one test only reached (A/one()): code that may run once per process, so the mutant
+        /// is not narrowed and runs against every test, though its reach is known.
+        var reachedByOneTest: Set<Int> = []
         /// Where `passesAndLeavesAFile` and `leavesInTheWorkCopy` write.
         var leftoversRoot: URL?
         /// What each run of a mutant leaves in `leftoversRoot`, whatever its behaviour: a file, or (not removable) a
@@ -168,7 +171,7 @@ struct ControlRunTests {
             for (id, suite) in suites {
                 reach.reached.insert(id)
                 reach.suites[id] = [suite]
-                reach.tests[id] = ["\(suite)/one()", "\(suite)/two()"]
+                reach.tests[id] = reachedByOneTest.contains(id) ? ["\(suite)/one()"] : ["\(suite)/one()", "\(suite)/two()"]
             }
             for id in everySuite {
                 reach.reached.insert(id)
@@ -572,6 +575,56 @@ struct ControlRunTests {
         }
     }
 
+    /// A mutant that is run against every test without being a recheck (one test reached it: code that may run once
+    /// per process, `unnarrowed`) and that fails only in a suite that does not reach it is repeated after a passing run
+    /// without mutants, as a recheck is (#559). A test that does not always pass fails once: the mutant is Survived. A
+    /// test outside the reach that detects the mutant (through state kept in the process) fails again: Killed.
+    @Test func aRunOfEveryTestThatFailsOnlyOutsideTheReachIsRepeated() throws {
+        try withTemporaryDirectory { directory in
+            func project() -> Project {
+                let project = Project()
+                project.followsSelection = true
+                project.suites = [0: "A", 1: "A"]
+                project.reachedByOneTest = [0, 1]
+                project.behaviours = [0: .failsOnceWhenEveryTestRuns, 1: .failsOnlyWhenEveryTestRuns]
+                return project
+            }
+            let flaky = project()
+            let executor = try run(flaky, mutants: 2, in: directory)
+            #expect((0..<2).map { executor.results[$0]?.status } == [.survived, .killed])
+            #expect(flaky.log == ["m0:all", "c", "m0:all", "m1:all", "c", "m1:all"], "\(flaky.log)")
+            #expect(executor.unnarrowedCount == 2 && executor.recheckedSurvivors == 0)
+            #expect(executor.confirmationRuns == 2 && executor.unconfirmedKills == 1)
+            // Not counted as a recheck, and its texts do not say that it passed tests that reach it
+            #expect(executor.recheckFailuresNotRepeated == 0)
+            let detail = executor.results[0]?.detail ?? ""
+            #expect(detail.hasPrefix("against the whole selection, only tests of suites that do not reach it failed (B/one()"), "\(detail)")
+            // No run of its own came before: the mutant did not cause the failure
+            #expect(detail.hasSuffix("passed: the failure was not the mutant's doing"), "\(detail)")
+            let warning = executor.warnings.first { $0.kind == "unconfirmedKill" }
+            #expect(warning?.key == ConfigJournalAndReportTests.mutant(0).key)
+            #expect(warning?.message.contains("was run against the whole selection, and only tests of suites that do not reach it failed (B/one())") == true,
+                    "\(warning?.message ?? "")")
+            #expect(executor.results[0]?.attempts == 2)
+            #expect(executor.results[1]?.detail?.contains("confirmed: failed again right after the tests had passed without mutants") == true)
+
+            // Right after another mutant's passing run, not after one without mutants: that mutant may have left
+            // something behind, but the mutant itself made no run before, and the failure is still not its doing
+            let afterOther = project()
+            afterOther.behaviours = [0: .passes, 1: .failsOnceWhenEveryTestRuns]
+            let other = try run(afterOther, mutants: 2, in: directory)
+            #expect((0..<2).map { other.results[$0]?.status } == [.survived, .survived])
+            #expect(afterOther.log == ["m0:all", "m1:all", "c", "m1:all"], "\(afterOther.log)")
+            #expect(other.results[1]?.detail?.hasSuffix("passed: the failure was not the mutant's doing") == true, "\(other.results[1]?.detail ?? "")")
+
+            // --confirm-kills none: the failure counts as it is
+            let plain = project()
+            let unconfirmed = try run(plain, mutants: 2, confirmation: .none, in: directory)
+            #expect((0..<2).map { unconfirmed.results[$0]?.status } == [.killed, .killed])
+            #expect(unconfirmed.confirmationRuns == 0)
+        }
+    }
+
     /// A test of a suite that does not reach the mutant, and that does not always pass, fails in the recheck of a survivor. The run is
     /// repeated after a passing run without mutants; it passes, and the mutant is Survived. A test of the reach that
     /// fails in the recheck is a detection when it fails again after a passing run without mutants (the recheck of
@@ -593,11 +646,28 @@ struct ControlRunTests {
             #expect(executor.recheckFailuresNotRepeated == 1)
             #expect(executor.confirmationRuns == 2)
             #expect(executor.unconfirmedKills == 1)
-            #expect(executor.results[0]?.detail?.contains("only tests of suites that do not reach it failed (B/one()") == true)
+            #expect(executor.results[0]?.detail?.hasPrefix("passed the tests that reach it; against the whole selection, only tests of suites that do not reach it failed (B/one()") == true,
+                    "\(executor.results[0]?.detail ?? "")")
+            #expect(executor.warnings.first { $0.kind == "unconfirmedKill" }?.message.contains("passed the tests that reach it, and in its run against the whole selection only tests") == true)
             #expect(executor.results[0]?.attempts == 2)
             #expect(executor.results[0]?.selectedTests == nil)
             #expect(executor.warnings.filter { $0.kind == "unconfirmedKill" }.map(\.key) == [ConfigJournalAndReportTests.mutant(0).key])
             #expect(executor.results[0]?.detail?.contains("and the run right after the tests had passed without mutants passed") == true)
+            // No passing run without mutants came right before the recheck (mutant 1's narrowed run did): what an
+            // earlier run left is a cause too, and the detail names both
+            #expect(executor.results[0]?.detail?.hasSuffix("the failure came from a test that does not always pass, or from state that an earlier run left behind") == true,
+                    "\(executor.results[0]?.detail ?? "")")
+
+            // A recheck right after a passing run without mutants (mutant 1 failed its suite, so every test is run
+            // without mutants first): nothing an earlier run left can explain the failure, and the detail says so
+            let afterControl = Project()
+            afterControl.recheck = true
+            afterControl.suites = [0: "A", 1: "A"]
+            afterControl.behaviours = [0: .failsOnceWhenEveryTestRuns, 1: .fails]
+            let rechecked = try run(afterControl, mutants: 2, in: directory)
+            #expect((0..<2).map { rechecked.results[$0]?.status } == [.survived, .killed])
+            #expect(afterControl.log == ["m0", "m1", "c:T/A", "c", "m0:all", "c", "m0:all"], "\(afterControl.log)")
+            #expect(rechecked.results[0]?.detail?.hasSuffix("passed: the failure was not the mutant's doing") == true, "\(rechecked.results[0]?.detail ?? "")")
 
             // --confirm-kills restore: the texts say that the destination may have been put back instead. (The snapshot
             // of a simulator that does not exist cannot be put back: the tests are run without mutants as with auto.)
@@ -660,6 +730,17 @@ struct ControlRunTests {
         #expect(!selector.failedOnlyOutsideReach(of: 5, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
         // A failure that is not named Suite/test is not known to be outside
         #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["ObservableThrottleTest"]))
+        // A switch also evaluated outside every test (at launch): what it set is there for every suite, none is outside (#559)
+        var atLaunch = reach
+        atLaunch.outside = [0]
+        let launched = ReachSelector(reach: atLaunch, suites: selector.suites, totalTestCount: 5)
+        #expect(!launched.failedOnlyOutsideReach(of: 0, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
+        #expect(launched.failedOnlyOutsideReach(of: 1, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
+        // A reach that cannot narrow (tests overlapped in the trace): which suite ran a switch is not known
+        var overlapped = reach
+        overlapped.reliable = false
+        let unknown = ReachSelector(reach: overlapped, suites: selector.suites, totalTestCount: 5)
+        #expect(!unknown.failedOnlyOutsideReach(of: 1, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
     }
 
     /// A suite that passes in a run of all tests and fails when it is run by itself (it needs what
@@ -678,9 +759,10 @@ struct ControlRunTests {
             #expect((0..<3).map { executor.results[$0]?.status } == [.survived, .killed, .killed])
             // m0 narrowed to B fails; B by itself without mutants fails, twice; every test passes; B by itself fails
             // again: B needs the others. m0 and m1 are then run against every test (after a run of every test
-            // without mutants, since the last run did not pass). m1 fails; before m2, its suite A is run without
-            // mutants and passes by itself, so m2's failure needs no further check
-            #expect(project.log == ["m0", "c:T/B", "c:T/B", "c", "c:T/B", "c", "m0:all", "m1:all", "c:T/A", "m2"])
+            // without mutants, since the last run did not pass). m1 fails, in A/one(), a suite that does not reach
+            // it: that run is repeated after a passing run of every test without mutants, and fails again (#559).
+            // Before m2, its suite A is run without mutants and passes by itself, so m2's failure needs no further check
+            #expect(project.log == ["m0", "c:T/B", "c:T/B", "c", "c:T/B", "c", "m0:all", "m1:all", "c", "m1:all", "c:T/A", "m2"])
             #expect(executor.warnings.map(\.kind) == ["dependentTests"])
             #expect(executor.warnings.first?.message.contains("T/B") == true)
             #expect(executor.results[0]?.selectedTests == nil)

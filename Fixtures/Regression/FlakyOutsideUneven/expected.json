@@ -1,0 +1,13 @@
+{
+  "comment": "fare(_:) is evaluated only through values that the tests keep for the life of the process, so its switches are evaluated unequally often in two runs without mutants, and each of its mutants is run alone against all tests, not as a recheck. AWarmUpTests computes the kept fares and is the only suite that reaches fare(_:); BKeptFareTests checks them, so it detects the condition-constant and return-value mutants without reaching them: those failures repeat right after the tests passed without mutants, and the mutants stay Killed. The boundary mutant passes every test except CTimingTests, a test that does not always pass and never runs fare(_:): it fails once, the first time a mutant is on that the kept fares do not show. That run is repeated, passes, and the mutant is Survived with the warning unconfirmedKill (#559).",
+  "statuses": {
+    "fare(_:)::condition-constant": "Killed",
+    "fare(_:)::boundary": "Survived",
+    "fare(_:)::return-value": ["Killed", "Killed"]
+  },
+  "warnings": ["unconfirmedKill"],
+  "details": {
+    "fare(_:)::boundary": ["against the whole selection, only tests of suites that do not reach it failed (CTimingTests/testTheTimerFiresInTime()"],
+    "fare(_:)::condition-constant": ["confirmed: failed again right after the tests had passed without mutants"]
+  }
+}
