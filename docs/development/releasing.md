@@ -182,16 +182,21 @@ calls.
    tool from the head (the HEAD and the state of the tree are taken before the build and checked after it) and runs
    `xcmutate plan` with the options of the run, which takes the steps of `run` up to the list of mutants without a
    build of the package or a test, and appends the keys of the mutants to `plans.jsonl` next to `selection.json`; give
-   that folder with `--self-mutation-dir`. The keys must be the same set as those that the run's line names: the
-   mutants its tests detected, the Survived and the NotReached ones, as many as its line counts (a run with another
-   result, such as a mutant that did not compile, cannot be compared). Then every mutant that the run detected, and
-   every one it did not reach, runs again at the candidate as below, whether a test changed or not: the code that its
-   tests run changed. A run whose line says that no line of the pull request has a mutant counts with a plan that
-   ends with `noCandidates` (no keys); nothing runs again then
-   ([#577](https://github.com/RyoHirota68/xcmutate/issues/577)). When no plan counts the run, the row says why: no
-   usable plan, two plans that disagree, a run whose keys are not known (a record before #542 names no NotReached
-   mutant, and no report of the run was kept), or other keys. Its scripts, too, must fail self-mutation on a Survived
-   mutant (#226). When the merged head is not in
+   that folder with `--self-mutation-dir`. Every key that the run's line names as detected (Killed, Crash or Timeout) or
+   Survived must be one of the plan's ([#586](https://github.com/RyoHirota68/xcmutate/issues/586)), and the record must
+   name as many of them as its line counts: then those keys and the plan's other keys add up to the plan's keys, and a
+   run with a key that the plan does not make does not count. Every mutant that the run detected, and every other mutant
+   of the plan (one that the run did not reach, did not compile, or did not make), runs again at the candidate as below,
+   whether a test changed or not: the code that its tests run changed; one of those that Survives there fails the row. A
+   mutant that the run did not detect or reach may end there as NotReached or CompileError, as at the head itself,
+   where self-mutation passes with them; one that the run detected must be detected again. A Survived mutant of the run
+   needs a test or a reason in the description, as on the head itself. A run whose line says that no line of the pull
+   request has a mutant counts with a plan that ends with `noCandidates` (no keys), and nothing runs again then
+   ([#577](https://github.com/RyoHirota68/xcmutate/issues/577)), or with a plan that has mutants, which run again
+   ([#586](https://github.com/RyoHirota68/xcmutate/issues/586)). When no plan counts the run, the row says why: no
+   usable plan, two plans that disagree, a run whose keys are not known (a record before #435 names no detected mutant,
+   and no report of the run was kept), or a key of the run that the plan does not make. Its scripts, too, must fail
+   self-mutation on a Survived mutant (#226). When the merged head is not in
    the clone, the row says so (`git fetch origin pull/<number>/head`). A run of `checks.yml` counts only on the head
    itself. A pull request that changes only tests gets no row, and no pull request's run mutates the lines of earlier
    ones again.
@@ -210,8 +215,8 @@ calls.
    the same files alone are not enough). A newest whole run whose merge base `main` changed code after leaves the row
    incomplete, as a run of the same change does ([#557](https://github.com/RyoHirota68/xcmutate/issues/557)), and
    a detection by a run of `--only` at such a head counts for nothing, while a miss there still decides as below.
-   With a plan at the merged head that makes the same mutants as the whole run, both count, and every mutant detected
-   on A or by such a run of `--only`, and every one NotReached on A, runs again at the candidate
+   With a plan at the merged head that makes every mutant detected or Survived on A, both count, and every mutant
+   detected on A or by such a run of `--only`, and every other mutant of the plan, runs again at the candidate
    ([#558](https://github.com/RyoHirota68/xcmutate/issues/558)).
    (3) Each mutant that Survived on A is detected (Killed, Crash, Timeout or Accepted) by the newest run of `--only`
    that names it, given nothing but `--only`, made after the run on A at a head B with the same code, by a test added

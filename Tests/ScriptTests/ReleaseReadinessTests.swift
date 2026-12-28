@@ -1061,10 +1061,25 @@ import Testing
                 record.replacingOccurrences(of: Self.pullHead, with: head)
             }
             func judged(_ lines: [String], facts: [String: Any] = [:], replay name: String = "per-pull",
-                        plans: [[String: Any]] = []) throws -> Result {
+                        plans: [[String: Any]] = [], extra: [String] = []) throws -> Result {
                 let path = directory.appendingPathComponent("results-\(UUID().uuidString).jsonl")
                 try (lines.joined(separator: "\n") + "\n").write(to: path, atomically: true, encoding: .utf8)
-                return try Self.run(replay(facts, name), ["--local", path.path] + (try Self.plansFolder(plans, in: directory)))
+                return try Self.run(replay(facts, name), ["--local", path.path] + (try Self.plansFolder(plans, in: directory))
+                                    + extra)
+            }
+            // A run of --only at the candidate with those results: its --self-mutation-dir
+            func rerun(_ statuses: [String: String]) throws -> [String] {
+                let folder = directory.appendingPathComponent("rerun-\(UUID().uuidString)")
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let report: [String: Any] = [
+                    "commit": ["sha": Self.fixture.candidate, "dirty": false], "interrupted": false, "unevaluatedCount": 0,
+                    "pendingKeys": [String](), "startedAt": "2026-12-30T12:00:00Z", "finishedAt": "2026-12-30T12:10:00Z",
+                    "results": statuses.sorted { $0.key < $1.key }.map { ["mutant": ["key": $0.key], "status": $0.value] }]
+                let selection: [String: Any] = ["head": Self.fixture.candidate, "builtFromHead": true, "exitStatus": 0,
+                                                "arguments": statuses.keys.sorted().flatMap { ["--only", $0] }]
+                try JSONSerialization.data(withJSONObject: report).write(to: folder.appendingPathComponent("report.json"))
+                try JSONSerialization.data(withJSONObject: selection).write(to: folder.appendingPathComponent("selection.json"))
+                return ["--self-mutation-dir", folder.path]
             }
             func row(_ lines: [String]) throws -> [String: Any] { try #require(try judged(lines).pulls["#501"]) }
 
@@ -1147,23 +1162,45 @@ import Testing
             let counting = { (line: String) in killing(on(earlier, Self.pullRecord(since: earlierSince, line: line))) }
             let one = "self-mutation: 1 mutants: 1 Killed"
             let moved: [String: Any] = ["code diff \(earlierSince) \(Self.pullSince)": "Sources/Other.swift\n",
-                                        "contains \(earlier) \(a1)": true, "contains \(earlier) \(b2)": true]
+                                        "contains \(earlier) \(a1)": true, "contains \(earlier) \(b2)": true,
+                                        "test names changed \(earlier) \(Self.pullHead)": [String]()]
             let agreed = try judged([counting(one)], facts: moved, replay: "per-pull-tests-changed", plans: [Self.plan([key])])
             #expect(agreed.pulls["#501"]?["status"] as? String == "passed", "\(agreed.pulls)")
             let again = try #require(retests(agreed).first)
             #expect(again["keys"] as? [String] == [key] && again["status"] as? String == "missing", "\(again)")
             #expect((again["reason"] as? String)?.contains("main changed code after the run's merge base") == true, "\(again)")
-            // ... not with other keys, a plan that does not count, another head, or a run whose results do not name
-            // every mutant it made
+            // ... also when the plan makes others than the run named (#586): those run again at the candidate too, as
+            // NotReached ones would; so do the run's NotReached and other mutants, whose keys need not be recorded
             for (plans, line) in [([Self.plan([key, "Sources/A.swift::f()::op::9"])], one),
+                                  ([Self.plan([key, "Sources/A.swift::f()::op::9"])], "self-mutation: 2 mutants: 1 Killed, 1 NotReached"),
+                                  ([Self.plan([key, "Sources/A.swift::f()::op::9"])], "self-mutation: 2 mutants: 1 Killed, 1 CompileError")] {
+                let row = try judged([counting(line)], facts: moved, replay: "per-pull-tests-changed", plans: plans)
+                #expect(row.pulls["#501"]?["status"] as? String == "passed", "\(line): \(row.pulls)")
+                let again = try #require(retests(row).first)
+                #expect(again["keys"] as? [String] == [key, "Sources/A.swift::f()::op::9"].sorted(), "\(again)")
+                #expect((again["reason"] as? String)?.contains("killed or did not reach") == true, "\(again)")
+            }
+            // The run again at the candidate decides: a mutant of the plan that did not compile there is an answer, as it
+            // is at the head itself (#586), but not one that the run detected, nor one that could not be run
+            let nine = "Sources/A.swift::f()::op::9"
+            for (statuses, status) in [([key: "Killed", nine: "CompileError"], "passed"),
+                                       ([key: "Killed", nine: "NotReached"], "passed"),
+                                       ([key: "Killed", nine: "Survived"], "failed"),
+                                       ([key: "CompileError", nine: "Killed"], "incomplete"),
+                                       ([key: "Killed", nine: "RunnerError"], "incomplete")] {
+                let result = try judged([counting(one)], facts: moved, replay: "per-pull-tests-changed",
+                                        plans: [Self.plan([key, nine])], extra: try rerun(statuses))
+                #expect(retests(result).first?["status"] as? String == status, "\(statuses): \(retests(result))")
+            }
+            // ... not when the plan lacks a mutant that the run detected, nor a plan that does not count, another head
+            for (plans, line) in [([Self.plan(["Sources/A.swift::f()::op::9"])], one),
                                   ([Self.plan([key], change: ["dirty": true])], one),
                                   ([Self.plan([key], change: ["builtFromHead": false])], one),
                                   ([Self.plan([key], change: ["runOptionsOf": NSNull()])], one),
                                   ([Self.plan([key], change: ["status": "needsInput"])], one),
                                   ([Self.plan([key], change: ["head": earlier])], one),
                                   ([Self.plan([key], change: ["arguments": ["--since", Self.pullSince, "--max-mutants", "1"]])], one),
-                                  ([Self.plan([key]), Self.plan([key, "Sources/A.swift::f()::op::9"])], one),
-                                  ([Self.plan([key])], "self-mutation: 2 mutants: 1 Killed, 1 CompileError")] {
+                                  ([Self.plan([key]), Self.plan([key, "Sources/A.swift::f()::op::9"])], one)] {
                 let row = try judged([counting(line)], facts: moved, replay: "per-pull-tests-changed", plans: plans)
                 #expect(row.pulls["#501"]?["status"] as? String == "incomplete", "\(plans) \(line): \(row.pulls)")
             }
@@ -1175,26 +1212,35 @@ import Testing
                                    replay: "per-pull-tests-changed", plans: [noCandidates])
             #expect(empty.pulls["#501"]?["status"] as? String == "passed", "\(empty.pulls)")
             #expect(retests(empty).isEmpty, "\(retests(empty))")
-            // ... but not when the plan makes a mutant there, nor a plan that exits with 4 and names keys
-            for plans in [[Self.plan([key])], [Self.plan([key], change: ["status": "noCandidates", "exitStatus": 4])]] {
-                let row = try judged([on(earlier, Self.pullRecord(since: earlierSince, line: none))], facts: moved,
-                                     replay: "per-pull-tests-changed", plans: plans)
-                #expect(row.pulls["#501"]?["status"] as? String == "incomplete", "\(plans): \(row.pulls)")
-            }
+            // ... and when the plan makes a mutant there that the run did not: it runs again at the candidate
+            let grown = try judged([on(earlier, Self.pullRecord(since: earlierSince, line: none))], facts: moved,
+                                   replay: "per-pull-tests-changed", plans: [Self.plan([key])])
+            #expect(grown.pulls["#501"]?["status"] as? String == "passed", "\(grown.pulls)")
+            #expect(retests(grown).first?["keys"] as? [String] == [key], "\(retests(grown))")
+            // ... but not a plan that exits with 4 and names keys
+            let named = try judged([on(earlier, Self.pullRecord(since: earlierSince, line: none))], facts: moved,
+                                   replay: "per-pull-tests-changed",
+                                   plans: [Self.plan([key], change: ["status": "noCandidates", "exitStatus": 4])])
+            #expect(named.pulls["#501"]?["status"] as? String == "incomplete", "\(named.pulls)")
             // The row says why a plan did not count the run
             func why(_ lines: [String], _ plans: [[String: Any]]) throws -> String {
                 let row = try judged(lines, facts: moved, replay: "per-pull-tests-changed", plans: plans)
                 return (row.pulls["#501"]?["reason"] as? String) ?? ""
             }
             #expect(try why([counting(one)], []).contains("no usable plan at the merged head"))
-            #expect(try why([counting(one)], [Self.plan([key, "Sources/A.swift::f()::op::9"])])
-                        .contains("the plan at the merged head makes 2 mutants, the run made 1, 1 of them in one of the two only"))
+            #expect(try why([counting(one)], [Self.plan(["Sources/A.swift::f()::op::9"])])
+                        .contains("1 of the 1 mutant that the run detected or that Survived is not among the 1 of the plan at the merged head"))
             #expect(try why([counting(one)], [Self.plan([key]), Self.plan([key, "Sources/A.swift::f()::op::9"])])
                         .contains("two plans at the merged head"))
-            #expect(try why([counting("self-mutation: 2 mutants: 1 Killed, 1 NotReached")], [Self.plan([key])])
-                        .contains("its record does not name its NotReached mutants"))
-            #expect(try why([counting("self-mutation: 2 mutants: 1 Killed, 1 CompileError")], [Self.plan([key])])
-                        .contains("its line counts 2 mutants, of which 1 were detected"))
+            #expect(try why([counting("self-mutation: the run did not finish")], [Self.plan([key])])
+                        .contains("its line counts no mutants of a whole run"))
+            // ... a record that names fewer detected or Survived mutants than its line counts (Killed, Crash, Timeout,
+            // Survived), whose missing keys the plan's others would hide
+            for line in ["self-mutation: 2 mutants: 2 Killed", "self-mutation: 2 mutants: 1 Killed, 1 Timeout",
+                         "self-mutation: 3 mutants: 1 Killed, 1 Crash, 1 NotReached"] {
+                #expect(try why([counting(line)], [Self.plan([key, "Sources/A.swift::f()::op::9"])])
+                            .contains("its line counts 2 mutants detected or Survived, its record names 1"), "\(line)")
+            }
             #expect(try why([on(earlier, Self.pullRecord(since: earlierSince, line: one))], [Self.plan([key])])
                         .contains("does not name the mutants that its tests detected"))
             // ... and a failure of such a run still fails the row: a newer failure is not hidden behind an older pass
@@ -1439,12 +1485,18 @@ import Testing
             let afterPlan = try judged([record()], runs: [onlyRun(), planned], facts: movedFacts)
             let planRow = try #require(afterPlan.pulls["#501"])
             #expect(planRow["status"] as? String == "passed", "\(planRow)")
-            #expect((planRow["reason"] as? String)?.contains("a plan at the merged head makes the same 3 mutants") == true, "\(planRow)")
+            #expect((planRow["reason"] as? String)?.contains("a plan at the merged head makes the 3 mutants that the run detected or that Survived") == true, "\(planRow)")
             let planRetests = (afterPlan.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
             #expect(planRetests.first?["keys"] as? [String] == [detected, killed].sorted(), "\(planRetests)")
-            // ... not when the plan makes another mutant
+            // ... also when the plan makes another mutant, which runs again at the candidate too (#586)
             let otherPlan = try Self.plansFolder([Self.plan([explained, detected, killed, "Sources/A.swift::f()::op::9"])], in: directory)[1]
-            #expect(try status([record()], runs: [onlyRun(), otherPlan], facts: movedFacts) == "failed")
+            let grownPlan = try judged([record()], runs: [onlyRun(), otherPlan], facts: movedFacts)
+            #expect(grownPlan.pulls["#501"]?["status"] as? String == "passed", "\(grownPlan.pulls)")
+            let grownRetests = (grownPlan.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]] ?? []
+            #expect(grownRetests.first?["keys"] as? [String] == [detected, killed, "Sources/A.swift::f()::op::9"].sorted(), "\(grownRetests)")
+            // ... not when the plan lacks a mutant of the whole run (here a survivor)
+            let lacking = try Self.plansFolder([Self.plan([detected, killed])], in: directory)[1]
+            #expect(try status([record()], runs: [onlyRun(), lacking], facts: movedFacts) == "failed")
             // ... but not when the pull request's own change of the code differs after the rebase
             #expect(try status([record()], runs: [onlyRun()],
                                facts: rebased.merging(["change \(Self.pullSince) \(Self.pullHead) \(paths)":
