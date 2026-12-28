@@ -1793,7 +1793,7 @@ public final class RunSession {
         }
         if crashed {
             // The evidence is xcodebuild's restart line, as for any crash; what is said here is why it came after a limit
-            return "xcodebuild wrote that it starts the host again \(after) after \(limit) had been reached; the log had \"\(ending.line)\" after its last line of a test, and the run was given as long again as that limit for the host to end"
+            return "xcodebuild wrote that it starts the host again \(after) after \(limit) had been reached; the log had \"\(ending.line)\" after its last line of a test (a line that can mean that the host is going down), and the run was given as long again as that limit"
         }
         if ending.endedOnItsOwn {
             return (limitNote ?? "the run went on for more than \(limit)")
@@ -1876,7 +1876,9 @@ public final class RunSession {
         // report written during the run says so, also when xcodebuild had not yet written that it starts the host
         // again (then the first crash would have stopped the run). Only looked for here, in a run that is about to
         // be a Timeout, so it costs a run that passes or fails nothing.
-        if outcome.timedOut, outcome.watchLimit != "startup", outcome.watchLimit != "crash", !stop.isStopped {
+        // Not after an extension that a test going on withdrew: the host went on after the line, so it had not crashed
+        // when the limit was reached, and a crash report written later (the host ran on past the limit) is not this one
+        if outcome.timedOut, outcome.watchLimit != "startup", outcome.watchLimit != "crash", outcome.hostEnding?.withdrawn != true, !stop.isStopped {
             let reports = SharedProcess.crashReports(bundleIdentifiers: Xcode.hostBundleIdentifiers(xctestrun: xctestrun), since: started,
                                                      device: xcode.simulatorUDID ?? SimulatorCheck.simulator(forDestination: xcode.options.destination, interruptedBy: stop)?.udid)
             // Without a crash report (one is not written for every crash, and on a busy Mac it can come late): the
