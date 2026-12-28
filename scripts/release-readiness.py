@@ -223,9 +223,10 @@ class Source:
             if key not in facts:
                 raise Failure(f"the replayed file has no fact {key}")
             return facts[key]
-        value = compute()
-        self.facts[key] = value
-        return value
+        # One report reads one state of the clone: a fact asked for again has the same answer, as when replayed (#591)
+        if key not in self.facts:
+            self.facts[key] = compute()
+        return self.facts[key]
 
     def write(self, path):
         with open(path, "w") as f:
@@ -245,7 +246,9 @@ def commit_of(ref):
 
 
 def is_ancestor(a, b):
-    return subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", a, b]).returncode == 0
+    # A commit that is not in the clone is no ancestor; the report says where it matters (#591)
+    return subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", a, b],
+                          stderr=subprocess.DEVNULL).returncode == 0
 
 
 def release_names(candidate):
