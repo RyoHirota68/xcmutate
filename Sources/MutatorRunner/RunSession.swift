@@ -1795,6 +1795,10 @@ public final class RunSession {
             // The evidence is xcodebuild's restart line, as for any crash; what is said here is why it came after a limit
             return "xcodebuild wrote that it starts the host again \(after) after \(limit) had been reached; the log had \"\(ending.line)\" after its last line of a test, and the run was given as long again as that limit for the host to end"
         }
+        if ending.endedOnItsOwn {
+            return (limitNote ?? "the run went on for more than \(limit)")
+                + "; the log had \"\(ending.line)\" after its last line of a test, and the run, given as long again as that limit for the host to end, ended \(after) later without xcodebuild writing that it starts the host again; it counts as stopped at the limit"
+        }
         return (limitNote ?? "the run went on for more than \(limit)")
             + "; the log had \"\(ending.line)\" after its last line of a test, and in the \(after) the run was given after that, xcodebuild did not write that it starts the host again"
     }

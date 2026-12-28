@@ -45,6 +45,9 @@ public struct ProcessOutcome: Sendable {
         public var afterLimit: TimeInterval
         /// A test started or ended after the line, so it was not the host's end: the run was stopped then.
         public var withdrawn = false
+        /// The process ended on its own in the time given once more, without xcodebuild's restart line: it counts as
+        /// stopped where the limit was reached.
+        public var endedOnItsOwn = false
     }
 }
 
@@ -501,6 +504,20 @@ enum Subprocess {
             usleep(20_000)
         }
         let endedAt = Date().timeIntervalSince(start)
+        // The process ended on its own in the time given once more. Its limit had been reached: with xcodebuild's
+        // restart line it is a crash, as in that time; otherwise it counts as stopped where the limit was reached,
+        // as it would have been without the extension
+        var endedOnItsOwn = false
+        if let current = extended, !current.withdrawn, !timedOut, !interruptSent {
+            timedOut = true
+            if crashSeen || crashes?.sawMarker() == true {
+                watchLimit = "crash"
+            } else {
+                endedOnItsOwn = true
+                watchLimit = current.limit
+                limitReachedAt = current.at
+            }
+        }
         // Also stop the descendants remaining in the group
         if timedOut || interruptSent { kill(-pid, SIGKILL) }
         let exitCode: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
@@ -524,7 +541,8 @@ enum Subprocess {
                               crashedIn: crashedIn, runningAtStop: running, failedBeforeCrash: failedBeforeCrash, longestQuiet: progress != nil && firstMarker != nil ? longestQuiet : nil,
                               // Not after a withdrawn extension when what stopped the run came later and had nothing to do with it
                               hostEnding: extended.flatMap { $0.withdrawn && limitReachedAt != $0.at ? nil
-                                  : ProcessOutcome.HostEnding(line: $0.line, limit: $0.limit, afterLimit: max(0, endedAt - $0.at), withdrawn: $0.withdrawn) },
+                                  : ProcessOutcome.HostEnding(line: $0.line, limit: $0.limit, afterLimit: max(0, endedAt - $0.at), withdrawn: $0.withdrawn,
+                                                              endedOnItsOwn: endedOnItsOwn) },
                               limitReachedAt: limitReachedAt)
     }
 
