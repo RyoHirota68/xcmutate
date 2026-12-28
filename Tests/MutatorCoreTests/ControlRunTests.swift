@@ -608,6 +608,15 @@ struct ControlRunTests {
             #expect(executor.results[0]?.attempts == 2)
             #expect(executor.results[1]?.detail?.contains("confirmed: failed again right after the tests had passed without mutants") == true)
 
+            // Right after another mutant's passing run, not after one without mutants: that mutant may have left
+            // something behind, but the mutant itself made no run before, and the failure is still not its doing
+            let afterOther = project()
+            afterOther.behaviours = [0: .passes, 1: .failsOnceWhenEveryTestRuns]
+            let other = try run(afterOther, mutants: 2, in: directory)
+            #expect((0..<2).map { other.results[$0]?.status } == [.survived, .survived])
+            #expect(afterOther.log == ["m0:all", "m1:all", "c", "m1:all"], "\(afterOther.log)")
+            #expect(other.results[1]?.detail?.hasSuffix("passed: the failure was not the mutant's doing") == true, "\(other.results[1]?.detail ?? "")")
+
             // --confirm-kills none: the failure counts as it is
             let plain = project()
             let unconfirmed = try run(plain, mutants: 2, confirmation: .none, in: directory)
@@ -637,7 +646,9 @@ struct ControlRunTests {
             #expect(executor.recheckFailuresNotRepeated == 1)
             #expect(executor.confirmationRuns == 2)
             #expect(executor.unconfirmedKills == 1)
-            #expect(executor.results[0]?.detail?.contains("only tests of suites that do not reach it failed (B/one()") == true)
+            #expect(executor.results[0]?.detail?.hasPrefix("passed the tests that reach it; against the whole selection, only tests of suites that do not reach it failed (B/one()") == true,
+                    "\(executor.results[0]?.detail ?? "")")
+            #expect(executor.warnings.first { $0.kind == "unconfirmedKill" }?.message.contains("passed the tests that reach it, and in its run against the whole selection only tests") == true)
             #expect(executor.results[0]?.attempts == 2)
             #expect(executor.results[0]?.selectedTests == nil)
             #expect(executor.warnings.filter { $0.kind == "unconfirmedKill" }.map(\.key) == [ConfigJournalAndReportTests.mutant(0).key])
@@ -646,6 +657,17 @@ struct ControlRunTests {
             // earlier run left is a cause too, and the detail names both
             #expect(executor.results[0]?.detail?.hasSuffix("the failure came from a test that does not always pass, or from state that an earlier run left behind") == true,
                     "\(executor.results[0]?.detail ?? "")")
+
+            // A recheck right after a passing run without mutants (mutant 1 failed its suite, so every test is run
+            // without mutants first): nothing an earlier run left can explain the failure, and the detail says so
+            let afterControl = Project()
+            afterControl.recheck = true
+            afterControl.suites = [0: "A", 1: "A"]
+            afterControl.behaviours = [0: .failsOnceWhenEveryTestRuns, 1: .fails]
+            let rechecked = try run(afterControl, mutants: 2, in: directory)
+            #expect((0..<2).map { rechecked.results[$0]?.status } == [.survived, .killed])
+            #expect(afterControl.log == ["m0", "m1", "c:T/A", "c", "m0:all", "c", "m0:all"], "\(afterControl.log)")
+            #expect(rechecked.results[0]?.detail?.hasSuffix("passed: the failure was not the mutant's doing") == true, "\(rechecked.results[0]?.detail ?? "")")
 
             // --confirm-kills restore: the texts say that the destination may have been put back instead. (The snapshot
             // of a simulator that does not exist cannot be put back: the tests are run without mutants as with auto.)
