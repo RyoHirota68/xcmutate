@@ -577,6 +577,18 @@ final class MutantExecutor: @unchecked Sendable {
                              seconds: Date().timeIntervalSince(started))
     }
 
+    /// Call with the lock held. A mutant ran alone because units were paused, with `status`: while shared processes are
+    /// paused, the runs alone show whether sharing would pay again (Killed counts as a gain for the units it was run
+    /// for, Crash and Timeout as a loss). Counted once per run during a pause.
+    private func notePausedAlone(_ mutant: Mutant, status: MutantStatus, worker: Worker) {
+        guard let owing = pausedOwing.removeValue(forKey: mutant.id) else { return }
+        pausedWhileOthersShared[mutant.id] = nil
+        let count = pause.trace.count
+        if status == .killed { pause.alone(killed: true, units: owing, pauseContext(mutant, worker: worker, launcher: nil)) }
+        if status == .crash || status == .timeout { pause.alone(killed: false, units: owing, pauseContext(mutant, worker: worker, launcher: nil)) }
+        notePauseChange(since: count)
+    }
+
     /// Call with the lock held. Says once per unit when a unit is paused while others go on, and when it runs shared
     /// processes again.
     private func notePauseChange(since count: Int) {
@@ -2598,6 +2610,12 @@ final class MutantExecutor: @unchecked Sendable {
                 if killed {
                     let next = conclude(mutant, status: .killed, selected: planned.selected, provisional: workers.count > 1 && parallelPhase,
                                         note: "failed in a shared process while \(workers.count) workers were running")
+                    if !pausedHere.isEmpty {
+                        // The paused units count the run alone it saved as a gain, whatever comes next for the mutant
+                        let count = pause.trace.count
+                        pause.detectedElsewhere(units: pausedHere.intersection(pause.pausedUnits), pauseContext(mutant, worker: worker, launcher: nil))
+                        notePauseChange(since: count)
+                    }
                     if next == .deferred {
                         // Workers share the destination, or every detection is to be confirmed alone: not final here.
                         // A unit sent it back, so what reaches it is not known for certain: that run is against all tests
@@ -2624,7 +2642,7 @@ final class MutantExecutor: @unchecked Sendable {
                     if !pausedHere.isEmpty {
                         // Without this detection it would have run alone (counted as `killedWhilePaused` when it settles)
                         let names = pausedHere.sorted().map { units[$0].target.label }.joined(separator: ", ")
-                        let note = "shared processes of \(names) were paused (crashes and hangs there cost more launches than kills saved); detected by the tests of another target"
+                        let note = "shared processes of \(names) were paused (crashes and hangs there cost more launches than kills saved), so their tests did not run with this mutant; detected by the tests of another target"
                         detail = (detail.map { $0 + "; " } ?? "") + note
                         how += "; " + note
                     }
@@ -3185,6 +3203,8 @@ final class MutantExecutor: @unchecked Sendable {
                 let deferred = locked { () -> Bool in
                     let kind = aloneKind(mutant, selected: planned.selected)
                     guard deferIfProvisional(mutant, status: judged.status, provisional: provisional, note: note) else { return false }
+                    // Its run at the end is not one during a pause: what this run showed counts now
+                    if paused { notePausedAlone(mutant, status: judged.status, worker: worker) }
                     // A run with an outcome, which the serial runs at the end decide: counted as a run (#472). The time of
                     // a run of the suites run first stays with the run that gives the result
                     ledger.ran(.alone(kind), seconds: (outcome?.duration ?? 0) + observation.durationSeconds + stoppedRunSeconds)
@@ -3319,6 +3339,8 @@ final class MutantExecutor: @unchecked Sendable {
             } else {
                 remaining.alone.add(Date().timeIntervalSince(aloneStart))
             }
+            // Counted before `conclude`: a detection queued for another run (`--confirm-kills full`) is a gain all the same
+            if paused { notePausedAlone(mutant, status: outcome.status, worker: worker) }
             // (Not deferred here: a provisional run was deferred as soon as it was judged)
             guard conclude(mutant, status: outcome.status, selected: planned.selected, provisional: false, note: note) == .settle else { return }
             var outcome = outcome
@@ -3336,15 +3358,6 @@ final class MutantExecutor: @unchecked Sendable {
                 outcome.detail = "passed the tests that reach it and was detected by the whole selection (\(outcome.detail ?? outcome.status.rawValue)): a test leaves the mutant's effect in the process for a test that does not run the mutated code"
             }
             schedule.lastRunnerError[worker.index] = outcome.status == .runnerError ? (mutant, note) : nil
-            // While shared processes are paused, the runs alone show whether sharing would pay again
-            if paused {
-                let owing = pausedOwing.removeValue(forKey: mutant.id) ?? []
-                pausedWhileOthersShared[mutant.id] = nil
-                let count = pause.trace.count
-                if outcome.status == .killed { pause.alone(killed: true, units: owing, pauseContext(mutant, worker: worker, launcher: nil)) }
-                if outcome.status == .crash || outcome.status == .timeout { pause.alone(killed: false, units: owing, pauseContext(mutant, worker: worker, launcher: nil)) }
-                notePauseChange(since: count)
-            }
             let (stopped, stoppedWholeSelection) = Self.stoppedAtFirstFailure(
                 lastRunStopped: observed.last?.stoppedAtFirstFailure == true, status: outcome.status, selected: planned.selected,
                 rechecking: schedule.isRechecking(mutant.id) || schedule.isConfirmingAgainstAll(mutant.id))

@@ -7,7 +7,7 @@ import Foundation
 /// Two kinds of outcome count: a shared process lost to a crash or a hang costs a new launch, and a mutant killed in
 /// a shared process saves one. Over the last `window` outcomes, when the losses are three or more and outnumber the
 /// gains, sharing is paused until the balance has turned; the runs alone during the pause count too (a Killed as a
-/// gain, a Crash or a Timeout as a loss).
+/// gain, a Crash or a Timeout as a loss), and so does a mutant of a paused unit that another unit detected (a gain).
 ///
 /// - `Scope.unit` (what the executor uses): one window per unit (test-plan configuration × test target). A lost
 ///   process counts for its unit, and a gain for the unit whose tests failed with the mutant on, when that failure is
@@ -33,6 +33,9 @@ struct SharingPause: Equatable {
             case detected
             /// A run alone while the unit was paused: Killed (a gain), Crash or Timeout (a loss).
             case aloneDetected, aloneLost
+            /// Another unit detected, in a shared process, a mutant that the paused unit reaches: the run alone it
+            /// would otherwise have needed was saved (a gain).
+            case detectedElsewhere
             /// The unit (nil: the run) was paused, or runs shared processes again.
             case paused, resumed
         }
@@ -117,6 +120,13 @@ struct SharingPause: Equatable {
             return
         }
         for unit in owing.sorted() { record(killed, unit: unit, kind: kind, context) }
+    }
+
+    /// Other units detected in a shared process a mutant that the paused `units` reach: a gain for each, as the Killed
+    /// run alone it saved would have been. Without it, a paused unit would hear only of the mutants the others did not
+    /// detect (mostly survivors, crashes and hangs) and might never share again.
+    mutating func detectedElsewhere(units paused: Set<Int>, _ context: Context = Context()) {
+        for unit in paused.sorted() { record(true, unit: unit, kind: .detectedElsewhere, context) }
     }
 
     private mutating func record(_ gain: Bool, unit: Int, kind: Event.Kind, _ context: Context) {

@@ -147,6 +147,8 @@ import Testing
         var confirms = 0
         var results: [Int: String] = [:]
         var pending: [String] = []
+        /// Units that ran shared processes again after a pause.
+        var resumed = 0
     }
 
     /// A model of the order in which `MutantExecutor` runs one worker's shared processes: chunks through the units in
@@ -182,6 +184,7 @@ import Testing
             if let stopAfter, steps >= stopAfter {
                 _ = schedule.close(interrupted: true) { result.results[$0] != nil }
                 result.pending = schedule.pending
+                result.resumed = pause.trace.filter { $0.kind == .resumed }.count
                 return result
             }
             let everywhere = pause.allPaused
@@ -228,6 +231,8 @@ import Testing
                         let killing = Set(own.compactMap { unit, verdict -> Int? in if case .killed = verdict { return unit } else { return nil } })
                         if !killing.isEmpty {
                             if !pause.countsFailuresWhenSeen { pause.detected(units: killing) }
+                            // Detected elsewhere: the run alone that the paused units would have needed is a gain for them
+                            if !pausedHere.isEmpty { pause.detectedElsewhere(units: pausedHere.intersection(pause.pausedUnits)) }
                             record(mutant.id, "Killed")
                         } else if own.values.contains(where: { if case .survived = $0 { return true } else { return false } }) {
                             result.confirms += 1
@@ -301,6 +306,7 @@ import Testing
             schedule.finish()
         }
         #expect(result.results.count == effects.count, "every mutant has one result")
+        result.resumed = pause.trace.filter { $0.kind == .resumed }.count
         return result
     }
 
@@ -347,18 +353,20 @@ import Testing
         #expect(after.alone + after.paused < before.alone + before.paused)
     }
 
-    /// Five hangs before any kill in one unit pause it under both rules, and the runs alone that turn the balance are as
-    /// many. Before, they were of mutants that the other units detect, and what the other units had judged in the chunk
-    /// was judged again in new processes; now those mutants are Killed there, and the runs alone are of the mutants that
-    /// only the paused unit reaches.
+    /// Five hangs before any kill in one unit pause it under both rules. Before, the runs alone that turned the balance
+    /// were of mutants that the other units detect, and what the other units had judged in the chunk was judged again
+    /// in new processes. Now those mutants are Killed there, and each such detection is a gain for the paused unit: it
+    /// shares again sooner, at the cost of one more process lost to a hang that was still to come, and fewer mutants
+    /// run alone.
     @Test func anEarlyBurstInOneUnitNoLongerSendsTheOthersWorkAlone() {
         let effects = Self.earlyBurst(in: 2)
         let before = Self.replay(effects, scope: .run)
         let after = Self.replay(effects, scope: .unit)
         #expect(before.results == after.results)
         #expect(before.paused == 7)
-        #expect(after.paused == before.paused)
-        #expect(after.lost == before.lost)
+        #expect(after.paused == 3)
+        #expect(after.lost == before.lost + 1)
+        #expect(after.resumed >= 1)
         #expect(after.processes < before.processes)
     }
 
@@ -379,6 +387,28 @@ import Testing
         effects += Array(repeating: [.kill], count: 10)
         effects += Array(repeating: [.pass], count: 3)
         #expect(Self.replay(effects, scope: .run) == Self.replay(effects, scope: .unit))
+    }
+
+    /// A unit paused early whose mutants the other unit detects shares again: each detection elsewhere saved it a run
+    /// alone and counts as a gain. Before, it heard only of the mutants the other unit did not detect, mostly survivors
+    /// here, and its own mutants ran alone one at a time until the end.
+    @Test func detectionsElsewhereEndAPause() {
+        var effects: [[Effect]] = Array(repeating: [.pass, .hang], count: 3)
+        effects += Array(repeating: [.kill, .pass], count: 10)
+        effects += Array(repeating: [.pass, .pass], count: 4)
+        effects += Array(repeating: [.none, .kill], count: 10)
+        let after = Self.replay(effects, scope: .unit)
+        #expect(after.resumed >= 1)
+        // The mutants that only unit 1 reaches went to its shared processes, not one by one alone
+        #expect(after.paused < 10)
+        #expect(Self.detected(after) == Self.detected(Self.replay(effects, scope: .run)))
+        var pause = SharingPause(scope: .unit, units: 2)
+        for _ in 0..<3 { pause.lost(unit: 1) }
+        pause.detectedElsewhere(units: [1])
+        #expect(pause.isPaused(1))
+        for _ in 0..<3 { pause.detectedElsewhere(units: [1]) }
+        #expect(!pause.isPaused(1))
+        #expect(pause.trace.contains { $0.kind == .detectedElsewhere && $0.unit == 1 })
     }
 
     /// A unit whose every mutant crashes it: it stays paused, everything it owes runs alone once, and nothing repeats.
