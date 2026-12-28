@@ -1,0 +1,110 @@
+import Foundation
+@testable import MutatorCore
+@testable import MutatorRunner
+import Testing
+
+/// Decisions of `MutantExecutor` that only runs with shared processes reach: the unit tests run the executor without
+/// them (`shared: nil`), so these are tested where they are made.
+@Suite("Decisions on the paths of shared processes")
+struct SharedPathDecisionTests {
+    private func m(_ id: Int) -> Mutant { ConfigJournalAndReportTests.mutant(id) }
+
+    @Test func eachAssignmentGetsItsRun() {
+        #expect(MutantExecutor.route(.shared([m(0), m(1)])).route == .shared([0, 1]))
+        #expect(MutantExecutor.route(.confirm(m(2))).route == .confirm(2))
+        // While shared processes are paused, their runs alone show whether sharing pays again; other runs alone do not
+        #expect(MutantExecutor.route(.paused(m(3), sentBackBeforePause: false)).route == .alone(3, note: "shared processes are paused", paused: true))
+        #expect(MutantExecutor.route(.alone(m(4), note: "n")).route == .alone(4, note: "n", paused: false))
+        // A recheck goes to a new process when one can be started, and otherwise runs alone under xcodebuild
+        #expect(MutantExecutor.route(.recheck(m(5), direct: true)).route == .confirm(5))
+        #expect(MutantExecutor.route(.recheck(m(6), direct: false)).route == .alone(6, note: MutantExecutor.recheckNote, paused: false))
+    }
+
+    @Test func theEstimateCountsEachMutantLeftOnce() {
+        let waiting = (recheck: 1, confirm: 2, alone: 3)
+        // Each queue counts at most what is left after the queues before it
+        let full = MutantExecutor.waitingCounts(total: 8, executed: 3, waiting: (recheck: 1, confirm: 1, alone: 10), sharedGiven: true, directOnly: false)
+        #expect(full == (shared: 0, confirm: 1, alone: 3, recheck: 1))
+        let some = MutantExecutor.waitingCounts(total: 12, executed: 2, waiting: waiting, sharedGiven: true, directOnly: false)
+        #expect(some == (shared: 4, confirm: 2, alone: 3, recheck: 1))
+        // Without shared processes, or once they were given up for processes started by the tool, everything but the
+        // rechecks runs alone
+        let none = (shared: 0, confirm: 2, alone: 9, recheck: 1)
+        #expect(MutantExecutor.waitingCounts(total: 12, executed: 2, waiting: waiting, sharedGiven: false, directOnly: false) == none)
+        #expect(MutantExecutor.waitingCounts(total: 12, executed: 2, waiting: waiting, sharedGiven: true, directOnly: true) == none)
+        #expect(MutantExecutor.waitingCounts(total: 12, executed: 2, waiting: waiting, sharedGiven: false, directOnly: true) == none)
+        // Nothing is left once every mutant has a result, even if more results than mutants were counted
+        let done = MutantExecutor.waitingCounts(total: 4, executed: 5, waiting: waiting, sharedGiven: true, directOnly: false)
+        #expect(done == (shared: 0, confirm: 0, alone: 0, recheck: 0))
+    }
+
+    @Test func theEstimateDividesByTheWorkersStillWorking() {
+        #expect(MutantExecutor.estimateWorkers(live: 2, dropped: 0) == 2)
+        #expect(MutantExecutor.estimateWorkers(live: 3, dropped: 1) == 2)
+        #expect(MutantExecutor.estimateWorkers(live: 2, dropped: 2) == 1)
+    }
+
+    @Test func theProgressLineSaysHowAMutantRanAlone() {
+        func lastRun(direct: Bool?) -> MutantObservation {
+            var observation = MutantObservation(key: m(0).key, id: 0, attempt: 1, exitStatus: 0, timedOut: false, summary: nil, activated: true,
+                                                runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60)
+            observation.directLaunch = direct
+            return observation
+        }
+        func how(workers: Int = 1, parallel: Bool = true, directOnly: Bool = false, lastRunDirect: Bool? = false, note: String? = nil) -> String {
+            MutantExecutor.aloneHow(workers: workers, parallelPhase: parallel, worker: 1, directOnly: directOnly,
+                                    lastRun: lastRunDirect.map { lastRun(direct: $0) }, note: note)
+        }
+        #expect(how(workers: 2) == "worker 2")
+        #expect(how(workers: 1) == "alone")
+        #expect(how(workers: 2, parallel: false) == "alone")
+        #expect(how(directOnly: true, lastRunDirect: true) == "started by the tool")
+        // A run under xcodebuild after one started by the tool, a run that does not say, no run, and a process started
+        // by the tool for a session
+        #expect(how(directOnly: true, lastRunDirect: false) == "alone")
+        #expect(MutantExecutor.aloneHow(workers: 1, parallelPhase: true, worker: 0, directOnly: true, lastRun: lastRun(direct: nil), note: nil) == "alone")
+        #expect(how(directOnly: true, lastRunDirect: nil) == "alone")
+        #expect(how(directOnly: false, lastRunDirect: true) == "alone")
+        #expect(how(note: "n") == "alone: n")
+    }
+
+    private func executor(workers: Int, confirmation: KillConfirmation, in directory: URL) throws -> MutantExecutor {
+        let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
+                                 extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+        let config = RunConfiguration(root: directory, files: [], changedLines: nil, onlyKeys: [], xcode: xcode, prepareCommand: nil,
+                                      workDirectory: directory.appendingPathComponent("work"))
+        let journal = Journal(url: directory.appendingPathComponent("journal.jsonl"))
+        try journal.start(fingerprint: "test")
+        let project = ControlRunTests.Project()
+        let invocation = Xcode(options: xcode, derivedData: directory)
+        return MutantExecutor(
+            inputs: .init(session: RunSession(config: config, stop: project.stop), config: config, journal: journal, xctestrun: directory.appendingPathComponent("none.xctestrun"),
+                          xcode: invocation, evidence: BaselineEvidence(testCount: 4, passedTests: 4, skippedTests: 0), selector: project.selector, timeout: 60,
+                          baselineTimeout: 60, shared: nil, switchCount: 1, confirmation: confirmation, restore: nil, sharedDestination: false,
+                          recheckSurvivors: false, runner: project, leftovers: nil, cleanupProgress: nil),
+            workers: (0..<workers).map { MutantExecutor.Worker(index: $0, xcode: invocation) })
+    }
+
+    /// A detection that a shared process gives while workers run side by side is decided by a run alone at the end when
+    /// detections are confirmed one at a time (`--confirm-kills all`); outside that, it stands.
+    @Test func aProvisionalDetectionIsDeferredToTheSerialRuns() throws {
+        try withTemporaryDirectory { directory in
+            let two = try executor(workers: 2, confirmation: .all, in: directory)
+            #expect(two.conclude(m(0), status: .killed, selected: ["A"], provisional: true, note: nil) == .deferred)
+            #expect(two.conclude(m(1), status: .killed, selected: ["A"], provisional: false, note: nil) == .settle)
+            let other = directory.appendingPathComponent("one")
+            try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+            let one = try executor(workers: 1, confirmation: .all, in: other)
+            #expect(one.conclude(m(2), status: .killed, selected: ["A"], provisional: true, note: nil) == .settle)
+        }
+    }
+
+    /// Direct launch is given up through a shared process only when one ends that way; before that, a warning that
+    /// direct launch is unavailable for another reason is kept when shared processes turn out unusable.
+    @Test func noSharedProcessHasGivenUpDirectLaunchAtTheStart() throws {
+        try withTemporaryDirectory { directory in
+            let fresh = try executor(workers: 1, confirmation: .auto, in: directory)
+            #expect(fresh.directGivenUpBySession == false)
+        }
+    }
+}
