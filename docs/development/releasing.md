@@ -186,7 +186,12 @@ calls.
    mutants its tests detected, the Survived and the NotReached ones, as many as its line counts (a run with another
    result, such as a mutant that did not compile, cannot be compared). Then every mutant that the run detected, and
    every one it did not reach, runs again at the candidate as below, whether a test changed or not: the code that its
-   tests run changed. Its scripts, too, must fail self-mutation on a Survived mutant (#226). When the merged head is not in
+   tests run changed. A run whose line says that no line of the pull request has a mutant counts with a plan that
+   ends with `noCandidates` (no keys); nothing runs again then
+   ([#577](https://github.com/RyoHirota68/xcmutate/issues/577)). When no plan counts the run, the row says why: no
+   usable plan, two plans that disagree, a run whose keys are not known (a record before #542 names no NotReached
+   mutant, and no report of the run was kept), or other keys. Its scripts, too, must fail self-mutation on a Survived
+   mutant (#226). When the merged head is not in
    the clone, the row says so (`git fetch origin pull/<number>/head`). A run of `checks.yml` counts only on the head
    itself. A pull request that changes only tests gets no row, and no pull request's run mutates the lines of earlier
    ones again.

@@ -1167,6 +1167,36 @@ import Testing
                 let row = try judged([counting(line)], facts: moved, replay: "per-pull-tests-changed", plans: plans)
                 #expect(row.pulls["#501"]?["status"] as? String == "incomplete", "\(plans) \(line): \(row.pulls)")
             }
+            // ... and when neither made a mutant of the pull request's lines: the run mutated nothing, and the plan at
+            // the merged head says so too (`xcmutate plan` exits with 4); nothing runs again
+            let none = "self-mutation: no mutant in the lines of Sources/ that changed since \(earlierSince.prefix(12))"
+            let noCandidates = Self.plan([], change: ["status": "noCandidates", "exitStatus": 4])
+            let empty = try judged([on(earlier, Self.pullRecord(since: earlierSince, line: none))], facts: moved,
+                                   replay: "per-pull-tests-changed", plans: [noCandidates])
+            #expect(empty.pulls["#501"]?["status"] as? String == "passed", "\(empty.pulls)")
+            #expect(retests(empty).isEmpty, "\(retests(empty))")
+            // ... but not when the plan makes a mutant there, nor a plan that exits with 4 and names keys
+            for plans in [[Self.plan([key])], [Self.plan([key], change: ["status": "noCandidates", "exitStatus": 4])]] {
+                let row = try judged([on(earlier, Self.pullRecord(since: earlierSince, line: none))], facts: moved,
+                                     replay: "per-pull-tests-changed", plans: plans)
+                #expect(row.pulls["#501"]?["status"] as? String == "incomplete", "\(plans): \(row.pulls)")
+            }
+            // The row says why a plan did not count the run
+            func why(_ lines: [String], _ plans: [[String: Any]]) throws -> String {
+                let row = try judged(lines, facts: moved, replay: "per-pull-tests-changed", plans: plans)
+                return (row.pulls["#501"]?["reason"] as? String) ?? ""
+            }
+            #expect(try why([counting(one)], []).contains("no usable plan at the merged head"))
+            #expect(try why([counting(one)], [Self.plan([key, "Sources/A.swift::f()::op::9"])])
+                        .contains("the plan at the merged head makes 2 mutants, the run made 1, 1 of them in one of the two only"))
+            #expect(try why([counting(one)], [Self.plan([key]), Self.plan([key, "Sources/A.swift::f()::op::9"])])
+                        .contains("two plans at the merged head"))
+            #expect(try why([counting("self-mutation: 2 mutants: 1 Killed, 1 NotReached")], [Self.plan([key])])
+                        .contains("its record does not name its NotReached mutants"))
+            #expect(try why([counting("self-mutation: 2 mutants: 1 Killed, 1 CompileError")], [Self.plan([key])])
+                        .contains("its line counts 2 mutants, of which 1 were detected"))
+            #expect(try why([on(earlier, Self.pullRecord(since: earlierSince, line: one))], [Self.plan([key])])
+                        .contains("does not name the mutants that its tests detected"))
             // ... and a failure of such a run still fails the row: a newer failure is not hidden behind an older pass
             #expect(try judged([Self.pullRecord(), later(on(earlier, Self.pullRecord(result: "failed", since: earlierSince)))],
                                facts: ["code diff \(earlierSince) \(Self.pullSince)": "Sources/Other.swift\n"])
