@@ -1771,6 +1771,26 @@ public final class RunSession {
         outcome.watchLimit == nil ? timeout : outcome.duration.rounded(.down)
     }
 
+    /// What a run whose limit was extended for a host that was going down (`ProcessOutcome.hostEnding`) says: when it
+    /// ended at xcodebuild's restart line (`crashed`), the crash evidence, which says why the restart came after a
+    /// limit; otherwise the note of the limit that stopped it (`limitNote`), with what was waited for.
+    static func hostEndingNote(_ ending: ProcessOutcome.HostEnding, crashed: Bool, watch: LogWatch?, timeout: Double, limitNote: String?) -> String {
+        func seconds(_ value: Double?) -> String { value.map { String(format: "%.0f s", $0) } ?? "the limit" }
+        let limit: String
+        switch ending.limit {
+        case "afterStart": limit = "the limit after the first test, \(seconds(watch?.afterStart))"
+        case "stall": limit = "the limit for one test, \(seconds(watch?.stallLimit))"
+        default: limit = "the limit of the run, \(seconds(timeout))"
+        }
+        let after = seconds(ending.afterLimit)
+        if crashed {
+            // The evidence is xcodebuild's restart line, as for any crash; what is said here is why it came after a limit
+            return "xcodebuild wrote that it starts the host again \(after) after \(limit) had been reached; the log had \"\(ending.line)\" after its last line of a test, and the run was given as long again as that limit for the host to end"
+        }
+        return (limitNote ?? "the run went on for more than \(limit)")
+            + "; the log had \"\(ending.line)\" after its last line of a test, and in the \(after) the run was given after that, xcodebuild did not write that it starts the host again"
+    }
+
     func execute(_ mutant: Mutant, xcode: Xcode, xctestrun: URL, timeout: Double, attempt: Int, watch: LogWatch? = nil) throws -> (MutantObservation, log: String) {
         // Every run of a mutant under xcodebuild keeps a log of its own: the first is `mutant-<id>.log`, the
         // following ones `mutant-<id>-run2.log`, `-run3.log`, … (a run that is repeated after a limit stopped it,
@@ -1835,6 +1855,10 @@ public final class RunSession {
             if outcome.crashedIn == nil, !outcome.runningAtStop.isEmpty { observation.limitNote = "running then: " + outcome.runningAtStop.prefix(5).joined(separator: ", ") }
         default:
             break
+        }
+        if let ending = outcome.hostEnding {
+            let said = Self.hostEndingNote(ending, crashed: outcome.watchLimit == "crash", watch: watch, timeout: timeout, limitNote: observation.limitNote)
+            if outcome.watchLimit == "crash" { observation.crashEvidence = said } else if outcome.timedOut { observation.limitNote = said }
         }
         // A limit stopped the run after its tests had started. Before that is a Timeout: did the host crash? A crash
         // report written during the run says so, also when xcodebuild had not yet written that it starts the host

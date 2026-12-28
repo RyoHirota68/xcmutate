@@ -27,6 +27,20 @@ public struct ProcessOutcome: Sendable {
     /// With a `LogWatch` that has a `stallLimit`: the longest time, once the first test had started, in which the log
     /// got no line of a test or suite starting or ending.
     public var longestQuiet: TimeInterval?
+    /// A limit of the run had been reached when the log showed the host going down (`LogWatch.hostEndingLine`), and
+    /// the run was given as long again as that limit for xcodebuild to write that it restarts the host. nil: no
+    /// limit was extended.
+    public var hostEnding: HostEnding?
+
+    public struct HostEnding: Sendable, Equatable {
+        /// The line in the log that said that a process ends at a trap or an uncaught exception.
+        public var line: String
+        /// The limit that was reached, as `watchLimit` names it; nil: the limit of the whole run.
+        public var limit: String?
+        /// Seconds from the moment the limit was reached until the run ended (at the restart line, or when the time
+        /// given once more ran out).
+        public var afterLimit: TimeInterval
+    }
 }
 
 /// Watches the log of a child process for the first sign that the tests have started (a line that XCTest or Swift
@@ -59,6 +73,29 @@ struct LogWatch: Sendable, Equatable {
     static let endMarkers = ["Test Suite 'All tests' passed", "Test Suite 'All tests' failed", "Test Suite 'Selected tests' passed",
                              "Test Suite 'Selected tests' failed", "\u{2714} Test run with ", "\u{2718} Test run with "]
     static let crashMarker = "Restarting after unexpected exit, crash, or test timeout"
+    /// Parts of the lines that a process writes when it ends at a Swift trap or an uncaught exception.
+    static let hostEndingMarkers = ["Fatal error:", "Precondition failed:", "Assertion failed:",
+                                    "*** Terminating app due to uncaught exception", "libc++abi: terminating"]
+
+    /// The first line that says that a process ends at a trap or an uncaught exception (`hostEndingMarkers`), when no
+    /// test or suite started or ended after it; nil otherwise. The line does not say which process wrote it (the host,
+    /// or a process that a test started), so it is not evidence of a crash: it only says that xcodebuild may be about
+    /// to write that it restarts the host, which is.
+    static func hostEndingLine(in log: String) -> String? {
+        var found: String?
+        for line in log.split(whereSeparator: \.isNewline) {
+            // Swift Testing puts a zero-width space before some of its lines
+            let raw = line.drop { $0 == "\u{200B}" }
+            let event = raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '") || raw.hasPrefix("\u{2714} Test ") || raw.hasPrefix("\u{2718} Test ")
+                || (raw.hasPrefix("\u{25C7} Test ") && raw.hasSuffix(" started."))
+            if event {
+                found = nil
+            } else if found == nil, hostEndingMarkers.contains(where: { raw.contains($0) }) {
+                found = String(raw.prefix(300))
+            }
+        }
+        return found
+    }
 
     /// The tests that had started and not ended in a log of `xcodebuild` (cut off where the host ended): `Class/method()`
     /// for XCTest, the name for Swift Testing. Swift Testing starts tests side by side, so there can be several; the
@@ -318,6 +355,27 @@ enum Subprocess {
         var lastProgress = 0.0
         var lastProgressLook = 0.0
         var longestQuiet = 0.0
+        /// A limit that was reached while the host was going down: which one (as `watchLimit`), the time it allowed
+        /// once more, when it was reached, and the line of the host.
+        var extended: (limit: String?, seconds: TimeInterval, at: TimeInterval, line: String)?
+        /// The restart line was seen by `limitStops`: the run stops as a crash at the next look.
+        var crashSeen = false
+        /// Whether a limit that was reached at `elapsed` stops the run now. Not when xcodebuild already wrote that it
+        /// restarts the host (the look for it below stops the run as a crash), nor when the log shows the host
+        /// going down: then the time it takes to go down is not taken out of the limit, and the run gets as long
+        /// again as the limit that was reached. A limit reached during that time stops the run when it runs out.
+        func limitStops(_ name: String?, seconds: TimeInterval, elapsed: TimeInterval) -> Bool {
+            guard let crashes else { return true }
+            if let extended { return elapsed > extended.at + extended.seconds }
+            if crashes.sawMarker() {
+                crashSeen = true
+                return false
+            }
+            let text = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
+            guard let line = LogWatch.hostEndingLine(in: text) else { return true }
+            extended = (name, seconds, elapsed, line)
+            return false
+        }
         func stopGroup() {
             switch stop {
             case .immediate:
@@ -332,8 +390,10 @@ enum Subprocess {
             if result == pid { break }
             if result == -1, errno != EINTR { break }
             let elapsed = Date().timeIntervalSince(start)
-            if let timeout, !timedOut, elapsed > timeout {
+            if let timeout, !timedOut, elapsed > timeout, limitStops(nil, seconds: timeout, elapsed: elapsed) {
                 timedOut = true
+                // The limit that was reached first is the one the run exceeded
+                watchLimit = extended.flatMap { $0.limit }
                 stopGroup()
             }
             if let watch, let reader, !timedOut {
@@ -351,14 +411,15 @@ enum Subprocess {
                         stopGroup()
                     }
                 }
-                if let seen = firstMarker, let limit = watch.afterStart, elapsed > seen + limit, !timedOut {
+                if let seen = firstMarker, let limit = watch.afterStart, elapsed > seen + limit, !timedOut,
+                   limitStops("afterStart", seconds: limit, elapsed: elapsed) {
                     timedOut = true
-                    watchLimit = "afterStart"
+                    watchLimit = extended == nil ? "afterStart" : extended?.limit
                     stopGroup()
                 }
-                if elapsed - lastProgressLook >= 0.25, !timedOut {
+                if crashSeen || elapsed - lastProgressLook >= 0.25, !timedOut {
                     lastProgressLook = elapsed
-                    if let crashes, crashes.sawMarker() {
+                    if let crashes, crashSeen || crashes.sawMarker() {
                         timedOut = true
                         watchLimit = "crash"
                         stopGroup()
@@ -375,9 +436,9 @@ enum Subprocess {
                     if let ended = progress.lastMarkerIsEndingAnywhere(LogWatch.endMarkers) {
                         lastProgress = elapsed
                         testsEnded = ended
-                    } else {
+                    } else if limitStops("stall", seconds: limit, elapsed: elapsed) {
                         timedOut = true
-                        watchLimit = "stall"
+                        watchLimit = extended == nil ? "stall" : extended?.limit
                         stopGroup()
                     }
                 }
@@ -393,6 +454,7 @@ enum Subprocess {
             }
             usleep(20_000)
         }
+        let endedAt = Date().timeIntervalSince(start)
         // Also stop the descendants remaining in the group
         if timedOut || interruptSent { kill(-pid, SIGKILL) }
         let exitCode: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
@@ -413,7 +475,8 @@ enum Subprocess {
             }
         }
         return ProcessOutcome(status: exitCode, timedOut: timedOut, duration: Date().timeIntervalSince(start), firstMarkerAfter: firstMarker, watchLimit: watchLimit,
-                              crashedIn: crashedIn, runningAtStop: running, failedBeforeCrash: failedBeforeCrash, longestQuiet: progress != nil && firstMarker != nil ? longestQuiet : nil)
+                              crashedIn: crashedIn, runningAtStop: running, failedBeforeCrash: failedBeforeCrash, longestQuiet: progress != nil && firstMarker != nil ? longestQuiet : nil,
+                              hostEnding: extended.map { ProcessOutcome.HostEnding(line: $0.line, limit: $0.limit, afterLimit: max(0, endedAt - $0.at)) })
     }
 
     /// Starts a child process in its own process group and returns without waiting. The caller polls `RunningProcess`.
