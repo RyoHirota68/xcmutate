@@ -573,7 +573,12 @@ final class MutantExecutor: @unchecked Sendable {
     /// Call with the lock held. Every unit is paused, or one is that cannot be left out: one whose number of tests is
     /// not known yet, without which no mutant can be settled in the others. What waits for a shared process runs alone.
     private var sharingPausedEverywhere: Bool {
-        pause.allPaused || pause.pausedUnits.contains { unitTests[$0] == nil }
+        Self.sharingPausedEverywhere(allPaused: pause.allPaused, pausedUnits: pause.pausedUnits, unitTests: unitTests)
+    }
+
+    /// Every unit is paused (`allPaused`), or one of `pausedUnits` whose number of tests (`unitTests`) is not known yet.
+    static func sharingPausedEverywhere(allPaused: Bool, pausedUnits: Set<Int>, unitTests: [Int: Int]) -> Bool {
+        allPaused || pausedUnits.contains { unitTests[$0] == nil }
     }
 
     /// Call with the lock held. Where an outcome happened, for the trace.
@@ -1799,7 +1804,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func takeNext() -> Schedule.Assignment? {
         locked {
             let everywhere = sharingPausedEverywhere
-            let conditions = Self.conditions(sharedUnusable: sharedUnusable, pausedEverywhere: everywhere, pausedUnits: everywhere ? [] : pause.pausedUnits,
+            let conditions = Self.conditions(sharedUnusable: sharedUnusable, pausedEverywhere: everywhere, pausedUnits: pause.pausedUnits,
                                              mutants: total, workers: workers.count, directUsable: directUsable)
             let assignment = schedule.next(conditions)
             switch assignment {

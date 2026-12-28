@@ -427,6 +427,28 @@ import Testing
         #expect(pause.trace.contains { $0.kind == .detectedElsewhere && $0.unit == 1 })
     }
 
+    /// A run alone during a pause: a Killed is a gain for each unit it was run for, a Crash or a Timeout a loss, each
+    /// recorded under its own kind.
+    @Test func aRunAloneCountsForEachUnitItWasRunFor() {
+        var pause = SharingPause(scope: .unit, units: 3)
+        pause.alone(killed: true, units: [0, 2])
+        pause.alone(killed: false, units: [1])
+        #expect(pause.trace.map(\.kind) == [.aloneDetected, .aloneDetected, .aloneLost])
+        #expect(pause.trace.map(\.unit) == [0, 2, 1])
+        // Losses alone pause a unit as losses in its shared processes do
+        for _ in 0..<2 { pause.alone(killed: false, units: [1]) }
+        #expect(pause.isPaused(1) && !pause.isPaused(0))
+    }
+
+    /// Shared processes wait everywhere when every unit is paused, or when a paused unit's number of tests is not known
+    /// yet (no mutant can be settled in the others without it).
+    @Test func sharingWaitsEverywhereOnlyWhenNoUnitCanGoOn() {
+        #expect(MutantExecutor.sharingPausedEverywhere(allPaused: true, pausedUnits: [0, 1], unitTests: [0: 3, 1: 4]))
+        #expect(MutantExecutor.sharingPausedEverywhere(allPaused: false, pausedUnits: [1], unitTests: [0: 3]))
+        #expect(!MutantExecutor.sharingPausedEverywhere(allPaused: false, pausedUnits: [1], unitTests: [0: 3, 1: 4]))
+        #expect(!MutantExecutor.sharingPausedEverywhere(allPaused: false, pausedUnits: [], unitTests: [:]))
+    }
+
     /// A unit whose every mutant crashes it: it stays paused, everything it owes runs alone once, and nothing repeats.
     @Test func persistentLossesEndWithEveryMutantRunOnce() {
         let effects: [[Effect]] = (0..<20).map { $0 % 2 == 0 ? [.crash, .pass] : [.crash, .kill] }
