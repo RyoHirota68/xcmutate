@@ -831,6 +831,11 @@ import Testing
                 ((result.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]])?.first
             }
             let atHead = filePlan([old, other]), atCandidate = filePlan([renamed, other], at: candidate)
+            // A declaration with more mutants moves with all of them
+            let second = "Sources/A.swift::S.f()::boundary::00000000000000ee"
+            #expect(retest(try judged([filePlan([old, second, other]),
+                                       filePlan([renamed, "Sources/A.swift::S.g()::boundary::00000000000000ee", other], at: candidate)]))?["keys"]
+                    as? [String] == [renamed])
 
             // Renamed: the run again names the mutant under its key at the candidate
             let mapped = try judged([atHead, atCandidate])
@@ -870,7 +875,17 @@ import Testing
                           [filePlan([old, other], at: Self.fixture.other), atCandidate],
                           [filePlan([other]), atCandidate],
                           [atHead, filePlan([renamed, other], at: candidate, change: ["status": "needsInput"])],
-                          [atHead, filePlan([renamed], at: candidate, files: ["Sources/B.swift"])]] {
+                          [atHead, filePlan([renamed], at: candidate, files: ["Sources/B.swift"])],
+                          // Two declarations whose code changed, not a rename: the old one still has mutants at the
+                          // candidate, and the other had some at the head
+                          [filePlan([old, "Sources/A.swift::T.g()::negate-conditional::00000000000000cc"]),
+                           filePlan(["Sources/A.swift::S.f()::negate-conditional::00000000000000dd",
+                                     "Sources/A.swift::T.g()::negate-conditional::\(hash)"], at: candidate)],
+                          [atHead, filePlan([renamed, "Sources/A.swift::S.f()::boundary::00000000000000dd"], at: candidate)],
+                          [filePlan([old, "Sources/A.swift::S.g()::boundary::00000000000000ee"]), atCandidate],
+                          // Only part of the declaration moved: it lost a mutant, or gained one
+                          [filePlan([old, "Sources/A.swift::S.f()::boundary::00000000000000ee"]), atCandidate],
+                          [atHead, filePlan([renamed, "Sources/A.swift::S.g()::boundary::00000000000000ee"], at: candidate)]] {
                 #expect(retest(try judged(plans))?["keys"] as? [String] == [old], "\(plans)")
             }
             #expect(retest(try judged([atHead, filePlan([renamed, twin], at: candidate)], rerun: [:], only: [old]))?["status"]

@@ -72,8 +72,9 @@ What it reports, each with its evidence (where it was run, the commit, the base,
   survivors are all on lines that other rows of the release changed last, it counts, and those rows fail on them
   unless their descriptions explain them). Such a key stands for one mutant of the candidate (#595) only when plans of
   whole files (scripts/self-mutation.sh --plan <files>, in plans.jsonl) at a head that made it and at the candidate
-  each have exactly one mutant of the file (or of its rename by git) with its operator and hash: a declaration renamed
-  or moved within the file; the run again then names that mutant instead. A pull request whose run records
+  each have exactly one mutant of the file (or of its rename by git) with its operator and hash, and the whole
+  declaration moved with all its mutants (renamed or moved within the file, its old name gone and its new one not at
+  the head); the run again then names that mutant instead. A pull request whose run records
   no killing tests is named as not checked, and does not stop the release.
 - **Local records**: `--local` (a file, or a directory whose *.jsonl files are read: the results.jsonl of each
   worktree, kept under a name of its own before the worktree was removed) reads the lines that scripts/run-checks.py
@@ -2863,6 +2864,17 @@ def key_group(key):
     return parts[0], parts[-2], parts[-1].split("#")[0]
 
 
+def key_declaration(key):
+    """The path of the declaration that encloses a stable key's mutant: what lies between its file and its operator."""
+    return "::".join(key.split("::")[1:-2])
+
+
+def declaration_groups(keys, file, declaration):
+    """The operators and hashes (without #n) of the keys of a declaration of a file, as a sorted list (a multiset)."""
+    return sorted(key_group(k)[1:] for k in keys if key_group(k) and key_group(k)[0] == file
+                  and key_declaration(k) == declaration)
+
+
 def path_at(source, commit, candidate, file):
     """The path of `file` of `commit` at the candidate: itself when the candidate has it, else the one file that git
     reports as its rename between them; None when there is none or more than one."""
@@ -2885,9 +2897,12 @@ def moved_keys(source, keys, heads, candidate, plans):
     """{key: the key of the same mutant at the candidate} for the keys that name no mutant there (#595), when plans of
     whole files show the mutant one to one: at a commit of `heads`, a plan of the key's file has the key, and no other
     key of that file with its operator and hash; at the candidate, every plan of that file (or of its rename by git)
-    lacks the key and has exactly one key of it with that operator and hash, the same in every such plan. No two keys
-    get the same one, and none gets a key of `keys`. A key not shown so is left out: it stays a key that names no
-    mutant."""
+    lacks the key and has exactly one key of it with that operator and hash, the same in every such plan. The whole
+    declaration moved: the operators and hashes of every key of the key's declaration at the head are those of every
+    key of that one's declaration at the candidate; and, in the same file, the key's declaration has no key at the
+    candidate and that one's declaration none at the head (a rename or a move, not two declarations whose code
+    changed). No two keys get the same one, and none gets a key of `keys`. A key not shown so is left out: it stays a
+    key that names no mutant."""
     at_candidate = [p for p in plans if p["head"] == candidate]
     found = {}
     for key in keys:
@@ -2909,9 +2924,17 @@ def moved_keys(source, keys, heads, candidate, plans):
             if not there:
                 doubt = True
                 break
+            declaration = key_declaration(key)
+            moved = declaration_groups(plan["keys"], file, declaration)
             for p in there:
                 same = [k for k in p["keys"] if key_group(k) == (target,) + group[1:]]
                 if key in p["keys"] or len(same) != 1:
+                    doubt = True
+                    break
+                other = key_declaration(same[0])
+                if declaration_groups(p["keys"], target, other) != moved or (target == file and (
+                        declaration_groups(p["keys"], file, declaration)
+                        or declaration_groups(plan["keys"], file, other))):
                     doubt = True
                     break
                 chosen.add(same[0])

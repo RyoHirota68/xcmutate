@@ -255,9 +255,13 @@ calls.
    shows it one to one: the plan at the head has the key and no other key of the file with its operator and hash (the
    hash covers the signatures of the enclosing declarations, the path to the mutated node, the operator, and the
    original and the mutated text), and the plan at the candidate lacks the key and has exactly one key of the file
-   with that operator and hash, which no other key of the row gets and which is not itself a key of the row. The plans
-   must cover whole files: a twin on a line that no commit changed would be outside a plan with `--since`. A function
-   moved to another file is not mapped. That run also mutates the lines that later pull requests changed: when it
+   with that operator and hash, which no other key of the row gets and which is not itself a key of the row. The whole
+   declaration must have moved: the operators and hashes of every key of the key's declaration at the head are those
+   of every key of the other declaration at the candidate, and in the same file the key's declaration has no key at
+   the candidate and the other declaration none at the head (two declarations whose code changed are not a rename).
+   A declaration deleted and one added with the same signature and the same code, every mutant the same, maps too:
+   that code is identical at the candidate. The plans must cover whole files: a twin on a line that no commit changed
+   would be outside a plan with `--since`. A function moved to another file is not mapped. That run also mutates the lines that later pull requests changed: when it
    fails only on survivors that are all on such lines (`git blame` at the candidate: changed last by a commit that is
    another row of the release), it counts as passed for this pull request, and each survivor goes to the row of the
    pull request whose lines it is on, which fails on it unless its description explains it (that pull request may
