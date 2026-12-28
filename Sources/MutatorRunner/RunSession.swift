@@ -1767,8 +1767,10 @@ public final class RunSession {
     /// Runs one mutant and returns the observation (the facts before the verdict).
     /// The limit that a run is reported to have exceeded: that of the whole run, or, when one of the limits around
     /// the first test stopped it, the time after which that happened.
+    /// A run that was given more time for a host that was going down (`ProcessOutcome.hostEnding`) exceeded its limit
+    /// when that time began, not when it was stopped.
     static func exceededLimit(_ outcome: ProcessOutcome, timeout: Double) -> Double {
-        outcome.watchLimit == nil ? timeout : outcome.duration.rounded(.down)
+        outcome.watchLimit == nil ? timeout : (outcome.duration - (outcome.hostEnding?.afterLimit ?? 0)).rounded(.down)
     }
 
     /// What a run whose limit was extended for a host that was going down (`ProcessOutcome.hostEnding`) says: when it

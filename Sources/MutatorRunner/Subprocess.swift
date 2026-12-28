@@ -358,12 +358,16 @@ enum Subprocess {
         /// A limit that was reached while the host was going down: which one (as `watchLimit`), the time it allowed
         /// once more, when it was reached, and the line of the host.
         var extended: (limit: String?, seconds: TimeInterval, at: TimeInterval, line: String)?
-        /// A test started or ended after the line during the time given once more: the line did not mean that the
-        /// host was going down, and the run was stopped then (it is not reported as `hostEnding`).
-        var extensionWithdrawn = false
         var lastEndingLook = 0.0
         /// The restart line was seen by `limitStops`: the run stops as a crash at the next look.
         var crashSeen = false
+        func withdrawExtension() { extended = nil }
+        /// A test or suite started or ended. During the time given once more: if that came after the line, the line
+        /// was not the host's end, and the limits apply again as if it had not been seen (a limit that is still
+        /// exceeded stops the run at its next look)
+        func testsWentOn() {
+            if extended != nil, hostEndingLine() == nil { withdrawExtension() }
+        }
         func hostEndingLine() -> String? {
             // Read leniently: the log is being written, and a character cut in two at its end is not UTF-8
             let data = FileManager.default.contents(atPath: logPath) ?? Data()
@@ -386,7 +390,9 @@ enum Subprocess {
                 guard elapsed - lastEndingLook >= 1 else { return false }
                 lastEndingLook = elapsed
                 if hostEndingLine() == nil {
-                    extensionWithdrawn = true
+                    // A test started or ended after the line: it did not mean that the host was going down. The limit
+                    // that was reached stops the run now, and nothing is reported about the line
+                    withdrawExtension()
                     return true
                 }
                 return false
@@ -444,6 +450,7 @@ enum Subprocess {
                         watchLimit = "crash"
                         stopGroup()
                     } else if let progress, let ended = progress.lastMarkerIsEndingAnywhere(LogWatch.endMarkers) {
+                        testsWentOn()
                         if let seen = firstMarker, !testsEnded { longestQuiet = max(longestQuiet, elapsed - max(seen, lastProgress)) }
                         lastProgress = elapsed
                         // The last line of what is new decides: the end of the tests, or a test (also one that starts
@@ -454,6 +461,7 @@ enum Subprocess {
                 if let seen = firstMarker, let limit = watch.stallLimit, let progress, !testsEnded, elapsed > max(seen, lastProgress) + limit, !timedOut {
                     // One more look before a test is taken to be stuck
                     if let ended = progress.lastMarkerIsEndingAnywhere(LogWatch.endMarkers) {
+                        testsWentOn()
                         lastProgress = elapsed
                         testsEnded = ended
                     } else if limitStops("stall", seconds: limit, elapsed: elapsed) {
@@ -496,7 +504,7 @@ enum Subprocess {
         }
         return ProcessOutcome(status: exitCode, timedOut: timedOut, duration: Date().timeIntervalSince(start), firstMarkerAfter: firstMarker, watchLimit: watchLimit,
                               crashedIn: crashedIn, runningAtStop: running, failedBeforeCrash: failedBeforeCrash, longestQuiet: progress != nil && firstMarker != nil ? longestQuiet : nil,
-                              hostEnding: extensionWithdrawn ? nil : extended.map { ProcessOutcome.HostEnding(line: $0.line, limit: $0.limit, afterLimit: max(0, endedAt - $0.at)) })
+                              hostEnding: extended.map { ProcessOutcome.HostEnding(line: $0.line, limit: $0.limit, afterLimit: max(0, endedAt - $0.at)) })
     }
 
     /// Starts a child process in its own process group and returns without waiting. The caller polls `RunningProcess`.

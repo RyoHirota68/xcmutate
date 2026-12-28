@@ -1117,9 +1117,17 @@ struct LimitsAndReportingTests {
                  LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
                 // A byte that is not UTF-8 in the log does not hide the line
                 ("printf 'binary \\377\\n'; " + start + fatal + "sleep 3; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 60, stallLimit: 2, stopAtCrash: true)),
             ], in: directory)
             let (late, never, wentOn, stall, plain) = (outcomes[0], outcomes[1], outcomes[2], outcomes[3], outcomes[4])
-            let (resumed, binary) = (outcomes[5], outcomes[6])
+            let (resumed, binary, stallResumed) = (outcomes[5], outcomes[6], outcomes[7])
+            // The extension that the limit for one test began is withdrawn when a test starts: the next stop is that of
+            // a test that does not end, with nothing said about the line
+            #expect(stallResumed.timedOut)
+            #expect(stallResumed.watchLimit == "stall")
+            #expect(stallResumed.hostEnding == nil)
+            #expect(stallResumed.duration > 4.4 && stallResumed.duration < 7)
             #expect(resumed.timedOut)
             #expect(resumed.watchLimit == "afterStart")
             #expect(resumed.hostEnding == nil)
@@ -1332,6 +1340,10 @@ struct LimitsAndReportingTests {
     @Test func theLimitThatStoppedARunIsTheOneReported() {
         #expect(RunSession.exceededLimit(ProcessOutcome(status: 137, timedOut: true, duration: 165.4), timeout: 165) == 165)
         #expect(RunSession.exceededLimit(ProcessOutcome(status: 137, timedOut: true, duration: 90.7, watchLimit: "startup"), timeout: 165) == 90)
+        // Given the limit once more for a host that was going down (#596): the limit was exceeded when that began
+        var extended = ProcessOutcome(status: 137, timedOut: true, duration: 83.6, watchLimit: "afterStart")
+        extended.hostEnding = ProcessOutcome.HostEnding(line: "Fatal error: x", limit: "afterStart", afterLimit: 35.2)
+        #expect(RunSession.exceededLimit(extended, timeout: 53) == 48)
     }
 
     /// The counts that the driver writes for the switches that were not evaluated equally often: a switch that was not
