@@ -1801,7 +1801,8 @@ final class MutantExecutor: @unchecked Sendable {
                 // While shared processes are paused: the next mutant that waits for one, to be run alone. The units
                 // whose pause it counts for: those it owes, or (every unit paused) those whose tests reach it
                 // Only the units paused now: one that owed it may share again since
-                var owing = schedule.takeOwing(mutant.id).intersection(pause.pausedUnits)
+                let owed = schedule.takeOwing(mutant.id)
+                var owing = owed.intersection(pause.pausedUnits)
                 // Whether the other units ran it and did not detect it (what the note of its run says)
                 pausedWhileOthersShared[mutant.id] = !everywhere && !owing.isEmpty
                 if owing.isEmpty, let setup = inputs.shared {
@@ -1819,7 +1820,13 @@ final class MutantExecutor: @unchecked Sendable {
                 // What the two runs without mutants of an earlier process showed holds for a run alone too: a switch that
                 // is evaluated equally often in every run of the tests is narrowed to the tests that reach it, also when
                 // that is one test (otherwise the run alone would be a run of every test, with the limit of one)
-                if let setup = inputs.shared, Self.isKnownEven(mutant.id, classes: classes, units: setup.units.count) { markEven([mutant.id]) }
+                if let setup = inputs.shared {
+                    switch Self.pausedRunReach(mutant.id, classes: classes, units: setup.units.count, owedBy: owed) {
+                    case .even: markEven([mutant.id])
+                    case .all: markUnnarrowed(mutant.id)
+                    case .asPlanned: break
+                    }
+                }
             }
             return assignment
         }
@@ -1882,6 +1889,18 @@ final class MutantExecutor: @unchecked Sendable {
     /// Whether the runs without mutants of earlier shared processes showed the switch to be evaluated equally often
     /// in every run of the tests: every unit has been looked at, none saw it evaluated before the tests or unevenly,
     /// and at least one saw it evaluated at all.
+    /// What a run alone during a pause may be narrowed to (#494).
+    enum PausedRunReach: Equatable { case even, all, asPlanned }
+
+    /// A mutant run alone during a pause: `.even` when every unit's earlier process showed its switch evaluated
+    /// equally often (narrowed to the tests that reach it, also one test); `.all` when units ran it in shared processes
+    /// (`owedBy` names the paused units that did not) without that being known for every unit: those units marked it
+    /// even in their own processes only, so the run is against all selected tests; otherwise as planned.
+    static func pausedRunReach(_ id: Int, classes: [Int: SharedProcess.Classes], units: Int, owedBy: Set<Int>) -> PausedRunReach {
+        if isKnownEven(id, classes: classes, units: units) { return .even }
+        return owedBy.isEmpty ? .asPlanned : .all
+    }
+
     static func isKnownEven(_ id: Int, classes: [Int: SharedProcess.Classes], units: Int) -> Bool {
         classes.count == units
             && classes.values.allSatisfy { !$0.launch.contains(id) && !$0.uneven.contains(id) }
@@ -2457,6 +2476,10 @@ final class MutantExecutor: @unchecked Sendable {
         /// Call with the lock held. Unit `unit` is paused: the mutants of `todo` that it has not judged are left to the
         /// other units.
         func leaveToOthers(_ todo: [Mutant], unit: Int) {
+            // What an earlier process of the unit showed holds while it is paused: a mutant whose switch is evaluated
+            // there before the tests or unequally often is sent back, as it would have been, and runs against all
+            // selected tests unless another unit detects it
+            classify(todo, unit: unit)
             for mutant in todo where verdicts[mutant.id]?[unit] == nil {
                 verdicts[mutant.id, default: [:]][unit] = .alone("shared processes of \(units[unit].target.label) are paused")
                 pausedBy[mutant.id, default: []].insert(unit)

@@ -133,6 +133,22 @@ import Testing
         #expect(MutantExecutor.afterSendingBack([0: .unreached, 1: paused], sentBackBy: [1], units: 2) == .alone)
     }
 
+    /// A mutant that the other units ran while a unit was paused is narrowed in its run alone only when every unit
+    /// showed its switch even; the even mark the others made in their own processes says nothing for the paused unit.
+    @Test func aPausedRunIsNarrowedOnlyWhenEveryUnitShowedItEven() {
+        var even = SharedProcess.Classes()
+        even.even = [7]
+        var uneven = SharedProcess.Classes()
+        uneven.uneven = [7]
+        // Unit 1 paused before its first process: nothing known there
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even], units: 2, owedBy: [1]) == .all)
+        // Unit 1's earlier process saw the switch evaluated unequally often
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even, 1: uneven], units: 2, owedBy: [1]) == .all)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even, 1: even], units: 2, owedBy: [1]) == .even)
+        // Not run by any unit yet (every unit paused): as planned, as before #494
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: even], units: 2, owedBy: []) == .asPlanned)
+    }
+
     // MARK: Replay
 
     /// What a mutant does in the tests of one unit.
