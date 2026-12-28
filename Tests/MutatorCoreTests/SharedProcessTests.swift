@@ -5,6 +5,38 @@ import Testing
 
 @Suite("Shared processes and workers")
 struct SharedProcessTests {
+    // MARK: What the heartbeat says about a shared process (#582)
+
+    static func hint(_ events: String, mutants: Int = 46, lastEventAgo: TimeInterval? = 70, allJudged: Bool = false, testsStarted: Int = 7) -> String? {
+        let now = Date(timeIntervalSince1970: 100_000)
+        return MutantExecutor.sharedProcessHint(name: "2", events: events, mutants: mutants, started: now.addingTimeInterval(-125),
+                                                lastEvent: lastEventAgo.map { now.addingTimeInterval(-$0) }, now: now, allJudged: allJudged) { testsStarted }
+    }
+
+    @Test func aSharedProcessInItsRunsWithoutMutantsSaysHowManyTestsStarted() {
+        #expect(Self.hint("HELLO 1 0\nCONTROL 1 ok 3 1.0\n") == "shared process 2 is in its runs without mutants at the start (2m05s, 7 tests started)")
+        // Even once every mutant has a result: the process has not got to its mutants
+        #expect(Self.hint("HELLO 1 0\n", allJudged: true) == "shared process 2 is in its runs without mutants at the start (2m05s, 7 tests started)")
+    }
+
+    @Test func aSharedProcessPastItsStartSaysHowManyOfItsMutantsItIsDoneWith() {
+        // Settled mutants and mutants handed back count; the mutant that has begun and not settled is the one running
+        let events = "HELLO 1 0\nCONTROL 1 ok 3 1.0\nCONTROL 2 ok 3 1.0\nCLASSES\nBEGIN 45 1\nEND 45 pass 1 3 1.0\nSETTLED 45\n"
+            + "SKIP 46 unreached\nBEGIN 47 1\nEND 47 fail 1 3 1.0\tT/test()\nCHECK 47 ok 3 1.0\nDIRECT 47\nSETTLED 47\nBEGIN 48 0\n"
+        #expect(Self.hint(events) == "shared process 2 is done with 3 of its 46 mutants (mutant 48 running; last event 1m10s ago)")
+        // Between two mutants
+        #expect(Self.hint("READY\nPRE 45 ok 3 1.0\nBEGIN 45 1\nEND 45 pass 1 3 1.0\nSETTLED 45\n", lastEventAgo: nil) == "shared process 2 is done with 1 of its 46 mutants")
+        #expect(Self.hint("CLASSES\n", lastEventAgo: 0) == "shared process 2 is done with 0 of its 46 mutants (last event 0s ago)")
+    }
+
+    @Test func aSharedProcessThatHasEndedOrHasNoMutantsSaysNothingUntilEveryMutantHasAResult() {
+        #expect(Self.hint("CLASSES\nBEGIN 45 1\nEND 45 pass 1 3 1.0\nSETTLED 45\nDONE\n") == nil)
+        // A process that only counts the tests of its unit
+        #expect(Self.hint("CLASSES\n", mutants: 0) == nil)
+        #expect(Self.hint("CLASSES\nBEGIN 45 1\n", allJudged: true) == "shared process 2 has not ended yet")
+        #expect(Self.hint("CLASSES\nDONE\n", allJudged: true) == "shared process 2 has not ended yet")
+    }
+
     // MARK: What the driver reports
 
     static func events(_ text: String) -> SharedProcess.Events {

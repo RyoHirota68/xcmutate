@@ -573,32 +573,32 @@ final class MutantExecutor: @unchecked Sendable {
         return SharedProcess.Entry(id: mutant.id, only: part.only, tests: part.tests)
     }
 
-    /// For the heartbeat of the mutant phase: how many mutants have a result, what a shared process that is in
-    /// its runs without mutants at the start has got to, and what still runs once every mutant has a result (a shared
-    /// process that has not ended yet, the runs alone of the mutants seen while workers ran side by side, a run
-    /// without mutants).
+    /// For the heartbeat of the mutant phase: how many mutants have a result, how far each shared process has got
+    /// (`sharedProcessHint`), and what still runs once every mutant has a result (a shared process that has not
+    /// ended yet, the runs alone of the mutants seen while workers ran side by side, a run without mutants).
     func progressHint() -> String? {
         // What the lock guards is copied under it; the files are read outside it (a log of a run of many tests can be
         // tens of megabytes, and the workers wait for the lock)
-        let (counted, total, sessions, again, controls) = locked { () -> (Int, Int, [(URL, Date)], (done: Int, of: Int)?, [(worker: Int, log: URL?)]) in
+        let (counted, total, sessions, again, controls) = locked { () -> (Int, Int, [(directory: URL, start: Date, mutants: Int)], (done: Int, of: Int)?, [(worker: Int, log: URL?)]) in
             var again: (done: Int, of: Int)?
             if !parallelPhase, !schedule.provisional.isEmpty {
                 let ids = Set(schedule.provisional.map(\.mutant.id))
                 let left = ids.filter { results[$0] == nil }.count
                 if left > 0 { again = (ids.count - left, ids.count) }
             }
-            return (executedCount, self.total, liveSessionDirectories.values.sorted { $0.0.lastPathComponent < $1.0.lastPathComponent }, again, runningControlsNow())
+            return (executedCount, self.total, liveSessionDirectories.values.sorted { $0.directory.lastPathComponent < $1.directory.lastPathComponent }, again, runningControlsNow())
         }
         var hint = "\(counted) of \(total) mutants have a result"
         let allJudged = total > 0 && counted >= total
-        for (directory, start) in sessions {
-            let events = (try? String(contentsOf: directory.appendingPathComponent("events.log"), encoding: .utf8)) ?? ""
-            guard !events.contains("CLASSES"), !events.contains("READY"), !events.contains("DONE") else {
-                if allJudged { hint += "; shared process \(directory.lastPathComponent) has not ended yet" }
-                continue
+        for session in sessions {
+            let eventsFile = session.directory.appendingPathComponent("events.log")
+            let events = (try? String(contentsOf: eventsFile, encoding: .utf8)) ?? ""
+            let lastEvent = (try? FileManager.default.attributesOfItem(atPath: eventsFile.path))?[.modificationDate] as? Date
+            let text = Self.sharedProcessHint(name: session.directory.lastPathComponent, events: events, mutants: session.mutants, started: session.start,
+                                              lastEvent: lastEvent, now: Date(), allJudged: allJudged) {
+                ((try? String(contentsOf: session.directory.appendingPathComponent("tests.log"), encoding: .utf8)) ?? "").split(separator: "\n").count
             }
-            let started = ((try? String(contentsOf: directory.appendingPathComponent("tests.log"), encoding: .utf8)) ?? "").split(separator: "\n").count
-            hint += "; shared process \(directory.lastPathComponent) is in its runs without mutants at the start (\(RunProgress.formatElapsed(Date().timeIntervalSince(start))), \(started) tests started)"
+            if let text { hint += "; " + text }
         }
         if let again {
             hint += "; running again alone the mutants that timed out or were detected while \(workers.count) workers ran side by side: \(again.done) of \(again.of) done"
@@ -606,7 +606,33 @@ final class MutantExecutor: @unchecked Sendable {
         if let control = Self.runningControlsText(controls, workers: workers.count) { hint += "; " + control }
         return hint
     }
-    private var liveSessionDirectories: [Int: (URL, Date)] = [:]
+    /// By worker: the directory of the shared process that is running there, when it started, and how many mutants it was given.
+    private var liveSessionDirectories: [Int: (directory: URL, start: Date, mutants: Int)] = [:]
+
+    /// What the heartbeat says about one shared process, from its `events.log`; nil when there is nothing to say.
+    ///
+    /// The tool takes in what a shared process has found when the process ends (with several units: once every unit
+    /// has run the mutant), so the count of mutants that have a result can stay at 0 for hours while the process
+    /// works through its mutants (#582). This says how many of them the driver is done with (`SETTLED`, or handed
+    /// back with `SKIP`), which mutant it is on, and how long ago it last wrote an event. It is only a sign of
+    /// progress: the verdicts are still decided from the results when the tool collects them.
+    /// - Parameter testsStarted: how many tests have started in the runs without mutants at the start (`tests.log`);
+    ///   read only while the process is in those runs.
+    static func sharedProcessHint(name: String, events text: String, mutants: Int, started: Date, lastEvent: Date?, now: Date,
+                                  allJudged: Bool, testsStarted: () -> Int) -> String? {
+        var events = SharedProcess.Events()
+        for line in text.split(separator: "\n") { events.consume(String(line)) }
+        if !events.classesWritten, !events.ready, !events.done {
+            return "shared process \(name) is in its runs without mutants at the start (\(RunProgress.formatElapsed(now.timeIntervalSince(started))), \(testsStarted()) tests started)"
+        }
+        if allJudged { return "shared process \(name) has not ended yet" }
+        guard !events.done, mutants > 0 else { return nil }
+        let through = events.settled.union(events.skipped.keys).count
+        var details: [String] = []
+        if let current = events.current { details.append("mutant \(current) running") }
+        if let lastEvent { details.append("last event \(RunProgress.formatElapsed(max(now.timeIntervalSince(lastEvent), 0))) ago") }
+        return "shared process \(name) is done with \(through) of its \(mutants) mutants" + (details.isEmpty ? "" : " (\(details.joined(separator: "; ")))")
+    }
 
     /// For the heartbeat of the final baseline: the run without mutants that follows the last mutant on a destination
     /// where a run did not pass (`settleDestinations`); nil when none is running.
@@ -2445,8 +2471,8 @@ final class MutantExecutor: @unchecked Sendable {
                     return (sharedProcesses, gate != .full ? nil : (units.count == 1 ? setup.expectedTests : unitTests[unit]))
                 }
                 let directory = inputs.session.sessionsDirectory.appendingPathComponent("\(index)")
-                locked { liveSessionDirectories[worker.index] = (directory, Date()) }
                 let entries = todo.compactMap { entry($0, unit: unit) }
+                locked { liveSessionDirectories[worker.index] = (directory, Date(), entries.count) }
                 let narrowedGate = gate == .full ? self.narrowedGate(todo, unit: unit) : nil
                 if let narrowedGate {
                     locked {
