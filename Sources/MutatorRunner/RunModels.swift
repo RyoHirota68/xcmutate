@@ -464,6 +464,9 @@ public struct RunDurations: Codable, Sendable {
         /// before the tests start, or unequally often in two runs without mutants) and that another unit detected.
         /// Without that detection they would have been run alone against all tests.
         public var killedInsteadOfAlone: Int?
+        /// Of `killed`: mutants that a unit paused because of crashes and hangs did not run and that another unit
+        /// detected while it was paused. Without that detection they would have run alone.
+        public var killedWhilePaused: Int?
     }
 
     public var averageMutantSeconds: Double? {

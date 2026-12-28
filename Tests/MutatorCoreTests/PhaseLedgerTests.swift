@@ -41,8 +41,13 @@ import Testing
         // Two of each flag set against one unset, so that counting the unset ones instead gives another number
         ledger.settled(10, via: .shared(.detected, insteadOfAlone: true))
         ledger.settled(11, via: .alone(stoppedWholeSelection: true))
-        #expect(ledger.sharedKilled == 3)
-        #expect(ledger.killedInsteadOfAlone == 2)
+        // Detected by another unit while a unit that reaches it was paused (#494); only a detection counts
+        ledger.settled(12, via: .shared(.detected, insteadOfAlone: false, whilePaused: true))
+        ledger.settled(13, via: .shared(.detected, insteadOfAlone: true, whilePaused: true))
+        ledger.settled(14, via: .shared(.passed, insteadOfAlone: false, whilePaused: true))
+        #expect(ledger.sharedKilled == 5)
+        #expect(ledger.killedInsteadOfAlone == 3)
+        #expect(ledger.killedWhilePaused == 2)
         #expect(ledger.sharedTimeouts == 1)
         #expect(ledger.confirmedDirectly == 1)
         #expect(ledger.breakdown.wholeSelectionStopped == 2)
@@ -55,9 +60,10 @@ import Testing
     @Test func aForgottenResultTakesBackItsSettlementButNotItsRuns() {
         var ledger = PhaseLedger()
         ledger.ran(.shared(.detected), seconds: 1)
-        ledger.settled(7, via: .shared(.detected, insteadOfAlone: true))
+        ledger.settled(7, via: .shared(.detected, insteadOfAlone: true, whilePaused: true))
         ledger.settled(8, via: .newProcess)
         ledger.unsettled(7)
+        #expect(ledger.killedWhilePaused == 0)
         #expect(ledger.sharedKilled == 0 && ledger.killedInsteadOfAlone == 0)
         #expect(ledger.confirmedDirectly == 1)
         #expect(ledger.mutantSeconds == 1)
