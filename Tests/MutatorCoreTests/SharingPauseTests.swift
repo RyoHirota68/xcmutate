@@ -151,13 +151,15 @@ import Testing
         // Only the paused unit's tests reach it: the even mark, if any, is its own
         #expect(MutantExecutor.pausedRunReach(7, classes: [1: even], units: 2, owedBy: [1], begunIn: [1], reaching: [1]) == .asPlanned)
         #expect(MutantExecutor.pausedRunReach(7, classes: [:], units: 2, owedBy: [1], begunIn: [], reaching: [1]) == .asPlanned)
+        // Not begun anywhere, but marked even at an earlier take and since found uneven or evaluated at launch
+        #expect(MutantExecutor.pausedRunReach(7, classes: [1: uneven], units: 2, owedBy: [1], begunIn: [], reaching: [1]) == .all)
         // Both units reach it and only the paused one began it (the other's process ended before its turn): the mark
         // says nothing for unit 0's tests
         #expect(MutantExecutor.pausedRunReach(7, classes: [1: even], units: 2, owedBy: [1], begunIn: [1], reaching: [0, 1]) == .all)
         // Unit 0's earlier process showed it even without beginning it
         var known = SharedProcess.Classes()
         known.even = [7]
-        #expect(MutantExecutor.pausedRunReach(7, classes: [0: known, 2: uneven], units: 3, owedBy: [1], begunIn: [1], reaching: [0, 1]) == .asPlanned)
+        #expect(MutantExecutor.pausedRunReach(7, classes: [0: known, 2: SharedProcess.Classes()], units: 3, owedBy: [1], begunIn: [1], reaching: [0, 1]) == .asPlanned)
         // Unit 0 began it, and a later process of unit 0 found the switch uneven (or evaluated at launch): that holds
         var launch = SharedProcess.Classes()
         launch.launch = [7]

@@ -1926,20 +1926,17 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// A mutant run alone during a pause: `.even` when every unit's earlier process showed its switch evaluated
     /// equally often (narrowed to the tests that reach it, also one test). Otherwise, for a mutant that paused units
-    /// did not run (`owedBy`): as planned when no shared process began it (`begunIn`), so no even mark was made, or
-    /// when every unit whose tests reach it (`reaching`) began it or showed its switch even, and none of them showed it
-    /// uneven or evaluated at launch since; `.all` when the even mark may come from some of those units only, so the
-    /// run is against all selected tests. As planned when it is owed by none.
+    /// did not run (`owedBy`): `.all` when a unit showed the switch uneven or evaluated at launch (that outweighs an
+    /// earlier begin or even mark); as planned when no shared process began it (`begunIn`) or when every unit whose
+    /// tests reach it (`reaching`) began it or showed its switch even; `.all` otherwise, since the even mark may come
+    /// from some of those units only. As planned when it is owed by none.
     static func pausedRunReach(_ id: Int, classes: [Int: SharedProcess.Classes], units: Int, owedBy: Set<Int>, begunIn: Set<Int>,
                                reaching: Set<Int>) -> PausedRunReach {
         if isKnownEven(id, classes: classes, units: units) { return .even }
-        if owedBy.isEmpty || begunIn.isEmpty { return .asPlanned }
-        // A later process of a unit that found the switch uneven or evaluated at launch outweighs an earlier begin
-        return reaching.allSatisfy { unit in
-            guard let known = classes[unit] else { return begunIn.contains(unit) }
-            if known.launch.contains(id) || known.uneven.contains(id) { return false }
-            return begunIn.contains(unit) || known.even.contains(id)
-        } ? .asPlanned : .all
+        if owedBy.isEmpty { return .asPlanned }
+        if classes.values.contains(where: { $0.launch.contains(id) || $0.uneven.contains(id) }) { return .all }
+        if begunIn.isEmpty { return .asPlanned }
+        return reaching.allSatisfy { begunIn.contains($0) || classes[$0]?.even.contains(id) == true } ? .asPlanned : .all
     }
 
     static func isKnownEven(_ id: Int, classes: [Int: SharedProcess.Classes], units: Int) -> Bool {
