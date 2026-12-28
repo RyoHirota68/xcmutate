@@ -1112,8 +1112,20 @@ struct LimitsAndReportingTests {
                 (start + fatal + "sleep 3; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 2, stopAtCrash: true)),
                 // Without stopping at a crash, nothing is waited for
                 (start + fatal + "sleep 4; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 1)),
+                // A test starts during the time given once more: the line was not the host's end, and the run is stopped
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // A byte that is not UTF-8 in the log does not hide the line
+                ("printf 'binary \\377\\n'; " + start + fatal + "sleep 3; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
             ], in: directory)
             let (late, never, wentOn, stall, plain) = (outcomes[0], outcomes[1], outcomes[2], outcomes[3], outcomes[4])
+            let (resumed, binary) = (outcomes[5], outcomes[6])
+            #expect(resumed.timedOut)
+            #expect(resumed.watchLimit == "afterStart")
+            #expect(resumed.hostEnding == nil)
+            #expect(resumed.duration > 2.4 && resumed.duration < 3.9)
+            #expect(binary.watchLimit == "crash")
+            #expect(binary.hostEnding != nil)
             #expect(late.watchLimit == "crash")
             #expect(late.crashedIn == "FormTests/testSave()")
             #expect(late.hostEnding?.limit == "afterStart")

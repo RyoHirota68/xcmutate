@@ -358,22 +358,42 @@ enum Subprocess {
         /// A limit that was reached while the host was going down: which one (as `watchLimit`), the time it allowed
         /// once more, when it was reached, and the line of the host.
         var extended: (limit: String?, seconds: TimeInterval, at: TimeInterval, line: String)?
+        /// A test started or ended after the line during the time given once more: the line did not mean that the
+        /// host was going down, and the run was stopped then (it is not reported as `hostEnding`).
+        var extensionWithdrawn = false
+        var lastEndingLook = 0.0
         /// The restart line was seen by `limitStops`: the run stops as a crash at the next look.
         var crashSeen = false
+        func hostEndingLine() -> String? {
+            // Read leniently: the log is being written, and a character cut in two at its end is not UTF-8
+            let data = FileManager.default.contents(atPath: logPath) ?? Data()
+            return LogWatch.hostEndingLine(in: String(decoding: data, as: UTF8.self))
+        }
         /// Whether a limit that was reached at `elapsed` stops the run now. Not when xcodebuild already wrote that it
         /// restarts the host (the look for it below stops the run as a crash), nor when the log shows the host
         /// going down: then the time it takes to go down is not taken out of the limit, and the run gets as long
-        /// again as the limit that was reached. A limit reached during that time stops the run when it runs out.
+        /// again as the limit that was reached. A limit reached during that time stops the run when it runs out, or
+        /// as soon as a test starts or ends after the line.
         func limitStops(_ name: String?, seconds: TimeInterval, elapsed: TimeInterval) -> Bool {
             guard let crashes else { return true }
-            if let extended { return elapsed > extended.at + extended.seconds }
+            if crashSeen { return false }
             if crashes.sawMarker() {
                 crashSeen = true
                 return false
             }
-            let text = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
-            guard let line = LogWatch.hostEndingLine(in: text) else { return true }
+            if let extended {
+                if elapsed > extended.at + extended.seconds { return true }
+                guard elapsed - lastEndingLook >= 1 else { return false }
+                lastEndingLook = elapsed
+                if hostEndingLine() == nil {
+                    extensionWithdrawn = true
+                    return true
+                }
+                return false
+            }
+            guard let line = hostEndingLine() else { return true }
             extended = (name, seconds, elapsed, line)
+            lastEndingLook = elapsed
             return false
         }
         func stopGroup() {
@@ -476,7 +496,7 @@ enum Subprocess {
         }
         return ProcessOutcome(status: exitCode, timedOut: timedOut, duration: Date().timeIntervalSince(start), firstMarkerAfter: firstMarker, watchLimit: watchLimit,
                               crashedIn: crashedIn, runningAtStop: running, failedBeforeCrash: failedBeforeCrash, longestQuiet: progress != nil && firstMarker != nil ? longestQuiet : nil,
-                              hostEnding: extended.map { ProcessOutcome.HostEnding(line: $0.line, limit: $0.limit, afterLimit: max(0, endedAt - $0.at)) })
+                              hostEnding: extensionWithdrawn ? nil : extended.map { ProcessOutcome.HostEnding(line: $0.line, limit: $0.limit, afterLimit: max(0, endedAt - $0.at)) })
     }
 
     /// Starts a child process in its own process group and returns without waiting. The caller polls `RunningProcess`.
