@@ -293,6 +293,11 @@ final class MutantExecutor: @unchecked Sendable {
     private var pause: SharingPause
     /// Mutants given to run alone during a pause → the units whose pause their result counts for.
     private var pausedOwing: [Int: Set<Int>] = [:]
+    /// Mutants that a paused unit left to the others (#494). The even mark of their switch comes from the other
+    /// units' processes only, so their next run alone, however it is queued (owed, after a crash elsewhere, deferred,
+    /// or when shared processes become unusable), is against all selected tests unless every unit showed the switch
+    /// even. Not decided earlier: a run in a shared process, or its settlement there, uses the narrowed tests.
+    private var leftByPaused: Set<Int> = []
     /// The failures of a unit's tests with a mutant on that have counted as a gain (`SharingPause.countsFailuresWhenSeen`).
     private var countedFailures: Set<SharingPause.Pair> = []
     /// Of `pausedOwing`: mutants that the units that were not paused ran in shared processes and did not detect.
@@ -1797,6 +1802,13 @@ final class MutantExecutor: @unchecked Sendable {
             let conditions = Self.conditions(sharedUnusable: sharedUnusable, pausedEverywhere: everywhere, pausedUnits: everywhere ? [] : pause.pausedUnits,
                                              mutants: total, workers: workers.count, directUsable: directUsable)
             let assignment = schedule.next(conditions)
+            switch assignment {
+            case let .alone(mutant, _)?, let .paused(mutant, _)?:
+                if leftByPaused.remove(mutant.id) != nil, let setup = inputs.shared,
+                   !Self.isKnownEven(mutant.id, classes: classes, units: setup.units.count) { markUnnarrowed(mutant.id) }
+            default:
+                break
+            }
             if case let .paused(mutant, sentBackBeforePause) = assignment {
                 // While shared processes are paused: the next mutant that waits for one, to be run alone. The units
                 // whose pause it counts for: those it owes, or (every unit paused) those whose tests reach it
@@ -2484,10 +2496,9 @@ final class MutantExecutor: @unchecked Sendable {
             for mutant in todo where verdicts[mutant.id]?[unit] == nil {
                 verdicts[mutant.id, default: [:]][unit] = .alone("shared processes of \(units[unit].target.label) are paused")
                 pausedBy[mutant.id, default: []].insert(unit)
-                // The units that run it mark its switch even in their own processes only: whatever run alone it gets
-                // (owed, after a crash elsewhere, deferred, or when shared processes become unusable) is against all
-                // selected tests, unless every unit showed the switch even
-                if !Self.isKnownEven(mutant.id, classes: classes, units: units.count) { markUnnarrowed(mutant.id) }
+                // The units that run it mark its switch even in their own processes only: its next run alone is
+                // against all selected tests unless every unit showed the switch even (`takeNext`)
+                leftByPaused.insert(mutant.id)
             }
         }
 
