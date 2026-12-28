@@ -340,6 +340,47 @@ extension PreparationStageTests {
         #expect(reasons[true] != reasons[false])
     }
 
+    /// A mutant that one test reaches is narrowed in a shared process (the driver runs it only once its switch was
+    /// evaluated equally often), so `--shared-process auto` weighs the narrowed second run for it too.
+    @Test func sharedProcessAutoWeighsTheNarrowedGateForMutantsThatOneTestReaches() throws {
+        try withSession({ $0.sharedProcessAuto = true; $0.narrowGate = true }) { session, selection in
+            var reach = TestReach()
+            for mutant in selection.selected {
+                reach.reached.insert(mutant.id)
+                reach.suites[mutant.id] = ["A"]
+                reach.tests[mutant.id] = ["A/one()"]
+            }
+            let selector = ReachSelector(reach: reach, suites: [TestSuiteInfo(bundle: "T", name: "A", identifier: "A", testCount: 2, seconds: 1),
+                                                                TestSuiteInfo(bundle: "T", name: "B", identifier: "B", testCount: 2, seconds: 30)],
+                                         totalTestCount: 4)
+            let setup = try processSetup(session, selection, selector: selector)
+            let choice = try #require(setup.choice)
+            let limits = session.workerTimeouts(workers: 1, baseline: ProcessOutcome(status: 0, timedOut: false, duration: 100), suiteSeconds: selector.suiteSeconds,
+                                                log: session.logsDirectory.appendingPathComponent("baseline.log"),
+                                                trace: session.tracesDirectory.appendingPathComponent("baseline.trace"))
+            func expected(narrowed: Bool) -> String {
+                session.sharedProcessChoice(targets: [], toRun: selection.selected, timeouts: limits.policy, baselineSeconds: 100,
+                                            secondRun: narrowed ? limits.policy.testSeconds(of: ["T/A"]) : nil, reachedSuites: narrowed ? ["T/A"] : nil,
+                                            suitesNamed: true, selector: selector).reason
+            }
+            #expect(selector.selection(for: selection.selected[0].id, evenlyEvaluated: true)?.onlyTesting == ["T/A"])
+            #expect(choice.reason == expected(narrowed: true))
+            #expect(choice.reason != expected(narrowed: false))
+        }
+    }
+
+    /// The starts of the units are weighed with the suites' times only when every suite has an identifier.
+    @Test func suitesAreNamedOnlyWhenEachHasAnIdentifier() {
+        func selector(_ identifiers: [String]) -> ReachSelector {
+            ReachSelector(reach: TestReach(), suites: identifiers.enumerated().map { TestSuiteInfo(bundle: "T", name: "S\($0.offset)", identifier: $0.element,
+                                                                                                  testCount: 1, seconds: 1) },
+                          totalTestCount: identifiers.count)
+        }
+        #expect(RunSession.suitesNamed(selector(["A", "B"])))
+        #expect(!RunSession.suitesNamed(selector(["A", ""])))
+        #expect(!RunSession.suitesNamed(nil))
+    }
+
     private func processSetup(_ session: RunSession, _ selection: SelectedMutants, selector: ReachSelector? = nil) throws -> ProcessSetup {
         let xctestrun = Fake(session: session).xctestrunFiles.chosen!
         var created: [SimulatorWorkers.Device] = []

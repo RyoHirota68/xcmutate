@@ -181,6 +181,12 @@ extension RunSession {
         return result
     }
 
+    /// Whether every suite of the selection has an identifier: a suite without one has no time in `suiteSeconds`, so
+    /// its target's tests would be undercounted in the starts of the units (nil: no selection, false).
+    static func suitesNamed(_ selector: ReachSelector?) -> Bool {
+        selector.map { $0.suites.allSatisfy { !$0.identifier.isEmpty } } ?? false
+    }
+
     /// Shared processes (one per unit: test-plan configuration × unit-test target; a selection with a UI test target
     /// runs alone), or `--launch-directly` (one process per mutant, started by the tool), or neither. What cannot be
     /// used is a warning, and the mutants run one process each under xcodebuild.
@@ -209,8 +215,7 @@ extension RunSession {
                 }
             }
             let targets = (try? SharedProcess.units(xctestrun: xctestrun, options: runXcode.options).get().map(\.blueprintName)) ?? []
-            // A suite without an identifier has no time in `suiteSeconds`: its target's tests would be undercounted
-            let suitesNamed = selector.map { $0.suites.allSatisfy { !$0.identifier.isEmpty } } ?? false
+            let suitesNamed = Self.suitesNamed(selector)
             let choice = sharedProcessChoice(targets: targets, toRun: toRun, timeouts: timeouts.policy, baselineSeconds: baselineSeconds,
                                              secondRun: secondRun, reachedSuites: reachedSuites, suitesNamed: suitesNamed, selector: selector)
             setup.choice = choice
