@@ -165,6 +165,42 @@ struct SharedPathDecisionTests {
             let paused = printed.lines.filter { $0.contains("shared processes of B are paused") }
             #expect(paused.count == 1, "\(printed.lines)")
             #expect(!printed.lines.contains { $0.contains("shared processes of A") })
+            // Runs alone that are Killed turn the balance: the unit runs shared processes again, said once, after the pause
+            #expect(!printed.lines.contains { $0.contains("run again") }, "\(printed.lines)")
+            for id in 3..<6 {
+                executor.notePausedTake(id, owing: [1], othersShared: true)
+                executor.notePausedAlone(m(id), status: .killed, worker: worker)
+            }
+            let again = printed.lines.filter { $0.contains("shared processes of B run again") }
+            #expect(again.count == 1, "\(printed.lines)")
+            #expect(printed.lines.firstIndex { $0.contains("shared processes of B are paused") }! < printed.lines.firstIndex { $0.contains("shared processes of B run again") }!)
+            #expect(!printed.lines.contains { $0.contains("shared processes of A") })
+        }
+    }
+
+    /// With one unit, its pause is the pause of the whole run, and so is the end of it: no line names the unit.
+    @Test func theOneUnitOfARunIsNotNamedWhenItIsPausedOrRunsSharedProcessesAgain() throws {
+        try withTemporaryDirectory { directory in
+            let printed = ProgressRecorderTests.Printed()
+            let recorder = ProgressRecorderTests.recorder(ProgressRecorderTests.Clock(), printed)
+            let setup = UnitsAndDirectLaunchTests.setup([UnitsAndDirectLaunchTests.target("A", configuration: nil)], expectedTests: 2)
+            let executor = try executor(workers: 1, confirmation: .auto, in: directory, shared: setup, recorder: recorder)
+            executor.unitTests = [0: 2]
+            let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
+                                     extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
+            let worker = MutantExecutor.Worker(index: 0, xcode: Xcode(options: xcode, derivedData: directory))
+            func alone(_ ids: Range<Int>, _ status: MutantStatus) {
+                for id in ids {
+                    executor.notePausedTake(id, owing: [0], othersShared: false)
+                    executor.notePausedAlone(m(id), status: status, worker: worker)
+                }
+            }
+            // Paused, and then running shared processes again
+            alone(0..<3, .crash)
+            #expect(executor.sharingPausedEverywhere)
+            alone(3..<6, .killed)
+            #expect(!executor.sharingPausedEverywhere)
+            #expect(!printed.lines.contains { $0.contains("shared processes of") }, "\(printed.lines)")
         }
     }
 
