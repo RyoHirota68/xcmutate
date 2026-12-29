@@ -327,6 +327,15 @@ struct LimitsAndReportingTests {
         #expect(LogWatch.allowanceExceeded(in: start + "Test Case '-[AppTests.FormTests testSave]' exceeded execution time allowance of 60, however enforcement is disabled due to the process having been paused in the debugger.\n") == nil)
         #expect(LogWatch.allowanceExceeded(in: start + "Form.swift:3: error: -[AppTests.FormTests testSave] : XCTAssertEqual failed\n") == nil)
         #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{2718} Test save() recorded an issue at FormTests.swift:3:5: Expectation failed: 1 == 2\n") == nil)
+        // The test ended after the line, or another test did: the allowance did not end the host
+        #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n" + Self.swiftTestingAllowance + "\n\u{2718} Test save() failed after 60.001 seconds with 1 issue.\n") == nil)
+        #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{25C7} Test load() started.\n" + Self.swiftTestingAllowance + "\n\u{2714} Test load() passed after 60.002 seconds.\n") == nil)
+        #expect(LogWatch.allowanceExceeded(in: start + Self.xctestAllowance + "\nTest Case '-[AppTests.FormTests testSave]' failed (60.003 seconds).\n") == nil)
+        // A process went down after the test started, before or after the line: a crash
+        #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{25C7} Test load() started.\n" + Self.swiftTestingAllowance + "\nApp/Form.swift:9: Fatal error: Index out of range\n") == nil)
+        #expect(LogWatch.allowanceExceeded(in: start + "App/Form.swift:9: Fatal error: Index out of range\n" + Self.xctestAllowance + "\n") == nil)
+        // A process that went down before the test started (and the host went on) is not of this test
+        #expect(LogWatch.allowanceExceeded(in: "App/Form.swift:9: Fatal error: Index out of range\n" + start + Self.xctestAllowance + "\n")?.test == "FormTests/testSave()")
         // That the run went on after a line of a host going down: also the issue that the test harness records
         #expect(LogWatch.mentionsAllowanceExceeded(Self.xctestAllowance))
         #expect(LogWatch.mentionsAllowanceExceeded(Self.swiftTestingAllowance))

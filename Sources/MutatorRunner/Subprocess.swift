@@ -137,20 +137,24 @@ struct LogWatch: Sendable, Equatable {
 
     /// In a log of `xcodebuild` cut off where it says that it restarts the host: the test that went past the execution
     /// time allowance of a test plan just before (as `runningTests` names it) and the line that says so (at most 300
-    /// characters), when that test had started and no test or suite started after the line. The restart is then
-    /// `xcodebuild` ending that test, not a crash of the host. nil otherwise.
+    /// characters), when that test had started, no test or suite started or ended after the line, and no line of a
+    /// process going down (`hostEndingMarkers`) came after that test started. The restart is then `xcodebuild` ending
+    /// that test, not a crash of the host. nil otherwise: with such a line, or a test that went on or ended, the log
+    /// does not show that the allowance was what ended the host (Swift Testing runs tests side by side).
     static func allowanceExceeded(in log: String) -> (test: String, line: String)? {
         let lines = log.split(whereSeparator: \.isNewline)
         var found: (test: String, line: String)?
         for (index, line) in lines.enumerated() {
             let raw = line.drop { $0 == "\u{200B}" }
-            let started = (raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '")) && raw.contains("' started")
-                || (raw.hasPrefix("\u{25C7} Test ") && raw.hasSuffix(" started."))
-            if started {
+            if isAllowanceLine(raw) {
                 found = nil
+            } else {
+                // A test or suite that starts or ends after the line, or a process going down: not taken
+                let event = raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '") || raw.hasPrefix("\u{2714} ") || raw.hasPrefix("\u{2718} ")
+                    || (raw.hasPrefix("\u{25C7} Test ") && raw.hasSuffix(" started."))
+                if event || hostEndingMarkers.contains(where: { raw.contains($0) }) { found = nil }
                 continue
             }
-            guard isAllowanceLine(raw) else { continue }
             let test: String
             if raw.hasPrefix("Test Case '-["), let close = raw.range(of: "]' ") {
                 let inner = raw[raw.index(raw.startIndex, offsetBy: "Test Case '-[".count)..<close.lowerBound]
@@ -163,7 +167,14 @@ struct LogWatch: Sendable, Equatable {
                 continue
             }
             // The test had started, and had not ended, before this line
-            guard runningTests(in: lines[..<index].joined(separator: "\n")).contains(test) else { continue }
+            let before = lines[..<index]
+            guard runningTests(in: before.joined(separator: "\n")).contains(test) else { continue }
+            // No process went down after that test started
+            let startedAt = before.lastIndex { line in
+                let raw = line.drop { $0 == "\u{200B}" }
+                return raw.hasSuffix(" started.") && (raw.hasPrefix("\u{25C7} Test \(test) ") || raw.hasPrefix("Test Case '-[") && runningTests(in: String(raw)) == [test])
+            } ?? before.startIndex
+            guard !before[startedAt...].contains(where: { line in hostEndingMarkers.contains { line.contains($0) } }) else { continue }
             found = (test, String(raw.prefix(300)))
         }
         return found
@@ -641,8 +652,9 @@ enum Subprocess {
             if watchLimit == "crash", let marker = text.range(of: LogWatch.crashMarker) { text = String(text[..<marker.lowerBound]) }
             running = LogWatch.runningTests(in: text)
             // xcodebuild writes the same restart line after a test went past the execution time allowance of a test
-            // plan: it ended that test, the host did not crash. The run stops in that test, as at the limit for one test
-            if watchLimit == "crash", let exceeded = LogWatch.allowanceExceeded(in: text) {
+            // plan: it ended that test, the host did not crash. The run stops in that test, as at the limit for one
+            // test. Not after the run was given more time for a host going down: then a process went down, a crash
+            if watchLimit == "crash", extended == nil, let exceeded = LogWatch.allowanceExceeded(in: text) {
                 watchLimit = "allowance"
                 allowanceLine = exceeded.line
                 running = [exceeded.test]
