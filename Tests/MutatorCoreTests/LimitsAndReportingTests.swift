@@ -348,6 +348,8 @@ struct LimitsAndReportingTests {
         // A process went down after the test started, before or after the line: a crash
         #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{25C7} Test load() started.\n" + Self.swiftTestingAllowance + "\nApp/Form.swift:9: Fatal error: Index out of range\n") == nil)
         #expect(LogWatch.allowanceExceeded(in: start + "App/Form.swift:9: Fatal error: Index out of range\n" + Self.xctestAllowance + "\n") == nil)
+        // Lines that are neither come between the line and a test that starts, as xcodebuild writes them
+        #expect(LogWatch.allowanceExceeded(in: start + Self.xctestAllowance + "\n*** If you believe this error represents a bug, …\nTest Case '-[AppTests.FormTests testLoad]' started.\n") == nil)
         // Also before the test started: the log does not say which process went down, nor when
         #expect(LogWatch.allowanceExceeded(in: "App/Form.swift:9: Fatal error: Index out of range\n" + start + Self.xctestAllowance + "\n") == nil)
         // The test that went past the allowance passes after the line, or XCTest writes another line of it
