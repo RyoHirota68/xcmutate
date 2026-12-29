@@ -367,8 +367,20 @@ struct LimitsAndReportingTests {
                 + "echo \"\(Self.xctestAllowance)\"; " + restart + "sleep 30"
             // A byte that is not UTF-8 earlier in the log
             let notUTF8 = "printf '\\377\\n'; " + xctest
+            // Swift Testing: an expectation that failed before the line (with the zero-width space that Swift Testing
+            // can put before a line), and one that fails only after it, when the hung test goes on after its cancellation
+            let swiftFailedFirst = "echo '\u{25C7} Test save() started.'; echo '\u{200B}\u{2718} Test save() recorded an issue at FormTests.swift:3:5: Expectation failed: 1 == 2'; "
+                + "echo '\(Self.swiftTestingAllowance)'; " + restart + "sleep 30"
+            let swiftFailedAfter = "echo '\u{25C7} Test save() started.'; echo '\(Self.swiftTestingAllowance)'; "
+                + "echo '\u{2718} Test save() recorded an issue at FormTests.swift:3:5: Expectation failed: 1 == 2'; " + restart + "sleep 30"
             let watch = LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 30, stopAtCrash: true)
-            let outcomes = try await Self.sideBySide([(xctest, watch), (swiftTesting, watch), (wentOn, watch), (failedFirst, watch), (notUTF8, watch)], in: directory)
+            let outcomes = try await Self.sideBySide([(xctest, watch), (swiftTesting, watch), (wentOn, watch), (failedFirst, watch), (notUTF8, watch),
+                                                      (swiftFailedFirst, watch), (swiftFailedAfter, watch)], in: directory)
+            #expect(outcomes[5].watchLimit == "crash")
+            #expect(outcomes[5].crashedIn == "save()")
+            #expect(outcomes[5].failedBeforeCrash == true)
+            #expect(outcomes[6].watchLimit == "allowance")
+            #expect(outcomes[6].runningAtStop == ["save()"])
             #expect(outcomes[3].watchLimit == "crash")
             #expect(outcomes[3].crashedIn == "FormTests/testSave()")
             #expect(outcomes[3].failedBeforeCrash == true)
