@@ -1893,9 +1893,9 @@ public final class RunSession {
         // A limit stopped the run after its tests had started. Before that is a Timeout: did the host crash? A crash
         // report written during the run says so, also when xcodebuild had not yet written that it starts the host
         // again (then the first crash would have stopped the run). Only looked for here, in a run that is about to
-        // be a Timeout, so it costs a run that passes or fails nothing. Not after xcodebuild ended a test at the execution
-        // time allowance of the test plan: the log says why the host ended.
-        if outcome.timedOut, outcome.watchLimit != "startup", outcome.watchLimit != "crash", outcome.watchLimit != "allowance", !stop.isStopped {
+        // be a Timeout, so it costs a run that passes or fails nothing. Also after xcodebuild ended a test at the
+        // execution time allowance of the test plan: a report of a crash during the run is the stronger evidence.
+        if outcome.timedOut, outcome.watchLimit != "startup", outcome.watchLimit != "crash", !stop.isStopped {
             var reports = SharedProcess.crashReports(bundleIdentifiers: Xcode.hostBundleIdentifiers(xctestrun: xctestrun), since: started,
                                                      device: xcode.simulatorUDID ?? SimulatorCheck.simulator(forDestination: xcode.options.destination, interruptedBy: stop)?.udid)
             // After an extension that a test starting withdrew, the host ran on past the limit: only a report written

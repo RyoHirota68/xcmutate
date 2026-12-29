@@ -149,9 +149,12 @@ struct LogWatch: Sendable, Equatable {
             if isAllowanceLine(raw) {
                 found = nil
             } else {
-                // A test or suite that starts or ends after the line, or a process going down: not taken
-                let event = raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '") || raw.hasPrefix("\u{2714} ") || raw.hasPrefix("\u{2718} ")
-                    || (raw.hasPrefix("\u{25C7} Test ") && raw.hasSuffix(" started."))
+                // A test or suite that starts or ends after the line, or a process going down: not taken. (An issue
+                // that another test records is not an end: Swift Testing runs tests side by side.)
+                let swiftTestingEnd = (raw.hasPrefix("\u{2714} ") || raw.hasPrefix("\u{2718} ") || raw.hasPrefix("\u{279C} "))
+                    && [" passed after ", " failed after ", " skipped"].contains { raw.contains($0) }
+                let event = raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '") || swiftTestingEnd
+                    || ((raw.hasPrefix("\u{25C7} Test ") || raw.hasPrefix("\u{25C7} Suite ")) && raw.hasSuffix(" started."))
                 if event || hostEndingMarkers.contains(where: { raw.contains($0) }) { found = nil }
                 continue
             }
@@ -246,6 +249,8 @@ struct LogWatch: Sendable, Equatable {
     static func failed(_ test: String, in log: String) -> Bool {
         let parts = test.dropLast(test.hasSuffix("()") ? 2 : 0).split(separator: "/", maxSplits: 1)
         return log.split(whereSeparator: \.isNewline).contains { line in
+            // A test that went past its execution time allowance or time limit did not fail an assertion
+            if mentionsAllowanceExceeded(line) { return false }
             if line.hasPrefix("\u{2718} Test \(test) recorded an issue") { return true }
             guard parts.count == 2, let range = line.range(of: ": error: -[") else { return false }
             let rest = line[range.upperBound...]

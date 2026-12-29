@@ -331,6 +331,13 @@ struct LimitsAndReportingTests {
         #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n" + Self.swiftTestingAllowance + "\n\u{2718} Test save() failed after 60.001 seconds with 1 issue.\n") == nil)
         #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{25C7} Test load() started.\n" + Self.swiftTestingAllowance + "\n\u{2714} Test load() passed after 60.002 seconds.\n") == nil)
         #expect(LogWatch.allowanceExceeded(in: start + Self.xctestAllowance + "\nTest Case '-[AppTests.FormTests testSave]' failed (60.003 seconds).\n") == nil)
+        // Another test records an issue after the line: not an end, still the allowance; a suite that starts is
+        #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{25C7} Test load() started.\n" + Self.swiftTestingAllowance + "\n\u{2718} Test load() recorded an issue at FormTests.swift:3:5: Expectation failed: 1 == 2\n")?.test == "save()")
+        #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n" + Self.swiftTestingAllowance + "\n\u{25C7} Suite ListTests started.\n") == nil)
+        // The line of the allowance is not a failed assertion of the test (a restart that stays a crash is not Killed by it)
+        #expect(!LogWatch.failed("save()", in: "\u{25C7} Test save() started.\n" + Self.swiftTestingAllowance + "\n"))
+        #expect(!LogWatch.failed("FormTests/testSave()", in: start + Self.xctestAllowance + "\n<unknown>:0: error: -[AppTests.FormTests testSave] : Test exceeded execution time allowance of 1 minute\n"))
+        #expect(LogWatch.failed("save()", in: "\u{25C7} Test save() started.\n\u{2718} Test save() recorded an issue at FormTests.swift:3:5: Expectation failed: 1 == 2\n"))
         // A process went down after the test started, before or after the line: a crash
         #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{25C7} Test load() started.\n" + Self.swiftTestingAllowance + "\nApp/Form.swift:9: Fatal error: Index out of range\n") == nil)
         #expect(LogWatch.allowanceExceeded(in: start + "App/Form.swift:9: Fatal error: Index out of range\n" + Self.xctestAllowance + "\n") == nil)
