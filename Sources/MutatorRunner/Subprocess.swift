@@ -14,12 +14,14 @@ public struct ProcessOutcome: Sendable {
     /// With a `LogWatch`: seconds from the start of the process until one of the markers was in its log; nil if none was.
     public var firstMarkerAfter: TimeInterval?
     /// With a `LogWatch`: what stopped the process, if the watch did: `startup` (no test had started in time),
-    /// `afterStart` (the time allowed after the first test), `stall` (one test did not end in time), or `crash`
-    /// (`xcodebuild` said that it restarts the host after an unexpected exit).
+    /// `afterStart` (the time allowed after the first test), `stall` (one test did not end in time), `crash`
+    /// (`xcodebuild` said that it restarts the host after an unexpected exit), or `allowance` (it said so after a test
+    /// had gone past the execution time allowance of a test plan, `LogWatch.allowanceExceeded`).
     public var watchLimit: String?
     /// With `watchLimit == "crash"`: the test that had started last, as the log names it.
     public var crashedIn: String?
     /// With `watchLimit == "crash"` or `"stall"`: the tests that had started and not ended when the run was stopped.
+    /// With `"allowance"`: the test that went past the allowance.
     public var runningAtStop: [String] = []
     /// With `watchLimit == "crash"`: true if the log shows a failure of a test (an assertion that failed) between the
     /// start of that test and the unexpected exit.
@@ -49,6 +51,8 @@ public struct ProcessOutcome: Sendable {
         /// stopped where the limit was reached.
         public var endedOnItsOwn = false
     }
+    /// With `watchLimit == "allowance"`: the line in which the test went past the allowance.
+    public var allowanceLine: String?
 }
 
 /// Watches the log of a child process for the first sign that the tests have started (a line that XCTest or Swift
@@ -109,6 +113,81 @@ struct LogWatch: Sendable, Equatable {
             }
         }
         return found
+    }
+
+    /// Whether a line of the log says that a test went past the execution time allowance of a test plan, after which
+    /// `xcodebuild` ends the host and writes `crashMarker` as it does after a crash. XCTest writes `Test Case '-[Class
+    /// method]' exceeded execution time allowance of 1 minute. The test may have hung; …` (the duration in the language
+    /// of the user's locale), Swift Testing `✘ Test name() recorded an issue at File.swift:12:6: Time limit was
+    /// exceeded: 60.000 seconds` (the same in Xcode 26.6 and 27.2). XCTest's form for a process paused in the
+    /// debugger (`…, however enforcement is disabled …`) does not stop the test and is not taken.
+    static func isAllowanceLine<S: StringProtocol>(_ line: S) -> Bool {
+        let raw = line.drop { $0 == "\u{200B}" }
+        if raw.hasPrefix("Test Case '") { return raw.contains("' exceeded execution time allowance of ") && !raw.contains(", however enforcement is disabled") }
+        return raw.hasPrefix("\u{2718} Test ") && raw.contains(" recorded an issue") && raw.contains(": Time limit was exceeded: ")
+    }
+
+    /// Whether a line says that a test went past the execution time allowance of a test plan in any form that ends the
+    /// test: those of `isAllowanceLine`, and the issue that Xcode's test harness records for it, `… error: -[Class
+    /// method] : Test exceeded execution time allowance of 1 minute`. Used where such a line only shows that the run
+    /// went on; a restart is told from a crash only with `isAllowanceLine`, whose forms name a test that was running.
+    static func mentionsAllowanceExceeded<S: StringProtocol>(_ line: S) -> Bool {
+        isAllowanceLine(line) || line.contains("Test exceeded execution time allowance of ")
+    }
+
+    /// In a log of `xcodebuild` cut off where it says that it restarts the host: the test that went past the execution
+    /// time allowance of a test plan just before (as `runningTests` names it), the line that says so (at most 300
+    /// characters) and the log before that line, when that test had started, that test did not end and no test or
+    /// suite started after the line, and the log has no line of a process going down (`hostEndingMarkers`). The
+    /// restart is then `xcodebuild` ending that test, not a crash of the host. nil otherwise: then the log does not
+    /// show that the allowance was what ended the host. (Other tests that Swift Testing runs side by side can end
+    /// while xcodebuild ends the host.)
+    static func allowanceExceeded(in log: String) -> (test: String, line: String, before: String)? {
+        let lines = log.split(whereSeparator: \.isNewline)
+        // A process went down: the log does not say which, nor whether it was before the test started
+        guard !lines.contains(where: { line in hostEndingMarkers.contains { line.contains($0) } }) else { return nil }
+        var found: (test: String, line: String, before: String)?
+        for (index, line) in lines.enumerated() {
+            let raw = line.drop { $0 == "\u{200B}" }
+            if !isAllowanceLine(raw) {
+                guard let current = found else { continue }
+                // A test or suite that starts after the line, or a line of the test that went past the allowance that
+                // ends it: not taken. (The cases of a parameterized test and the test run are not tests that start.)
+                let started = (raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '")) && raw.contains("' started")
+                    || ((raw.hasPrefix("\u{25C7} Test ") || raw.hasPrefix("\u{25C7} Suite "))
+                        && !raw.hasPrefix("\u{25C7} Test case passing ") && raw != "\u{25C7} Test run started.")
+                let ended = xctestName(raw) == current.test
+                    || (raw.hasPrefix("\u{2714} Test \(current.test) ") || raw.hasPrefix("\u{2718} Test \(current.test) "))
+                        && [" passed after ", " failed after ", " skipped"].contains { raw.contains($0) }
+                if started || ended { found = nil }
+                continue
+            }
+            found = nil
+            let test: String
+            if raw.hasPrefix("Test Case '-[") {
+                guard let name = xctestName(raw) else { continue }
+                test = name
+            } else if let issue = raw.range(of: " recorded an issue") {
+                test = String(raw[raw.index(raw.startIndex, offsetBy: "\u{2718} Test ".count)..<issue.lowerBound])
+            } else {
+                continue
+            }
+            // The test had started, and had not ended, before this line
+            let before = lines[..<index].joined(separator: "\n")
+            guard runningTests(in: before).contains(test) else { continue }
+            found = (test, String(raw.prefix(300)), before)
+        }
+        return found
+    }
+
+    /// The test that a line of XCTest names, `Test Case '-[Module.Class method]' …`, as `runningTests` names it
+    /// (`Class/method()`); nil when the line does not name one.
+    static func xctestName<S: StringProtocol>(_ text: S) -> String? {
+        let line = String(text)
+        guard line.hasPrefix("Test Case '-["), let close = line.range(of: "]' ") else { return nil }
+        let parts = line[line.index(line.startIndex, offsetBy: "Test Case '-[".count)..<close.lowerBound].split(separator: " ", maxSplits: 1)
+        guard parts.count == 2 else { return nil }
+        return (parts[0].split(separator: ".").last.map(String.init) ?? String(parts[0])) + "/" + parts[1] + "()"
     }
 
     /// The tests that had started and not ended in a log of `xcodebuild` (cut off where the host ended): `Class/method()`
@@ -177,6 +256,8 @@ struct LogWatch: Sendable, Equatable {
     static func failed(_ test: String, in log: String) -> Bool {
         let parts = test.dropLast(test.hasSuffix("()") ? 2 : 0).split(separator: "/", maxSplits: 1)
         return log.split(whereSeparator: \.isNewline).contains { line in
+            // A test that went past its execution time allowance or time limit did not fail an assertion
+            if mentionsAllowanceExceeded(line) { return false }
             if line.hasPrefix("\u{2718} Test \(test) recorded an issue") { return true }
             guard parts.count == 2, let range = line.range(of: ": error: -[") else { return false }
             let rest = line[range.upperBound...]
@@ -391,7 +472,7 @@ enum Subprocess {
             // xcodebuild writes the same restart line when a test exceeds the execution time allowance of a test plan:
             // then the run was going on, not going down
             return !text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).dropFirst(ending.number)
-                .contains { $0.contains("execution time allowance") }
+                .contains { LogWatch.mentionsAllowanceExceeded($0) }
         }
         /// A test or suite started or ended. During the time given once more: if that came after the line, the line
         /// was not the host's end, and the extension is withdrawn (a limit that is still exceeded stops the run at its
@@ -573,15 +654,33 @@ enum Subprocess {
         if let reader, firstMarker == nil, !timedOut, reader.sawMarker() { firstMarker = Date().timeIntervalSince(start) }
         var crashedIn: String?
         var failedBeforeCrash: Bool?
+        var allowanceLine: String?
         var running: [String] = []
         if watchLimit == "crash" || watchLimit == "stall" {
             // The tests that were running where the log stops. For a crash the log is cut where xcodebuild says that
             // it restarts the host (by the time the log is read, tests of the restarted host may have started). Only
             // a single test is named: a wrong name is worse than none
-            var text = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
+            // Read leniently: a byte that is not UTF-8 anywhere in the log would leave nothing to read
+            var text = String(decoding: FileManager.default.contents(atPath: logPath) ?? Data(), as: UTF8.self)
             if watchLimit == "crash", let marker = text.range(of: LogWatch.crashMarker) { text = String(text[..<marker.lowerBound]) }
             running = LogWatch.runningTests(in: text)
-            if running.count == 1 {
+            // xcodebuild writes the same restart line after a test went past the execution time allowance of a test
+            // plan: it ended that test, the host did not crash. The run stops in that test, as at the limit for one
+            // test. Not after the run was given more time for a host going down: then a process went down, a crash.
+            // Nor when that test had failed an assertion: it is a crash after a failure, Killed by that test
+            if watchLimit == "crash", extended == nil, let exceeded = LogWatch.allowanceExceeded(in: text) {
+                // Only an assertion that failed before the line (Swift Testing's zero-width space taken off)
+                if LogWatch.failed(exceeded.test, in: exceeded.before.replacingOccurrences(of: "\u{200B}", with: "")) {
+                    // (XCTest's line of the allowance takes the test off the running ones: it is named from that line)
+                    crashedIn = exceeded.test
+                    failedBeforeCrash = true
+                    running = [exceeded.test]
+                } else {
+                    watchLimit = "allowance"
+                    allowanceLine = exceeded.line
+                    running = [exceeded.test]
+                }
+            } else if running.count == 1 {
                 crashedIn = running[0]
                 if watchLimit == "crash" { failedBeforeCrash = LogWatch.failed(running[0], in: text) }
             }
@@ -590,7 +689,8 @@ enum Subprocess {
                               crashedIn: crashedIn, runningAtStop: running, failedBeforeCrash: failedBeforeCrash, longestQuiet: progress != nil && firstMarker != nil ? longestQuiet : nil,
                               hostEnding: extended.map { ProcessOutcome.HostEnding(line: $0.line, limit: $0.limit, afterLimit: max(0, endedAt - $0.at), withdrawn: $0.withdrawn,
                                                               endedOnItsOwn: endedOnItsOwn) },
-                              limitReachedAt: limitReachedAt)
+                              limitReachedAt: limitReachedAt,
+                              allowanceLine: allowanceLine)
     }
 
     /// Starts a child process in its own process group and returns without waiting. The caller polls `RunningProcess`.
