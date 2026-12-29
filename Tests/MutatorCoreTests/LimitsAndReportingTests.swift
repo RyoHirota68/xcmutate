@@ -1091,6 +1091,280 @@ struct LimitsAndReportingTests {
         }
     }
 
+    /// On a slow runner a host that had trapped 1 to 2 s into its tests took so long to go down that the limit after
+    /// the first test was reached before xcodebuild wrote that it restarts the host: a Timeout in one run, a Crash in
+    /// the other (#596). When a limit is reached and the log shows the host going down, the run gets as long again
+    /// as that limit for the restart line; the Crash still rests on that line.
+    @Test func aHostThatIsGoingDownWhenALimitIsReachedGetsTheLimitAgainForTheRestartLine() async throws {
+        let start = "echo \"Test Case '-[AppTests.FormTests testSave]' started.\"; "
+        let fatal = "echo 'App/Tab.swift:95: Fatal error: Non paragraphStyle held in NSParagraphStyleAttributeName.'; "
+        let restart = "echo \"Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.\"; "
+        try await withTemporaryDirectory { directory in
+            let outcomes = try await Self.sideBySide([
+                // The restart line comes 3 s after the trap, 1 s after the limit
+                (start + fatal + "sleep 3; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // It does not come: stopped when the limit has run out a second time
+                (start + fatal + "sleep 30", LogWatch(startupLimit: 20, afterStart: 1.5, stopAtCrash: true)),
+                // A test started after the line: the host went on, and the limit applies as before
+                (start + fatal + "echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; sleep 4; " + restart + "sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 1, stopAtCrash: true)),
+                // The limit for one test
+                (start + fatal + "sleep 3; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 2, stopAtCrash: true)),
+                // Without stopping at a crash, nothing is waited for
+                (start + fatal + "sleep 4; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 1)),
+                // A test starts during the time given once more, and another such line follows: the first line was not
+                // the host's end, the run is stopped, and it is not given more time for the second one
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; echo 'Fatal error: second'; sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // A byte that is not UTF-8 in the log does not hide the line
+                ("printf 'binary \\377\\n'; " + start + fatal + "sleep 3; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 60, stallLimit: 2, stopAtCrash: true)),
+                // The process ends on its own in the time given once more: as if stopped at the limit
+                (start + fatal + "sleep 2.5; exit 0", LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // A test starts after the line and the process ends right after it: stopped at the limit all the same
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; exit 0",
+                 LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // A test starts after the line and then the host restarts: the limit had stopped the run before this crash
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; " + restart + "sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // The limit for one test, then a test ends after the line (the limit is set back) and the restart comes
+                // only after the time given once more: stopped when that time ran out
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testSave]' passed (2.5 seconds).\"; sleep 3; " + restart + "sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 60, stallLimit: 2, stopAtCrash: true)),
+                // The host restarts and the new host starts a test at once: still a crash (the log after the restart
+                // line is the new host's)
+                (start + fatal + "sleep 2.5; " + restart + "echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; exit 0",
+                 LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // The restart line after a test exceeded the execution time allowance of a test plan: not the host going down
+                (start + fatal + "sleep 2.5; echo \"<unknown>:0: error: -[AppTests.FormTests testSave] : Test exceeded execution time allowance of 1 minute\"; " + restart + "sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+            ], in: directory)
+            let allowance = outcomes[13]
+            #expect(allowance.timedOut)
+            #expect(allowance.watchLimit == "afterStart")
+            #expect(allowance.hostEnding?.withdrawn == true)
+            let stallRanOut = outcomes[11]
+            #expect(stallRanOut.timedOut)
+            #expect(stallRanOut.watchLimit == "stall")
+            #expect(stallRanOut.hostEnding?.withdrawn == false)
+            #expect(stallRanOut.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true)
+            #expect(stallRanOut.duration > 3.9 && stallRanOut.duration < 5)
+            let restartedAndWentOn = outcomes[12]
+            #expect(restartedAndWentOn.watchLimit == "crash")
+            #expect(restartedAndWentOn.hostEnding?.withdrawn == false)
+            for (outcome, what) in [(outcomes[9], "ends"), (outcomes[10], "restarts")] {
+                #expect(outcome.timedOut, "\(what)")
+                #expect(outcome.watchLimit == "afterStart", "\(what)")
+                #expect(outcome.hostEnding?.withdrawn == true, "\(what)")
+                #expect(outcome.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true, "\(what)")
+            }
+            let ended = outcomes[8]
+            #expect(ended.timedOut)
+            #expect(ended.watchLimit == "afterStart")
+            #expect(ended.hostEnding?.endedOnItsOwn == true)
+            #expect(ended.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true)
+            #expect(RunSession.exceededLimit(ended, timeout: 60) == 2)
+            let (late, never, wentOn, stall, plain) = (outcomes[0], outcomes[1], outcomes[2], outcomes[3], outcomes[4])
+            let (resumed, binary, stallResumed) = (outcomes[5], outcomes[6], outcomes[7])
+            // The extension that the limit for one test began is withdrawn when a test starts: that test had not ended
+            // in time, and the run is stopped where the limit was reached
+            #expect(stallResumed.timedOut)
+            #expect(stallResumed.watchLimit == "stall")
+            #expect(stallResumed.hostEnding?.withdrawn == true)
+            #expect(stallResumed.duration > 2.4 && stallResumed.duration < 4)
+            #expect(stallResumed.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true)
+            #expect(resumed.timedOut)
+            #expect(resumed.watchLimit == "afterStart")
+            #expect(resumed.hostEnding?.withdrawn == true)
+            #expect(resumed.hostEnding?.line.hasSuffix("NSParagraphStyleAttributeName.") == true)
+            #expect(resumed.duration > 2.4 && resumed.duration < 3.9)
+            // Without the limit for one test only the look at the line, once a second, sees the test that started
+            #expect((resumed.hostEnding?.afterLimit ?? 0) >= 1)
+            #expect(resumed.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true)
+            #expect(binary.watchLimit == "crash")
+            #expect(binary.hostEnding != nil)
+            #expect(late.watchLimit == "crash")
+            #expect(late.crashedIn == "FormTests/testSave()")
+            #expect(late.hostEnding?.limit == "afterStart")
+            #expect(late.hostEnding?.line == "App/Tab.swift:95: Fatal error: Non paragraphStyle held in NSParagraphStyleAttributeName.")
+            #expect((late.hostEnding?.afterLimit ?? 0) > 0.5 && (late.hostEnding?.afterLimit ?? 9) < 2)
+            #expect(late.duration < 10)
+
+            #expect(never.timedOut)
+            #expect(never.watchLimit == "afterStart")
+            #expect(never.hostEnding?.limit == "afterStart")
+            #expect(never.duration > 2.9 && never.duration < 10)
+            #expect((never.hostEnding?.afterLimit ?? 0) >= 1.5)
+
+            #expect(wentOn.timedOut)
+            #expect(wentOn.watchLimit == "afterStart")
+            #expect(wentOn.hostEnding == nil)
+            #expect(wentOn.duration < 3)
+
+            #expect(stall.watchLimit == "crash")
+            #expect(stall.hostEnding?.limit == "stall")
+
+            #expect(plain.timedOut)
+            #expect(plain.watchLimit == "afterStart")
+            #expect(plain.hostEnding == nil)
+            #expect(plain.duration < 3)
+        }
+        // The limit of the whole run
+        try await withTemporaryDirectory { directory in
+            let whole = try Subprocess.run(["/bin/sh", "-c", start + fatal + "sleep 3; " + restart + "sleep 30"],
+                                           logPath: directory.appendingPathComponent("whole.log").path, timeout: 2, stop: .immediate,
+                                           interruptedBy: nil, watch: LogWatch(stopAtCrash: true))
+            #expect(whole.watchLimit == "crash")
+            #expect(whole.hostEnding != nil)
+            #expect(whole.hostEnding?.limit == nil)
+            #expect(whole.duration < 10)
+            // An extension of the limit after the first test that the check of the whole run's limit finds withdrawn:
+            // stopped by the limit that was extended, where it was reached
+            let noticed = try Subprocess.run(["/bin/sh", "-c", start + fatal + "sleep 4.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; sleep 30"],
+                                             logPath: directory.appendingPathComponent("noticed.log").path, timeout: 4, stop: .immediate,
+                                             interruptedBy: nil, watch: LogWatch(startupLimit: 20, afterStart: 3, stopAtCrash: true))
+            #expect(noticed.watchLimit == "afterStart")
+            #expect(noticed.hostEnding?.withdrawn == true)
+            #expect(noticed.limitReachedAt.map { $0 > 2.9 && $0 < 3.4 } == true)
+        }
+
+        #expect(LogWatch.hostEndingLine(in: "Test Case '-[T a]' started.\nlibc++abi: terminating due to uncaught exception\n") == "libc++abi: terminating due to uncaught exception")
+        #expect(LogWatch.hostEndingLine(in: "Test Case '-[T a]' started.\nFatal error: one\nPrecondition failed: two\n") == "Fatal error: one")
+        #expect(LogWatch.hostEndingLine(in: "\u{200B}Fatal error: x\n\u{25C7} Test load() started.\n") == nil)
+        #expect(LogWatch.hostEndingLine(in: "Test Case '-[T a]' started.\nall well\n") == nil)
+        #expect(LogWatch.hostEnding(in: "Test Case '-[T a]' started.\n\nFatal error: x\n")?.number == 2)
+        // A test that ends after the line does not show that the host went on (Swift Testing runs tests side by side); one that starts does
+        #expect(LogWatch.hostEndingLine(in: "\u{25C7} Test a() started.\nFatal error: x\n\u{2714} Test b() passed after 0.1 seconds.\n") == "Fatal error: x")
+        #expect(LogWatch.hostEndingLine(in: "Fatal error: x\nTest Suite 'More' started at 2026-12-29 10:00:00.000.\n") == nil)
+
+        // After a withdrawn extension, only the crash reports written by the time the limit was reached
+        try withTemporaryDirectory { directory in
+            let early = directory.appendingPathComponent("App-1.ips").path
+            let late = directory.appendingPathComponent("App-2.ips").path
+            let reached = Date()
+            for (path, date) in [(early, reached.addingTimeInterval(-3)), (late, reached.addingTimeInterval(5))] {
+                FileManager.default.createFile(atPath: path, contents: Data("{}".utf8))
+                try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: path)
+            }
+            #expect(RunSession.reports([early, late], writtenBy: reached) == [early])
+        }
+
+        // What the report says
+        let watch = LogWatch(startupLimit: 48, afterStart: 35, stopAtCrash: true)
+        let line = "App/Tab.swift:95: Fatal error: boom"
+        #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 12.4), crashed: true, watch: watch, timeout: 53, limitNote: nil)
+                == "xcodebuild wrote that it starts the host again 12 s after the limit after the first test, 35 s had been reached; the log had \"App/Tab.swift:95: Fatal error: boom\" with no test started after it (a line that can mean that the host is going down), and the run was given as long again as that limit")
+        #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: "stall", afterLimit: 20), crashed: true,
+                                              watch: LogWatch(stallLimit: 20, stopAtCrash: true), timeout: 53, limitNote: nil)?.hasPrefix("xcodebuild wrote that it starts the host again 20 s after the limit for one test, 20 s had been reached;") == true)
+        #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: nil, afterLimit: 53.2), crashed: false, watch: nil, timeout: 53, limitNote: nil)
+                == "the run went on for more than the limit of the run, 53 s; the log had \"App/Tab.swift:95: Fatal error: boom\" with no test started after it, and in the 53 s the run was given after that, xcodebuild did not write that it starts the host again")
+        #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 35), crashed: false, watch: watch, timeout: 53, limitNote: "the note")?.hasPrefix("the note; the log had") == true)
+        #expect(RunSession.hostEndingNote(ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 3, endedOnItsOwn: true), crashed: false,
+                                          watch: watch, timeout: 53, limitNote: "the note")
+                == "the note; the log had \"App/Tab.swift:95: Fatal error: boom\" with no test started after it, and the run, given as long again as that limit for the host to end, ended 3 s later without xcodebuild writing that it starts the host again; it counts as stopped at the limit")
+        let withdrawn = ProcessOutcome.HostEnding(line: line, limit: "afterStart", afterLimit: 30.2, withdrawn: true)
+        #expect(RunSession.hostEndingNote(withdrawn, crashed: true, watch: watch, timeout: 53, limitNote: nil) == nil)
+        #expect(RunSession.hostEndingNote(withdrawn, crashed: false, watch: watch, timeout: 53, limitNote: "the note")
+                == "the note; when it was reached, the log had \"App/Tab.swift:95: Fatal error: boom\" with no test started after it, and the run was given more time for the host to end, until the log showed 30 s later that the run went on (a test that started after that line, or a test that exceeded the execution time allowance of a test plan)")
+
+        // The verdict: a Crash, from the restart line, whose detail says why it came after the limit
+        var observation = MutantObservation(key: "k", id: 1, attempt: 1, exitStatus: 137, timedOut: false, summary: nil, activated: true,
+                                            runnerErrorPattern: nil, durationSeconds: 37, timeoutSeconds: 35)
+        observation.crashedIn = "FormTests/testSave()"
+        observation.crashEvidence = "xcodebuild wrote that it starts the host again 2 s after the limit after the first test, 35 s had been reached; …"
+        let judged = Judgement.classify(observation, baseline: BaselineEvidence(testCount: 9, passedTests: 9, skippedTests: 0))
+        #expect(judged.status == .crash)
+        #expect(judged.killedBy == ["FormTests/testSave()"])
+        #expect(judged.detail?.hasPrefix("Crash: the test host ended unexpectedly in FormTests/testSave(): xcodebuild wrote that it starts the host again") == true)
+        observation.failedBeforeCrash = true
+        #expect(Judgement.classify(observation, baseline: nil).status == .killed)
+    }
+
+    /// The details of the time given once more for a host that is going down (#596): which lines show that the host
+    /// went on, where the lines after the host-ending line are counted from, when the time given once more runs out
+    /// with no limit exceeded any more, and which crash reports belong to the run.
+    @Test func theTimeGivenOnceMoreEndsWhereItsRulesSay() async throws {
+        // Only the start of a test or suite resets the line: not another line with "' started", a line that ends in
+        // " started." without being a Swift Testing test, or a Swift Testing line about a test that is not its start
+        #expect(LogWatch.hostEndingLine(in: "Fatal error: x\nLaunching 'Host' started\n") == "Fatal error: x")
+        #expect(LogWatch.hostEndingLine(in: "Fatal error: x\nServer started.\n") == "Fatal error: x")
+        #expect(LogWatch.hostEndingLine(in: "Fatal error: x\n\u{25C7} Test run with 3 tests in 1 suite\n") == "Fatal error: x")
+        #expect(LogWatch.hostEndingLine(in: "Fatal error: x\n\u{25C7} Test load() started.\n") == nil)
+
+        // A crash report written exactly one second after the run ended still belongs to it; one written later does not
+        try withTemporaryDirectory { directory in
+            let end = Date(timeIntervalSince1970: 1_800_000_000)
+            let atTheEdge = directory.appendingPathComponent("App-1.ips").path
+            let after = directory.appendingPathComponent("App-2.ips").path
+            for (path, date) in [(atTheEdge, end.addingTimeInterval(1)), (after, end.addingTimeInterval(1.5))] {
+                FileManager.default.createFile(atPath: path, contents: Data("{}".utf8))
+                try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: path)
+            }
+            #expect(RunSession.reports([atTheEdge, after], writtenBy: end) == [atTheEdge])
+        }
+
+        let start = "echo \"Test Case '-[AppTests.FormTests testSave]' started.\"; "
+        let fatal = "echo 'App/Tab.swift:95: Fatal error: boom'; "
+        let restart = "echo \"Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.\"; "
+        let allowance = "echo \"<unknown>:0: error: -[AppTests.FormTests testSave] : Test exceeded execution time allowance of 1 minute\"; "
+        try await withTemporaryDirectory { directory in
+            let outcomes = try await Self.sideBySide([
+                // Empty lines before the host-ending line: the line of the allowance after it is still found
+                (start + "echo; echo; echo; " + fatal + "sleep 2.5; " + allowance + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // The limit for one test, then a test ends after the line (the limit is set back, and is exceeded again
+                // only at about 5.5 s): stopped when the time given once more runs out, at about 4.3 s, by the limit for
+                // one test, as a stop and not as a run that ended on its own
+                (start + fatal + "sleep 3.5; echo \"Test Case '-[AppTests.FormTests testSave]' passed (3.5 seconds).\"; sleep 3; " + restart + "sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 60, stallLimit: 2, stopAtCrash: true)),
+                // The restart line comes in the time given once more
+                (start + fatal + "sleep 3; " + restart + "sleep 30", LogWatch(startupLimit: 20, afterStart: 2, stopAtCrash: true)),
+                // It does not come
+                (start + fatal + "sleep 30", LogWatch(startupLimit: 20, afterStart: 1.5, stopAtCrash: true)),
+                // Without a limit for one test nothing is quiet, and a log without a test is not quiet either
+                (start + "sleep 0.5", LogWatch(startupLimit: 20, afterStart: 20)),
+                ("echo hi; sleep 0.5", LogWatch(startupLimit: 20, afterStart: 20, stallLimit: 5)),
+                // A test starts after the line while the limit for one test is not reached: the look for progress, four
+                // times a second, withdraws the time given once more, before the look at the line a second after it began
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 2, stallLimit: 30, stopAtCrash: true)),
+            ] + ["0", "0.005", "0.01", "0.015", "0.02", "0.025"].map { delay in (
+                // The restart line in the time that the limit for one test gave once more, and the process ends at
+                // once (the line is read only after the loop) or a pass of the loop after it, before the look that
+                // follows the one that read the line: still a crash (a pass takes about 20 ms)
+                start + fatal + "sleep 2.6; " + restart + "sleep \(delay); exit 0", LogWatch(startupLimit: 20, afterStart: 60, stallLimit: 2, stopAtCrash: true)
+            ) }, in: directory)
+            let (blank, setBack, late, never) = (outcomes[0], outcomes[1], outcomes[2], outcomes[3])
+            #expect(outcomes[4].firstMarkerAfter != nil)
+            #expect(outcomes[4].longestQuiet == nil)
+            #expect(outcomes[5].firstMarkerAfter == nil)
+            #expect(outcomes[5].longestQuiet == nil)
+            let progressed = outcomes[6]
+            #expect(progressed.watchLimit == "afterStart")
+            #expect(progressed.hostEnding?.withdrawn == true)
+            #expect((progressed.hostEnding?.afterLimit ?? 9) < 1)
+            for restartedAndEnded in outcomes[7...] {
+                #expect(restartedAndEnded.watchLimit == "crash")
+                #expect(restartedAndEnded.hostEnding?.endedOnItsOwn == false)
+            }
+            #expect(blank.timedOut)
+            #expect(blank.watchLimit == "afterStart")
+            #expect(blank.hostEnding?.withdrawn == true)
+
+            #expect(setBack.timedOut)
+            #expect(setBack.watchLimit == "stall")
+            #expect(setBack.hostEnding?.withdrawn == false)
+            #expect(setBack.hostEnding?.endedOnItsOwn == false)
+            #expect(setBack.limitReachedAt.map { $0 > 1.9 && $0 < 2.6 } == true)
+            #expect(setBack.duration > 3.9 && setBack.duration < 5.2)
+
+            #expect(late.watchLimit == "crash")
+            #expect(late.hostEnding?.endedOnItsOwn == false)
+            #expect(never.watchLimit == "afterStart")
+            #expect(never.hostEnding?.endedOnItsOwn == false)
+        }
+    }
+
     /// Under xcodebuild a host that crashes is started again for every test that
     /// is left, and a test that waits forever was waited for as long as all tests may take. The run is stopped at
     /// the first restart (a Crash, with the test that had started last), and when one test does not end within the
@@ -1229,6 +1503,11 @@ struct LimitsAndReportingTests {
     @Test func theLimitThatStoppedARunIsTheOneReported() {
         #expect(RunSession.exceededLimit(ProcessOutcome(status: 137, timedOut: true, duration: 165.4), timeout: 165) == 165)
         #expect(RunSession.exceededLimit(ProcessOutcome(status: 137, timedOut: true, duration: 90.7, watchLimit: "startup"), timeout: 165) == 90)
+        // Given the limit once more for a host that was going down (#596): the limit was exceeded when that began
+        var extended = ProcessOutcome(status: 137, timedOut: true, duration: 83.6, watchLimit: "afterStart")
+        extended.hostEnding = ProcessOutcome.HostEnding(line: "Fatal error: x", limit: "afterStart", afterLimit: 35.2)
+        extended.limitReachedAt = 48.4
+        #expect(RunSession.exceededLimit(extended, timeout: 53) == 48)
     }
 
     /// The counts that the driver writes for the switches that were not evaluated equally often: a switch that was not
