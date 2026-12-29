@@ -138,59 +138,56 @@ struct LogWatch: Sendable, Equatable {
     /// In a log of `xcodebuild` cut off where it says that it restarts the host: the test that went past the execution
     /// time allowance of a test plan just before (as `runningTests` names it), the line that says so (at most 300
     /// characters) and the log before that line, when that test had started, that test did not end and no test or
-    /// suite started after the line, and no line of a process going down (`hostEndingMarkers`) came after that test
-    /// started. The restart is then `xcodebuild` ending that test, not a crash of the host. nil otherwise: then the log
-    /// does not show that the allowance was what ended the host. (Other tests that Swift Testing runs side by side can
-    /// end while xcodebuild ends the host.)
+    /// suite started after the line, and the log has no line of a process going down (`hostEndingMarkers`). The
+    /// restart is then `xcodebuild` ending that test, not a crash of the host. nil otherwise: then the log does not
+    /// show that the allowance was what ended the host. (Other tests that Swift Testing runs side by side can end
+    /// while xcodebuild ends the host.)
     static func allowanceExceeded(in log: String) -> (test: String, line: String, before: String)? {
         let lines = log.split(whereSeparator: \.isNewline)
+        // A process went down: the log does not say which, nor whether it was before the test started
+        guard !lines.contains(where: { line in hostEndingMarkers.contains { line.contains($0) } }) else { return nil }
         var found: (test: String, line: String, before: String)?
         for (index, line) in lines.enumerated() {
             let raw = line.drop { $0 == "\u{200B}" }
-            if isAllowanceLine(raw) {
-                found = nil
-            } else {
-                // A test or suite that starts after the line, the end of the test that went past the allowance, or a
-                // process going down: not taken. (Other tests that run side by side in Swift Testing can end, or record
-                // an issue, while xcodebuild ends the host.)
+            if !isAllowanceLine(raw) {
+                guard let current = found else { continue }
+                // A test or suite that starts after the line, or a line of the test that went past the allowance that
+                // ends it: not taken. (The cases of a parameterized test and the test run are not tests that start.)
                 let started = (raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '")) && raw.contains("' started")
-                    || ((raw.hasPrefix("\u{25C7} Test ") || raw.hasPrefix("\u{25C7} Suite ")) && raw.hasSuffix(" started.")
-                        // (The cases of a parameterized test, as `runningTests`)
+                    || ((raw.hasPrefix("\u{25C7} Test ") || raw.hasPrefix("\u{25C7} Suite "))
                         && !raw.hasPrefix("\u{25C7} Test case passing ") && raw != "\u{25C7} Test run started.")
-                let ended = found.map { found in
-                    if raw.hasPrefix("Test Case '-[") {
-                        return runningTests(in: "Test Case '-[" + (raw.dropFirst("Test Case '-[".count).split(separator: "]").first ?? "") + "]' started.") == [found.test]
-                            && ["' passed (", "' failed (", "' skipped ("].contains { raw.contains($0) }
-                    }
-                    return (raw.hasPrefix("\u{2714} Test \(found.test) ") || raw.hasPrefix("\u{2718} Test \(found.test) "))
+                let ended = xctestName(raw) == current.test
+                    || (raw.hasPrefix("\u{2714} Test \(current.test) ") || raw.hasPrefix("\u{2718} Test \(current.test) "))
                         && [" passed after ", " failed after ", " skipped"].contains { raw.contains($0) }
-                } ?? false
-                if started || ended || hostEndingMarkers.contains(where: { raw.contains($0) }) { found = nil }
+                if started || ended { found = nil }
                 continue
             }
+            found = nil
             let test: String
-            if raw.hasPrefix("Test Case '-["), let close = raw.range(of: "]' ") {
-                let inner = raw[raw.index(raw.startIndex, offsetBy: "Test Case '-[".count)..<close.lowerBound]
-                let parts = inner.split(separator: " ", maxSplits: 1)
-                guard parts.count == 2 else { continue }
-                test = (parts[0].split(separator: ".").last.map(String.init) ?? String(parts[0])) + "/" + parts[1] + "()"
+            if raw.hasPrefix("Test Case '-[") {
+                guard let name = xctestName(raw) else { continue }
+                test = name
             } else if let issue = raw.range(of: " recorded an issue") {
                 test = String(raw[raw.index(raw.startIndex, offsetBy: "\u{2718} Test ".count)..<issue.lowerBound])
             } else {
                 continue
             }
             // The test had started, and had not ended, before this line
-            let before = lines[..<index]
-            guard runningTests(in: before.joined(separator: "\n")).contains(test) else { continue }
-            // No process went down after that test started
-            let startedAt = before.lastIndex { line in
-                let raw = line.drop { $0 == "\u{200B}" }
-                return raw.hasSuffix(" started.") && (raw.hasPrefix("\u{25C7} Test \(test) ") || raw.hasPrefix("Test Case '-[") && runningTests(in: String(raw)) == [test])
-            } ?? before.startIndex
-            guard !before[startedAt...].contains(where: { line in hostEndingMarkers.contains { line.contains($0) } }) else { continue }
-            found = (test, String(raw.prefix(300)), before.joined(separator: "\n"))
+            let before = lines[..<index].joined(separator: "\n")
+            guard runningTests(in: before).contains(test) else { continue }
+            found = (test, String(raw.prefix(300)), before)
         }
         return found
+    }
+
+    /// The test that a line of XCTest names, `Test Case '-[Module.Class method]' …`, as `runningTests` names it
+    /// (`Class/method()`); nil when the line does not name one.
+    static func xctestName<S: StringProtocol>(_ text: S) -> String? {
+        let line = String(text)
+        guard line.hasPrefix("Test Case '-["), let close = line.range(of: "]' ") else { return nil }
+        let parts = line[line.index(line.startIndex, offsetBy: "Test Case '-[".count)..<close.lowerBound].split(separator: " ", maxSplits: 1)
+        guard parts.count == 2 else { return nil }
+        return (parts[0].split(separator: ".").last.map(String.init) ?? String(parts[0])) + "/" + parts[1] + "()"
     }
 
     /// The tests that had started and not ended in a log of `xcodebuild` (cut off where the host ended): `Class/method()`

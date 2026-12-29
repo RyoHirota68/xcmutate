@@ -348,8 +348,19 @@ struct LimitsAndReportingTests {
         // A process went down after the test started, before or after the line: a crash
         #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{25C7} Test load() started.\n" + Self.swiftTestingAllowance + "\nApp/Form.swift:9: Fatal error: Index out of range\n") == nil)
         #expect(LogWatch.allowanceExceeded(in: start + "App/Form.swift:9: Fatal error: Index out of range\n" + Self.xctestAllowance + "\n") == nil)
-        // A process that went down before the test started (and the host went on) is not of this test
-        #expect(LogWatch.allowanceExceeded(in: "App/Form.swift:9: Fatal error: Index out of range\n" + start + Self.xctestAllowance + "\n")?.test == "FormTests/testSave()")
+        // Also before the test started: the log does not say which process went down, nor when
+        #expect(LogWatch.allowanceExceeded(in: "App/Form.swift:9: Fatal error: Index out of range\n" + start + Self.xctestAllowance + "\n") == nil)
+        // The test that went past the allowance passes after the line, or XCTest writes another line of it
+        #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n" + Self.swiftTestingAllowance + "\n\u{2714} Test save() passed after 60.001 seconds.\n") == nil)
+        #expect(LogWatch.allowanceExceeded(in: start + Self.xctestAllowance + "\nTest Case '-[AppTests.FormTests testSave]' measured [Time, seconds] average: 1.000\n") == nil)
+        // A line of the allowance that names no test, or a test that had not started, is passed over for a later one
+        #expect(LogWatch.allowanceExceeded(in: "Test Case '-[FormTests]' started.\nTest Case '-[FormTests]' exceeded execution time allowance of 1 minute.\n") == nil)
+        #expect(LogWatch.allowanceExceeded(in: start + "Test Case '-[AppTests.FormTests testLoad]' exceeded execution time allowance of 1 minute.\n" + Self.xctestAllowance + "\n")?.test == "FormTests/testSave()")
+        #expect(LogWatch.allowanceExceeded(in: start + "Test Case '-[FormTests]' exceeded execution time allowance of 1 minute.\n" + Self.xctestAllowance + "\n")?.test == "FormTests/testSave()")
+        // Only Swift Testing's issue of the time limit, with its prefix
+        #expect(!LogWatch.isAllowanceLine("Note: Time limit was exceeded: 60.000 seconds"))
+        #expect(!LogWatch.isAllowanceLine("Note: save() recorded an issue: Time limit was exceeded: 60.000 seconds"))
+        #expect(!LogWatch.isAllowanceLine("\u{2718} Test save() failed after 60.0 seconds: Time limit was exceeded: 60.000 seconds"))
         // That the run went on after a line of a host going down: also the issue that the test harness records
         #expect(LogWatch.mentionsAllowanceExceeded(Self.xctestAllowance))
         #expect(LogWatch.mentionsAllowanceExceeded(Self.swiftTestingAllowance))
