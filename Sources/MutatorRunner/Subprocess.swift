@@ -154,7 +154,9 @@ struct LogWatch: Sendable, Equatable {
                 // process going down: not taken. (Other tests that run side by side in Swift Testing can end, or record
                 // an issue, while xcodebuild ends the host.)
                 let started = (raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '")) && raw.contains("' started")
-                    || ((raw.hasPrefix("\u{25C7} Test ") || raw.hasPrefix("\u{25C7} Suite ")) && raw.hasSuffix(" started."))
+                    || ((raw.hasPrefix("\u{25C7} Test ") || raw.hasPrefix("\u{25C7} Suite ")) && raw.hasSuffix(" started.")
+                        // (The cases of a parameterized test, as `runningTests`)
+                        && !raw.hasPrefix("\u{25C7} Test case") && !raw.hasPrefix("\u{25C7} Test run"))
                 let ended = found.map { found in
                     if raw.hasPrefix("Test Case '-[") {
                         return runningTests(in: "Test Case '-[" + (raw.dropFirst("Test Case '-[".count).split(separator: "]").first ?? "") + "]' started.") == [found.test]
