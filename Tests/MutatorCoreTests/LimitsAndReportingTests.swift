@@ -1179,6 +1179,8 @@ struct LimitsAndReportingTests {
             #expect(resumed.hostEnding?.withdrawn == true)
             #expect(resumed.hostEnding?.line.hasSuffix("NSParagraphStyleAttributeName.") == true)
             #expect(resumed.duration > 2.4 && resumed.duration < 3.9)
+            // Without the limit for one test only the look at the line, once a second, sees the test that started
+            #expect((resumed.hostEnding?.afterLimit ?? 0) >= 1)
             #expect(resumed.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true)
             #expect(binary.watchLimit == "crash")
             #expect(binary.hostEnding != nil)
@@ -1322,18 +1324,26 @@ struct LimitsAndReportingTests {
                 // Without a limit for one test nothing is quiet, and a log without a test is not quiet either
                 (start + "sleep 0.5", LogWatch(startupLimit: 20, afterStart: 20)),
                 ("echo hi; sleep 0.5", LogWatch(startupLimit: 20, afterStart: 20, stallLimit: 5)),
-            ] + Array(repeating: (
-                // The restart line in the time that the limit for one test gave once more, and the process ends right
-                // after it: a crash also when the process has ended before the next look (three of them, as the look
-                // that reads the line first varies)
-                start + fatal + "sleep 2.6; " + restart + "exit 0", LogWatch(startupLimit: 20, afterStart: 60, stallLimit: 2, stopAtCrash: true)
-            ), count: 3), in: directory)
+                // A test starts after the line while the limit for one test is not reached: the look for progress, four
+                // times a second, withdraws the time given once more, before the look at the line a second after it began
+                (start + fatal + "sleep 2.5; echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; sleep 30",
+                 LogWatch(startupLimit: 20, afterStart: 2, stallLimit: 30, stopAtCrash: true)),
+            ] + ["0", "0.005", "0.01", "0.015", "0.02", "0.025"].map { delay in (
+                // The restart line in the time that the limit for one test gave once more, and the process ends at
+                // once (the line is read only after the loop) or a pass of the loop after it, before the look that
+                // follows the one that read the line: still a crash (a pass takes about 20 ms)
+                start + fatal + "sleep 2.6; " + restart + "sleep \(delay); exit 0", LogWatch(startupLimit: 20, afterStart: 60, stallLimit: 2, stopAtCrash: true)
+            ) }, in: directory)
             let (blank, setBack, late, never) = (outcomes[0], outcomes[1], outcomes[2], outcomes[3])
             #expect(outcomes[4].firstMarkerAfter != nil)
             #expect(outcomes[4].longestQuiet == nil)
             #expect(outcomes[5].firstMarkerAfter == nil)
             #expect(outcomes[5].longestQuiet == nil)
-            for restartedAndEnded in outcomes[6...] {
+            let progressed = outcomes[6]
+            #expect(progressed.watchLimit == "afterStart")
+            #expect(progressed.hostEnding?.withdrawn == true)
+            #expect((progressed.hostEnding?.afterLimit ?? 9) < 1)
+            for restartedAndEnded in outcomes[7...] {
                 #expect(restartedAndEnded.watchLimit == "crash")
                 #expect(restartedAndEnded.hostEnding?.endedOnItsOwn == false)
             }
