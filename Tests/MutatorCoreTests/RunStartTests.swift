@@ -152,6 +152,23 @@ import Testing
         }
     }
 
+    /// A run that was stopped before its first result left nothing that --resume would use: starting anew says nothing
+    /// about discarding it.
+    @Test func aNewRunSaysNothingAboutAnUnfinishedRunWithoutResults() throws {
+        try withRepository { _, config in
+            let (first, selected) = try session(config)
+            _ = try first.startJournal(selected: selected)
+            first.journal.close()
+            let earlier = Journal(url: first.journal.url)
+            #expect(earlier.load() && earlier.header != nil && !earlier.finished && earlier.recordedCount == 0)
+            let recording = try PreparationStageTests.Recording()
+            let (second, _) = try session(config, progress: recording.recorder)
+            _ = try second.startJournal(selected: selected)
+            second.journal.close()
+            #expect(!recording.printed.lines.contains { $0.contains("results are discarded") })
+        }
+    }
+
     /// Appends one line of the older form (one observation by itself) to the journal at `url`.
     static func appendOlderObservation(to url: URL) throws {
         let line = #"{"observation":{"key":"k1","id":0,"attempt":1,"exitStatus":0,"timedOut":false,"activated":true,"durationSeconds":1,"timeoutSeconds":10}}"# + "\n"
