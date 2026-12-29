@@ -327,9 +327,11 @@ struct LimitsAndReportingTests {
         #expect(LogWatch.allowanceExceeded(in: start + "Test Case '-[AppTests.FormTests testSave]' exceeded execution time allowance of 60, however enforcement is disabled due to the process having been paused in the debugger.\n") == nil)
         #expect(LogWatch.allowanceExceeded(in: start + "Form.swift:3: error: -[AppTests.FormTests testSave] : XCTAssertEqual failed\n") == nil)
         #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{2718} Test save() recorded an issue at FormTests.swift:3:5: Expectation failed: 1 == 2\n") == nil)
-        // The test ended after the line, or another test did: the allowance did not end the host
+        // The test ended after the line: the allowance did not end the host
         #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n" + Self.swiftTestingAllowance + "\n\u{2718} Test save() failed after 60.001 seconds with 1 issue.\n") == nil)
-        #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{25C7} Test load() started.\n" + Self.swiftTestingAllowance + "\n\u{2714} Test load() passed after 60.002 seconds.\n") == nil)
+        // Another test that ends after the line (Swift Testing runs tests side by side, and xcodebuild takes time to end the host)
+        #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{25C7} Test load() started.\n" + Self.swiftTestingAllowance + "\n\u{2714} Test load() passed after 60.002 seconds.\n")?.test == "save()")
+        #expect(LogWatch.allowanceExceeded(in: start + Self.xctestAllowance + "\nTest Case '-[AppTests.FormTests testLoad]' passed (0.001 seconds).\n")?.test == "FormTests/testSave()")
         #expect(LogWatch.allowanceExceeded(in: start + Self.xctestAllowance + "\nTest Case '-[AppTests.FormTests testSave]' failed (60.003 seconds).\n") == nil)
         // Another test records an issue after the line: not an end, still the allowance; a suite that starts is
         #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{25C7} Test load() started.\n" + Self.swiftTestingAllowance + "\n\u{2718} Test load() recorded an issue at FormTests.swift:3:5: Expectation failed: 1 == 2\n")?.test == "save()")
@@ -360,8 +362,18 @@ struct LimitsAndReportingTests {
             // A test started after the line: the restart is a crash, as before
             let wentOn = "echo \"Test Case '-[AppTests.FormTests testSave]' started.\"; echo \"\(Self.xctestAllowance)\"; "
                 + "echo \"Test Case '-[AppTests.FormTests testLoad]' started.\"; sleep 1; " + restart + "sleep 30"
+            // The test had failed an assertion before it went past the allowance: a crash after a failure, as before
+            let failedFirst = "echo \"Test Case '-[AppTests.FormTests testSave]' started.\"; echo \"Form.swift:3: error: -[AppTests.FormTests testSave] : XCTAssertEqual failed\"; "
+                + "echo \"\(Self.xctestAllowance)\"; " + restart + "sleep 30"
+            // A byte that is not UTF-8 earlier in the log
+            let notUTF8 = "printf '\\377\\n'; " + xctest
             let watch = LogWatch(startupLimit: 20, afterStart: 40, stallLimit: 30, stopAtCrash: true)
-            let outcomes = try await Self.sideBySide([(xctest, watch), (swiftTesting, watch), (wentOn, watch)], in: directory)
+            let outcomes = try await Self.sideBySide([(xctest, watch), (swiftTesting, watch), (wentOn, watch), (failedFirst, watch), (notUTF8, watch)], in: directory)
+            #expect(outcomes[3].watchLimit == "crash")
+            #expect(outcomes[3].crashedIn == "FormTests/testSave()")
+            #expect(outcomes[3].failedBeforeCrash == true)
+            #expect(outcomes[4].watchLimit == "allowance")
+            #expect(outcomes[4].runningAtStop == ["FormTests/testSave()"])
             #expect(outcomes[0].watchLimit == "allowance")
             #expect(outcomes[0].timedOut)
             #expect(outcomes[0].crashedIn == nil)

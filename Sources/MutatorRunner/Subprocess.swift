@@ -149,13 +149,20 @@ struct LogWatch: Sendable, Equatable {
             if isAllowanceLine(raw) {
                 found = nil
             } else {
-                // A test or suite that starts or ends after the line, or a process going down: not taken. (An issue
-                // that another test records is not an end: Swift Testing runs tests side by side.)
-                let swiftTestingEnd = (raw.hasPrefix("\u{2714} ") || raw.hasPrefix("\u{2718} ") || raw.hasPrefix("\u{279C} "))
-                    && [" passed after ", " failed after ", " skipped"].contains { raw.contains($0) }
-                let event = raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '") || swiftTestingEnd
+                // A test or suite that starts after the line, the end of the test that went past the allowance, or a
+                // process going down: not taken. (Other tests that run side by side in Swift Testing can end, or record
+                // an issue, while xcodebuild ends the host.)
+                let started = (raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '")) && raw.contains("' started")
                     || ((raw.hasPrefix("\u{25C7} Test ") || raw.hasPrefix("\u{25C7} Suite ")) && raw.hasSuffix(" started."))
-                if event || hostEndingMarkers.contains(where: { raw.contains($0) }) { found = nil }
+                let ended = found.map { found in
+                    if raw.hasPrefix("Test Case '-[") {
+                        return runningTests(in: "Test Case '-[" + (raw.dropFirst("Test Case '-[".count).split(separator: "]").first ?? "") + "]' started.") == [found.test]
+                            && ["' passed (", "' failed (", "' skipped ("].contains { raw.contains($0) }
+                    }
+                    return (raw.hasPrefix("\u{2714} Test \(found.test) ") || raw.hasPrefix("\u{2718} Test \(found.test) "))
+                        && [" passed after ", " failed after ", " skipped"].contains { raw.contains($0) }
+                } ?? false
+                if started || ended || hostEndingMarkers.contains(where: { raw.contains($0) }) { found = nil }
                 continue
             }
             let test: String
@@ -653,16 +660,25 @@ enum Subprocess {
             // The tests that were running where the log stops. For a crash the log is cut where xcodebuild says that
             // it restarts the host (by the time the log is read, tests of the restarted host may have started). Only
             // a single test is named: a wrong name is worse than none
-            var text = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
+            // Read leniently: a byte that is not UTF-8 anywhere in the log would leave nothing to read
+            var text = String(decoding: FileManager.default.contents(atPath: logPath) ?? Data(), as: UTF8.self)
             if watchLimit == "crash", let marker = text.range(of: LogWatch.crashMarker) { text = String(text[..<marker.lowerBound]) }
             running = LogWatch.runningTests(in: text)
             // xcodebuild writes the same restart line after a test went past the execution time allowance of a test
             // plan: it ended that test, the host did not crash. The run stops in that test, as at the limit for one
-            // test. Not after the run was given more time for a host going down: then a process went down, a crash
+            // test. Not after the run was given more time for a host going down: then a process went down, a crash.
+            // Nor when that test had failed an assertion: it is a crash after a failure, Killed by that test
             if watchLimit == "crash", extended == nil, let exceeded = LogWatch.allowanceExceeded(in: text) {
-                watchLimit = "allowance"
-                allowanceLine = exceeded.line
-                running = [exceeded.test]
+                if LogWatch.failed(exceeded.test, in: text) {
+                    // (XCTest's line of the allowance takes the test off the running ones: it is named from that line)
+                    crashedIn = exceeded.test
+                    failedBeforeCrash = true
+                    running = [exceeded.test]
+                } else {
+                    watchLimit = "allowance"
+                    allowanceLine = exceeded.line
+                    running = [exceeded.test]
+                }
             } else if running.count == 1 {
                 crashedIn = running[0]
                 if watchLimit == "crash" { failedBeforeCrash = LogWatch.failed(running[0], in: text) }
