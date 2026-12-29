@@ -156,7 +156,7 @@ struct LogWatch: Sendable, Equatable {
                 let started = (raw.hasPrefix("Test Case '") || raw.hasPrefix("Test Suite '")) && raw.contains("' started")
                     || ((raw.hasPrefix("\u{25C7} Test ") || raw.hasPrefix("\u{25C7} Suite ")) && raw.hasSuffix(" started.")
                         // (The cases of a parameterized test, as `runningTests`)
-                        && !raw.hasPrefix("\u{25C7} Test case") && !raw.hasPrefix("\u{25C7} Test run"))
+                        && !raw.hasPrefix("\u{25C7} Test case passing ") && raw != "\u{25C7} Test run started.")
                 let ended = found.map { found in
                     if raw.hasPrefix("Test Case '-[") {
                         return runningTests(in: "Test Case '-[" + (raw.dropFirst("Test Case '-[".count).split(separator: "]").first ?? "") + "]' started.") == [found.test]

@@ -342,6 +342,9 @@ struct LimitsAndReportingTests {
         #expect(LogWatch.failed("save()", in: "\u{25C7} Test save() started.\n\u{2718} Test save() recorded an issue at FormTests.swift:3:5: Expectation failed: 1 == 2\n"))
         // Another case of a parameterized test that starts after the line is not another test
         #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save(i:) started.\n\u{25C7} Test case passing 1 argument i \u{2192} 1 to save(i:) started.\n\u{2718} Test save(i:) recorded an issue with 1 argument i \u{2192} 1 at F.swift:3:5: Time limit was exceeded: 60.000 seconds\n\u{25C7} Test case passing 1 argument i \u{2192} 2 to save(i:) started.\n")?.test == "save(i:)")
+        // A test whose name begins like those lines is a test that started
+        #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n" + Self.swiftTestingAllowance + "\n\u{25C7} Test runLoad() started.\n") == nil)
+        #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n" + Self.swiftTestingAllowance + "\n\u{25C7} Test caseInsensitiveSearch() started.\n") == nil)
         // A process went down after the test started, before or after the line: a crash
         #expect(LogWatch.allowanceExceeded(in: "\u{25C7} Test save() started.\n\u{25C7} Test load() started.\n" + Self.swiftTestingAllowance + "\nApp/Form.swift:9: Fatal error: Index out of range\n") == nil)
         #expect(LogWatch.allowanceExceeded(in: start + "App/Form.swift:9: Fatal error: Index out of range\n" + Self.xctestAllowance + "\n") == nil)
