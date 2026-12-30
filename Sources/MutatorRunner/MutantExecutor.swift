@@ -1173,10 +1173,15 @@ final class MutantExecutor: @unchecked Sendable {
     private var wholeSelectionRuns: [Int: Bool] = [:]
     private var narrowingGeneration = 0
 
-    /// Call with `unnarrowedLock` held.
-    private func narrowingChanged() {
+    /// Call with `unnarrowedLock` held. What decides the narrowing of the mutants `ids` changed; nil: of those whose run
+    /// was narrowed (a selection found not to pass by itself).
+    private func narrowingChanged(_ ids: [Int]?) {
         narrowingGeneration += 1
-        wholeSelectionRuns = [:]
+        if let ids {
+            for id in ids { wholeSelectionRuns[id] = nil }
+        } else {
+            wholeSelectionRuns = wholeSelectionRuns.filter(\.value)
+        }
     }
 
     /// Whether the mutant's run alone is against the whole selection: its tests are not narrowed (a run of the suites
@@ -1206,7 +1211,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func markEven(_ ids: [Int]) {
         unnarrowedLock.lock()
         even.formUnion(ids)
-        narrowingChanged()
+        narrowingChanged(ids)
         unnarrowedLock.unlock()
     }
 
@@ -1219,7 +1224,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func markUnnarrowed(_ id: Int) {
         unnarrowedLock.lock()
         unnarrowed.insert(id)
-        narrowingChanged()
+        narrowingChanged([id])
         unnarrowedLock.unlock()
     }
 
@@ -1257,7 +1262,8 @@ final class MutantExecutor: @unchecked Sendable {
     private func noteStanding(_ selected: [String], _ value: Bool) {
         unnarrowedLock.lock()
         standing[Array(Set(selected)).sorted()] = value
-        narrowingChanged()
+        // Only suites that do not pass by themselves turn a narrowed run into one against the whole selection
+        if !value { narrowingChanged(nil) }
         unnarrowedLock.unlock()
     }
 
@@ -1266,7 +1272,6 @@ final class MutantExecutor: @unchecked Sendable {
     private func forgetStanding(of identifiers: [String]) {
         unnarrowedLock.lock()
         standing = standing.filter { entry in entry.value == false || !entry.key.contains { identifiers.contains($0) } }
-        narrowingChanged()
         unnarrowedLock.unlock()
     }
 
