@@ -230,7 +230,7 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
 
     override func visit(_ node: ContinueStmtSyntax) -> SyntaxVisitorContinueKind {
         if options.operators.contains(.loopControl), node.label == nil, Self.enclosingLoop(of: Syntax(node), allowSwitch: true),
-           !Self.breakIsEquivalent(to: Syntax(node)) {
+           !Self.breakIsEquivalent(to: Syntax(node)), !Self.breakLeavesUninitialized(Syntax(node)) {
             add(loopControl: Syntax(node), original: "continue", replacement: "break")
         }
         return .visitChildren
@@ -279,6 +279,82 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             item = parent
         }
         return false
+    }
+
+    /// Whether turning a `continue` inside a `switch` into `break` may leave a variable uninitialized where it is read.
+    /// The `continue` skips the statements after the `switch`, and the `break` runs them: a variable declared without
+    /// a value before the `switch` (`let value: Int`), that the other cases assign, is then read after the `switch`
+    /// on a path that has not assigned it, and the compiler refuses the whole function (every mutant of it is lost).
+    /// Conservative: any use of such a name after the `switch` in the loop body counts, unless the `continue`'s case
+    /// assigns it in a statement before the `continue`.
+    static func breakLeavesUninitialized(_ node: Syntax) -> Bool {
+        // The innermost switch that the break would leave, and the statements of the case between it and the continue
+        var current = node.parent
+        var switchNode: Syntax?
+        var path: [Syntax] = [node]
+        while let n = current {
+            if n.is(SwitchExprSyntax.self) { switchNode = n; break }
+            if n.is(ForStmtSyntax.self) || n.is(WhileStmtSyntax.self) || n.is(RepeatStmtSyntax.self)
+                || n.is(ClosureExprSyntax.self) || n.is(FunctionDeclSyntax.self) { return false }
+            path.append(n)
+            current = n.parent
+        }
+        guard let switchNode else { return false }
+        // Names assigned (`name = …`) by a statement of the case that runs before the continue
+        var assigned: Set<String> = []
+        for item in path {
+            guard let list = item.parent?.as(CodeBlockItemListSyntax.self) else { continue }
+            for statement in list {
+                if statement.id == item.id { break }
+                if let infix = statement.item.as(InfixOperatorExprSyntax.self), infix.operator.is(AssignmentExprSyntax.self),
+                   let name = infix.leftOperand.as(DeclReferenceExprSyntax.self)?.baseName.text {
+                    assigned.insert(name)
+                }
+            }
+        }
+        // From the switch outward: names declared without a value before it (up to the function), and the statements
+        // after it that the break would run (up to the loop body)
+        var declared: Set<String> = []
+        var after: [Syntax] = []
+        var insideLoop = true
+        var item = switchNode
+        while let parent = item.parent {
+            if parent.is(ClosureExprSyntax.self) || parent.is(FunctionDeclSyntax.self) || parent.is(InitializerDeclSyntax.self)
+                || parent.is(AccessorDeclSyntax.self) || parent.is(SourceFileSyntax.self) { break }
+            if let list = parent.as(CodeBlockItemListSyntax.self) {
+                var before = true
+                for statement in list {
+                    if statement.id == item.id { before = false; continue }
+                    if before, let variable = statement.item.as(VariableDeclSyntax.self) {
+                        for binding in variable.bindings where binding.initializer == nil {
+                            declared.formUnion(identifiers(in: Syntax(binding.pattern)))
+                        }
+                    } else if !before, insideLoop {
+                        after.append(Syntax(statement))
+                    }
+                }
+            }
+            if parent.is(ForStmtSyntax.self) || parent.is(WhileStmtSyntax.self) || parent.is(RepeatStmtSyntax.self) { insideLoop = false }
+            item = parent
+        }
+        let unassigned = declared.subtracting(assigned)
+        guard !unassigned.isEmpty else { return false }
+        return after.contains { !referencedNames(in: $0).isDisjoint(with: unassigned) }
+    }
+
+    private static func identifiers(in pattern: Syntax) -> Set<String> {
+        Set(pattern.tokens(viewMode: .sourceAccurate).filter { $0.parent?.is(IdentifierPatternSyntax.self) == true }.map(\.text))
+    }
+
+    /// The names that a statement refers to without a base (`value`, not `x.value`).
+    private static func referencedNames(in node: Syntax) -> Set<String> {
+        var names: Set<String> = []
+        for token in node.tokens(viewMode: .sourceAccurate) {
+            guard let reference = token.parent?.as(DeclReferenceExprSyntax.self), reference.baseName.id == token.id else { continue }
+            if let member = reference.parent?.as(MemberAccessExprSyntax.self), member.declName.id == reference.id { continue }
+            names.insert(token.text)
+        }
+        return names
     }
 
     /// Whether it is inside a loop (without crossing closure/function boundaries). A `break` inside a `switch` is also a target if it is inside a loop.

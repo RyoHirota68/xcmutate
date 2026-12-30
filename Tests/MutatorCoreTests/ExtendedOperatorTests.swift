@@ -334,6 +334,114 @@ struct ExtendedOperatorTests {
         #expect(ms.map { "\($0.start.line):\($0.original)" } == ["11:continue", "11:break"])
     }
 
+    /// `continue` → `break` inside a `switch` runs the statements after the `switch`: a constant declared without a
+    /// value before it and read after it is then read uninitialized, and the whole function does not compile (#622).
+    static let uninitializedAfterSwitch = """
+    enum Token { case number(Int), open, close }
+    func load(_ tokens: [Token]) -> [Int] {
+        var stack: [Int] = []
+        var result: [Int] = []
+        var index = 0
+        while index < tokens.count {
+            let value: Int
+            switch tokens[index] {
+            case .number(let n):
+                value = n * 2
+            case .open:
+                stack.append(0)
+                index += 1
+                continue
+            case .close:
+                value = stack.removeLast()
+            }
+            index += 1
+            if stack.isEmpty { result.append(value) } else { stack[stack.count - 1] += value }
+        }
+        return result
+    }
+    func outside(_ xs: [Int]) -> Int {
+        var last: Int
+        var n = 0
+        for x in xs {
+            switch x {
+            case 0: continue
+            default: last = x
+            }
+            n += last
+        }
+        return n
+    }
+    func assignedFirst(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0:
+                value = -1
+                continue
+            default: value = x
+            }
+            n += value
+        }
+        return n
+    }
+    func notRead(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0: continue
+            default: value = x; n += value
+            }
+            n += 1
+        }
+        return n
+    }
+    func qualified(_ xs: [Int]) -> Int {
+        struct Box { var value = 0 }
+        var box = Box()
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0: continue
+            default: value = x; box.value += value
+            }
+            box.value += 1
+        }
+        return box.value
+    }
+    print(load([.number(1), .open, .number(2), .close]), outside([0, 1]), assignedFirst([0, 2]), notRead([0, 3]), qualified([0, 4]))
+
+    """
+
+    @Test func continueThatWouldLeaveAConstantUninitializedIsSkipped() {
+        let ms = mutants(Self.uninitializedAfterSwitch, [.loopControl])
+        // load (line 14) and outside (line 28) read the variable after the switch; assignedFirst assigns it before the
+        // continue, notRead does not read it after the switch, and qualified reads only `box.value`
+        #expect(ms.map { "\($0.start.line):\($0.original)" } == ["42:continue", "54:continue", "67:continue"])
+    }
+
+    @Test(.enabled(if: swiftcAvailable), .timeLimit(.minutes(5)))
+    func theSkippedContinuesDoNotCompileAsBreakAndTheOthersDo() throws {
+        try withTemporaryDirectory { directory in
+            let source = Self.uninitializedAfterSwitch
+            let original = try compileSwift(source, in: directory, name: "original", arguments: ["-swift-version", "5"])
+            try #require(original.status == 0, "the original must compile:\n\(original.output)")
+            // Each skipped continue, as break: the compiler refuses it
+            for line in [14, 28] {
+                var lines = source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                lines[line - 1] = lines[line - 1].replacingOccurrences(of: "continue", with: "break")
+                let mutated = try compileSwift(lines.joined(separator: "\n"), in: directory, name: "skipped\(line)", arguments: ["-swift-version", "5"])
+                #expect(mutated.status != 0 && mutated.output.contains("before being initialized"), "line \(line):\n\(mutated.output)")
+            }
+            // The mutants that are made compile, embedded together
+            let result = FileProcessor(options: GeneratorOptions(operators: [.loopControl])).process(source: source, file: "main.swift", firstID: 0)
+            expectValidInstrumentation(result)
+            let instrumented = try compileSwift(result.instrumented, in: directory, name: "instrumented", arguments: ["-swift-version", "5"])
+            #expect(instrumented.status == 0, "\(instrumented.output)")
+        }
+    }
+
     @Test func branchMapPointsToMutatedBranches() throws {
         let source = "func f(_ a: Int) -> Bool { a > 0 && a < 9 }\n"
         let result = process(source, options: expressionOnly)
