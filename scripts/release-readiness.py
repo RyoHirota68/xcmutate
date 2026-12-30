@@ -2937,10 +2937,10 @@ def reruns_at(directories, candidate):
     """[(report, selection, label, whole, plain)] of the runs of scripts/self-mutation.sh at the candidate given with
     --self-mutation-dir that ran chosen mutants (--only) on a clean tree, with the tool built from it: the run whose
     reports a folder holds, and the earlier ones of its only-runs.jsonl, which keeps every run of --only (#617). A run
-    that ended without a report has None. `label` names the run: its folder, and for an earlier run the log and when
-    it ended. whole: it ran every chosen mutant and recorded its end (or ended without a report); plain: given nothing
-    but --only. Only a whole run decides a key, and only a whole and plain one detects it; any of them shows that a
-    mutant was not detected (also one cut short, or one with another option, such as a timeout)."""
+    that ended without a report has None. `label`: (the name of its folder, and for an earlier run the log and when it
+    ended; the position of its --self-mutation-dir). whole: it ran every chosen mutant and recorded its end (or ended
+    without a report); plain: given nothing but --only. retest_items counts only plain runs: a survivor of any of
+    them, and a verdict of the newest whole one."""
     found, seen = [], set()
     run_checks = load("run-checks") if directories else None
     def counts(report, selection):
@@ -2965,17 +2965,19 @@ def reruns_at(directories, candidate):
                                        and isinstance(selection.get("exitStatus"), int))
             plain = only_and_nothing_else(selection.get("arguments"))
             found.append((report, selection, label, whole, plain))
-    for directory in directories:
+    for position, directory in enumerate(directories, 1):
         folder = os.path.abspath(directory)
         # A folder of reports, or its only-runs.jsonl given by itself
         given_log = os.path.isfile(folder) and folder.endswith(".jsonl")
         kept = None if given_log else read_report_folder(folder)
+        # A run by the name of its folder (no local path in the report), and which --self-mutation-dir it came from
+        name = os.path.basename(os.path.normpath(directory))
         if kept:
-            add(*kept, directory)
+            add(*kept, (name, position))
         elif not given_log and not os.path.exists(os.path.join(folder, "report.json")):
             try:
                 with open(os.path.join(folder, "selection.json"), encoding="utf-8") as f:
-                    add(None, json.load(f), directory)
+                    add(None, json.load(f), (name, position))
             except (OSError, ValueError):
                 pass
         log = folder if given_log else os.path.join(folder, "only-runs.jsonl")
@@ -2997,8 +2999,8 @@ def reruns_at(directories, candidate):
             if report is not None and not (isinstance(report, dict) and isinstance(report.get("results"), list)):
                 continue
             ended = (report or {}).get("finishedAt") or entry["selection"].get("finishedAt") or "?"
-            name = directory if given_log else os.path.join(directory, "only-runs.jsonl")
-            add(report, entry["selection"], f"{name}, the run that ended {ended}")
+            logged = name if given_log else os.path.join(name, "only-runs.jsonl")
+            add(report, entry["selection"], (f"{logged}, the run that ended {ended}", position))
     return found
 
 
@@ -3262,9 +3264,12 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         def weak_in(run, key):
             got = statuses_in(run, key)
             return "Survived" in got or ("NotReached" in got and key not in reached)
-        named = {k: sorted((r for r in reruns if k in only_keys(r[1].get("arguments"))), key=finished) for k in keys}
+        # Only a run given nothing but --only counts: another option may narrow the tests or the time a test has,
+        # and so make a verdict of no test or hide one
+        named = {k: sorted((r for r in reruns if r[4] and k in only_keys(r[1].get("arguments"))), key=finished)
+                 for k in keys}
         # A mutant that a run at the candidate did not detect stays so: a later run at the same commit does not hide
-        # it, also when that run named only some of the row's keys, was cut short or had other options
+        # it, also when that run named only some of the row's keys or was cut short
         survivors = {k: [r for r in named[k] if weak_in(r, k)][-1] for k in keys if any(weak_in(r, k) for r in named[k])}
         # Only a whole run decides a key
         deciding = {k: survivors.get(k) or [r for r in named[k] if r[3]][-1] for k in keys
@@ -3290,28 +3295,20 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
                 else:
                     entry[1].append(k)
         used.sort(key=lambda u: finished(u[0]))
-        # Each run by the name of its folder, or by its path when two of them have the same name (the
-        # .build/self-mutation of two worktrees)
-        def short(label):
-            folder, sep, rest = label.partition(", the run that ended ")
-            return os.path.join(os.path.basename(os.path.dirname(folder)), os.path.basename(folder)) + sep + rest \
-                if folder.endswith(".jsonl") else os.path.basename(os.path.normpath(folder)) + sep + rest
-        folders = [short(u[0][2]) for u in used]
+        # Each run by the name of its folder, and by which --self-mutation-dir it came from when two have the same
+        # name (the .build/self-mutation of two worktrees)
+        folders = [u[0][2][0] for u in used]
         if len(set(folders)) < len(folders):
-            folders = [u[0][2] for u in used]
+            folders = [f"{u[0][2][0]} (--self-mutation-dir number {u[0][2][1]})" for u in used]
         ran_by = (f"self-mutation directory {folders[0]}" if len(used) == 1 else "self-mutation directories "
                   + ", ".join(f"{n} ({len(u[1])} of its keys)" for n, u in zip(folders, used)))
         row["runs"] = [{"directory": n, "keys": u[1]} for n, u in zip(folders, used)]
         row["source"] = ran_by
         results = {k: status_in(deciding[k], k) for k in deciding}
-        # ... and only one given nothing but --only detects it: another option (a shorter timeout) may make a
-        # detection of no test
-        unplain = [k for k in deciding if k not in survivors and not deciding[k][4] and results[k] in DETECTED]
         stopped = next((u[0] for u in used if u[0][0] is None), None)
         def caveat(run):
-            # A survivor of a run cut short or given other options counts too: say so
-            return "" if run[3] and run[4] else (" in a run " + " and ".join(
-                (["cut short"] if not run[3] else []) + (["given other options than --only"] if not run[4] else [])))
+            # A survivor of a run cut short counts too: say so
+            return "" if run[3] else " in a run cut short"
         def weak_of(key):
             return "Survived" if "Survived" in statuses_in(survivors[key], key) else "NotReached"
         if survivors:
@@ -3340,12 +3337,10 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
                 ([f"{len(gone)} of its keys name no mutant at the candidate (their code, file or declaration"
                   " changed; plans of their whole files at the head and at the candidate, scripts/self-mutation.sh"
                   " --plan <files>, map a renamed or moved declaration one to one)"] if gone else [])
-                + ([f"not judged at the candidate: {', '.join(f'{k}: {results[k]}' for k in odd)}"] if odd else [])
-                + ([f"detected only by a run given other options than --only (a run with nothing but --only decides them):"
-                    f" {', '.join(unplain)}"] if unplain else []))
+                + ([f"not judged at the candidate: {', '.join(f'{k}: {results[k]}' for k in odd)}"] if odd else []))
                 + f": run self-mutation at the candidate since its merge base {str(pull.get('since'))[:12]},"
                   " which answers it when it passes (its survivors on lines that other pull requests changed last go"
-                  " to their rows)") if odd or gone or unplain else ("passed", f"{len(keys)} detected again at the candidate")
+                  " to their rows)") if odd or gone else ("passed", f"{len(keys)} detected again at the candidate")
         if moved:
             reason += (f" ({len(moved)} under the key of the same mutant there, its declaration renamed or moved:"
                        f" {', '.join(f'{k} -> {v}' for k, v in sorted(moved.items()))})")

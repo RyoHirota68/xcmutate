@@ -881,25 +881,32 @@ import Testing
             #expect(try judged([one, doubled])["status"] as? String == "incomplete")
             // A newer run that names a key and detects it decides it over an older one that did not judge it
             #expect(try judged([one, Run(results: [second: "CompileError"], only: [second]), two])["status"] as? String == "passed")
-            // A survivor in a run cut short, or given other options, fails the row too; only a run given nothing but
-            // --only detects a key
+            // A survivor in a run cut short fails the row too
+
             #expect(try logged([Run(results: [first: "Survived"], only: [first], report: ["interrupted": true])],
                                then: Run(results: [first: "Killed", second: "Killed"], only: [first, second],
                                          finishedAt: "2026-12-30T12:20:00Z"))["status"] as? String == "failed")
             let timeout = ["arguments": ["--only", second, "--timeout-multiplier", "0.01"]]
-            #expect(try judged([one, Run(results: [second: "Timeout"], only: [second], selection: timeout)])["status"]
-                    as? String == "incomplete")
-            let withOptions = try judged([one, Run(results: [second: "Survived"], only: [second], selection: timeout)])
-            #expect(withOptions["status"] as? String == "failed"
-                    && (withOptions["reason"] as? String)?.contains("in a run given other options than --only") == true, "\(withOptions)")
+            // Only a run given nothing but --only counts: another option may narrow the tests or their time, so its
+            // verdicts, also NotReached or Survived, are none
+            let scope = ["arguments": ["--only", second, "--test-scope", "OtherSuite"]]
+            for other in [Run(results: [second: "Timeout"], only: [second], selection: timeout),
+                          Run(results: [second: "Survived"], only: [second], selection: timeout),
+                          Run(results: [second: "NotReached"], only: [second], selection: scope)] {
+                #expect(try judged([one, other])["status"] as? String == "missing", "\(other.results)")
+            }
+            #expect(try judged([one, Run(results: [second: "Survived"], only: [second], selection: scope), two])["status"]
+                    as? String == "passed")
             // --only=<key> is --only too
             #expect(try judged([one, Run(results: [second: "Killed"], only: [second], selection: ["arguments": ["--only=\(second)"]])])["status"]
                     as? String == "passed")
-            // Two folders of the same name (the .build/self-mutation of two worktrees) are named by their paths
+            // Two folders of the same name (the .build/self-mutation of two worktrees)
             let same = try judged([one, two], folder: { i in "worktree-\(i)/self-mutation" })
             #expect(same["status"] as? String == "passed", "\(same)")
+            // ... by the position of their --self-mutation-dir, not by a local path
             #expect((same["runs"] as? [[String: Any]])?.compactMap { $0["directory"] as? String }
-                        .allSatisfy { $0.hasSuffix("/self-mutation") && $0.contains("worktree-") } == true, "\(same)")
+                        == ["self-mutation (--self-mutation-dir number 1)", "self-mutation (--self-mutation-dir number 2)"], "\(same)")
+            #expect((same["source"] as? String)?.contains(directory.path) == false, "\(same)")
             // Runs of --only one after another in one folder: the earlier ones are in its only-runs.jsonl
             func logged(_ earlier: [Run], then last: Run) throws -> [String: Any] {
                 try judged([last], log: earlier)

@@ -248,11 +248,11 @@ calls.
    is NotReached. The row's keys may be split over several such runs
    ([#617](https://github.com/RyoHirota68/xcmutate/issues/617)): runs in other worktrees, each folder given with
    `--self-mutation-dir`, and runs one after another in one worktree, whose earlier ones its `only-runs.jsonl` keeps.
-   Each key is decided by the newest whole run that names it (at the candidate, on a clean tree, with the tool built
-   from it, as for a single run), and only a run given nothing but `--only` detects it; a key that Survived or is
-   NotReached in any run at the candidate that names it (also one cut short or given other options) fails the row
-   even when a later run detected it, a key that no whole run names leaves the row missing, and the row names the runs
-   that decided its keys. A key that names no mutant at the candidate (its code, file or declaration changed) leaves the row
+   Only runs given nothing but `--only` count (another option may narrow the tests or the time they have). Each key
+   is decided by the newest whole one that names it (at the candidate, on a clean tree, with the tool built from it,
+   as for a single run); a key that Survived or is NotReached in any of them (also one cut short) fails the row even
+   when a later run detected it, a key that no whole one names leaves the row missing, and the row names the runs
+   that decided its keys, by the names of their folders. A key that names no mutant at the candidate (its code, file or declaration changed) leaves the row
    incomplete, and so does a run again that ended without a report (the tool refuses `--only` when none of the keys
    names a mutant any more); a run of self-mutation at the candidate since the pull request's merge base answers it,
    and the report prints that command. A key whose declaration was renamed or moved within its file (or whose file
