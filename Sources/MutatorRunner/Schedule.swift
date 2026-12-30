@@ -319,4 +319,9 @@ struct Schedule {
         // In the serial runs the provisional results are in `alone`
         return (recheck.count + rechecksAlone, confirm.count, alone.count - rechecksAlone + (serial ? 0 : provisional.count))
     }
+
+    /// The mutants that `waiting.alone` counts.
+    var waitingAlone: [Mutant] {
+        alone.filter { !rechecking.contains($0.mutant.id) }.map(\.mutant) + (serial ? [] : provisional.map(\.mutant))
+    }
 }

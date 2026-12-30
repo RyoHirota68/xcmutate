@@ -2792,6 +2792,63 @@ struct ControlRunTests {
         #expect(plain.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 10, workers: 1) == RemainingTime.Estimate(seconds: 150, reliable: true))
     }
 
+    /// Runs alone against the whole selection cost about a run of every test, not what a run of narrowed tests costs;
+    /// with runs without mutants between mutants, a run without mutants of the same tests follows each one that did
+    /// not pass (#616: a run said "roughly 2h left" for five hours).
+    @Test func theEstimateCountsRunsAloneAgainstTheWholeSelectionAndTheRunsWithoutMutantsAfterThem() {
+        var time = RemainingTime()
+        time.alonePrior = 10
+        time.aloneWholePrior = 150
+        // 2 of 5 runs alone are against the whole selection, none seen yet
+        let guessed = time.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 5, waitingAloneWhole: 2, workers: 1)
+        #expect(guessed == RemainingTime.Estimate(seconds: 3 * 10 + 2 * 150, reliable: false))
+        // Every run alone so far detected its mutant: each is followed by a run without mutants of its tests
+        #expect(time.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 5, waitingAloneWhole: 2, controlShare: 1, workers: 1).seconds == 2 * (3 * 10 + 2 * 150))
+        #expect(time.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 5, waitingAloneWhole: 2, controlShare: 0.5, workers: 1).seconds == 1.5 * (3 * 10 + 2 * 150))
+        // No more than the runs alone are against the whole selection
+        #expect(time.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 1, waitingAloneWhole: 3, workers: 1).seconds == 150)
+
+        // Seen often enough, each kind costs what it cost so far: the runs without mutants after them are in that time
+        time.alone.add(60, count: 3)
+        time.aloneWhole.add(600, count: 3)
+        let measured = time.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 5, waitingAloneWhole: 2, controlShare: 1, workers: 1)
+        #expect(measured == RemainingTime.Estimate(seconds: 3 * 20 + 2 * 200, reliable: true))
+
+        // Mutants still in shared processes bring their share of runs alone against the whole selection: of 10 that
+        // went through one, 4 then ran alone, 3 of them against the whole selection
+        time.shared.add(10, count: 10)
+        time.throughShared = 10
+        time.sharedThenAlone = 4
+        time.sharedThenAloneWhole = 3
+        let fromShared = time.estimate(waitingShared: 10, waitingConfirm: 0, waitingAlone: 0, workers: 1)
+        #expect(fromShared.seconds == 10 * 1 + 1 * 20 + 3 * 200)
+        #expect(fromShared.reliable)
+    }
+
+    /// The share of runs alone that a run without mutants follows: the detections among the verdicts so far.
+    @Test func theShareOfRunsFollowedByARunWithoutMutants() {
+        #expect(MutantExecutor.detectedShare([]) == 1)
+        #expect(MutantExecutor.detectedShare([.notReached, .runnerError]) == 1)
+        #expect(MutantExecutor.detectedShare([.killed, .crash, .timeout, .survived]) == 0.75)
+        #expect(MutantExecutor.detectedShare([.survived, .notReached]) == 0)
+    }
+
+    /// The mutants that the estimate counts as waiting for a run alone: not those queued for a recheck, and the
+    /// provisional results until the serial runs, where they are queued alone.
+    @Test func theMutantsThatWaitForARunAlone() {
+        var schedule = Schedule()
+        let mutants = (1...5).map(NextStepTests.mutant)
+        schedule.start(Array(mutants.prefix(2)), sharedProcesses: false)
+        schedule.queueAlone(mutants[2], note: nil)
+        schedule.beginRecheck(mutants[2])
+        schedule.deferUntilSerial(mutants[3], note: nil)
+        #expect(schedule.waitingAlone.map(\.id) == [1, 2, 4])
+        #expect(schedule.waitingAlone.count == schedule.waiting.alone)
+        schedule.beginSerialPhase()
+        #expect(schedule.waitingAlone.map(\.id).sorted() == [1, 2, 4])
+        #expect(schedule.waitingAlone.count == schedule.waiting.alone)
+    }
+
     // MARK: Declarations that exist for the tests
 
     @Test func namePatternsOfDeclarations() {
