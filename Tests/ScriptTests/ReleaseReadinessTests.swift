@@ -881,6 +881,16 @@ import Testing
             #expect(try judged([one, doubled])["status"] as? String == "incomplete")
             // A newer run that names a key and detects it decides it over an older one that did not judge it
             #expect(try judged([one, Run(results: [second: "CompileError"], only: [second]), two])["status"] as? String == "passed")
+            // A survivor in a run cut short, or given other options, fails the row too; only a run given nothing but
+            // --only detects a key
+            #expect(try logged([Run(results: [first: "Survived"], only: [first], report: ["interrupted": true])],
+                               then: Run(results: [first: "Killed", second: "Killed"], only: [first, second],
+                                         finishedAt: "2026-12-30T12:20:00Z"))["status"] as? String == "failed")
+            let timeout = ["arguments": ["--only", second, "--timeout-multiplier", "0.01"]]
+            #expect(try judged([one, Run(results: [second: "Timeout"], only: [second], selection: timeout)])["status"]
+                    as? String == "incomplete")
+            #expect(try judged([one, Run(results: [second: "Survived"], only: [second], selection: timeout)])["status"]
+                    as? String == "failed")
             // Two folders of the same name (the .build/self-mutation of two worktrees) are named by their paths
             let same = try judged([one, two], folder: { i in "worktree-\(i)/self-mutation" })
             #expect(same["status"] as? String == "passed", "\(same)")

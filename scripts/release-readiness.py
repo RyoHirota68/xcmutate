@@ -2918,11 +2918,13 @@ def only_keys(arguments):
 
 
 def reruns_at(directories, candidate):
-    """[(report, selection, label)] of the runs of scripts/self-mutation.sh at the candidate given with
-    --self-mutation-dir that ran chosen mutants (--only) whole, on a clean tree, with the tool built from it: the run
-    whose reports a folder holds, and the earlier ones of its only-runs.jsonl, which keeps every run of --only (#617).
-    A run that ended without a report has None. `label` names the run: its folder, and for an earlier run the log and
-    when it ended."""
+    """[(report, selection, label, whole, plain)] of the runs of scripts/self-mutation.sh at the candidate given with
+    --self-mutation-dir that ran chosen mutants (--only) on a clean tree, with the tool built from it: the run whose
+    reports a folder holds, and the earlier ones of its only-runs.jsonl, which keeps every run of --only (#617). A run
+    that ended without a report has None. `label` names the run: its folder, and for an earlier run the log and when
+    it ended. whole: it ran every chosen mutant and recorded its end (or ended without a report); plain: given nothing
+    but --only. Only a whole run decides a key, and only a whole and plain one detects it; any of them shows that a
+    mutant was not detected (also one cut short, or one with another option, such as a timeout)."""
     found, seen = [], set()
     run_checks = load("run-checks") if directories else None
     def counts(report, selection):
@@ -2934,14 +2936,21 @@ def reruns_at(directories, candidate):
             # or the build or the baseline failed): its selection, with no results
             return (selection.get("head") == candidate and isinstance(selection.get("exitStatus"), int)
                     and selection["exitStatus"] != 0 and bool(only_keys(selection.get("arguments"))))
-        return (whole_run_at(report, selection, candidate) and selection.get("builtFromHead") is True
-                and isinstance(selection.get("exitStatus"), int) and bool(only_keys(selection.get("arguments"))))
+        commit = report.get("commit") if isinstance(report.get("commit"), dict) else {}
+        return (commit.get("sha") == candidate and commit.get("dirty") is False and not commit.get("configChanged")
+                and selection.get("head") == candidate and selection.get("builtFromHead") is True
+                and bool(only_keys(selection.get("arguments"))))
     def add(report, selection, label):
         # The newest run of a folder is also the last line of its log: one run, counted once
         identity = json.dumps(selection, sort_keys=True)
         if identity not in seen and counts(report, selection):
             seen.add(identity)
-            found.append((report, selection, label))
+            arguments, keys = selection.get("arguments"), only_keys(selection.get("arguments"))
+            whole = report is None or (whole_run_at(report, selection, candidate)
+                                       and isinstance(selection.get("exitStatus"), int))
+            plain = (isinstance(arguments, list) and len(arguments) == len(keys) * 2
+                     and all(a == "--only" for a in arguments[0::2]))
+            found.append((report, selection, label, whole, plain))
     for directory in directories:
         folder = os.path.abspath(directory)
         # A folder of reports, or its only-runs.jsonl given by itself
@@ -3241,10 +3250,12 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
             return "Survived" in got or ("NotReached" in got and key not in reached)
         named = {k: sorted((r for r in reruns if k in only_keys(r[1].get("arguments"))), key=finished) for k in keys}
         # A mutant that a run at the candidate did not detect stays so: a later run at the same commit does not hide
-        # it, also when that run named only some of the row's keys
+        # it, also when that run named only some of the row's keys, was cut short or had other options
         survivors = {k: [r for r in named[k] if weak_in(r, k)][-1] for k in keys if any(weak_in(r, k) for r in named[k])}
-        deciding = {k: survivors.get(k) or named[k][-1] for k in keys if named[k]}
-        uncovered = [k for k in keys if not named[k]]
+        # Only a whole run decides a key
+        deciding = {k: survivors.get(k) or [r for r in named[k] if r[3]][-1] for k in keys
+                    if k in survivors or any(r[3] for r in named[k])}
+        uncovered = [k for k in keys if k not in deciding]
         if uncovered and not survivors:
             rows.append(dict(row, status="missing", reason=f"{len(keys)} mutant{'s' if len(keys) != 1 else ''} that"
                              f" its tests killed{' or did not reach' if reached else ''},"
@@ -3279,6 +3290,9 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         row["runs"] = [{"directory": n, "keys": u[1]} for n, u in zip(folders, used)]
         row["source"] = ran_by
         results = {k: status_in(deciding[k], k) for k in deciding}
+        # ... and only one given nothing but --only detects it: another option (a shorter timeout) may make a
+        # detection of no test
+        unplain = [k for k in deciding if k not in survivors and not deciding[k][4] and results[k] in DETECTED]
         stopped = next((u[0] for u in used if u[0][0] is None), None)
         def weak_of(key):
             return "Survived" if "Survived" in statuses_in(survivors[key], key) else "NotReached"
@@ -3308,10 +3322,12 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
                 ([f"{len(gone)} of its keys name no mutant at the candidate (their code, file or declaration"
                   " changed; plans of their whole files at the head and at the candidate, scripts/self-mutation.sh"
                   " --plan <files>, map a renamed or moved declaration one to one)"] if gone else [])
-                + ([f"not judged at the candidate: {', '.join(f'{k}: {results[k]}' for k in odd)}"] if odd else []))
+                + ([f"not judged at the candidate: {', '.join(f'{k}: {results[k]}' for k in odd)}"] if odd else [])
+                + ([f"detected only by a run given other options than --only (a run with nothing but --only decides them):"
+                    f" {', '.join(unplain)}"] if unplain else []))
                 + f": run self-mutation at the candidate since its merge base {str(pull.get('since'))[:12]},"
                   " which answers it when it passes (its survivors on lines that other pull requests changed last go"
-                  " to their rows)") if odd or gone else ("passed", f"{len(keys)} detected again at the candidate")
+                  " to their rows)") if odd or gone or unplain else ("passed", f"{len(keys)} detected again at the candidate")
         if moved:
             reason += (f" ({len(moved)} under the key of the same mutant there, its declaration renamed or moved:"
                        f" {', '.join(f'{k} -> {v}' for k, v in sorted(moved.items()))})")
