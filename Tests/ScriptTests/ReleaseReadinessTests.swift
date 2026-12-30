@@ -795,21 +795,35 @@ import Testing
                 var selection: [String: Any] = [:]
                 var noReport = false
             }
-            func judged(_ runs: [Run]) throws -> [String: Any] {
+            func documents(_ run: Run) -> (report: [String: Any], selection: [String: Any]) {
+                var report: [String: Any] = [
+                    "commit": ["sha": Self.fixture.candidate, "dirty": false], "interrupted": false,
+                    "unevaluatedCount": 0, "pendingKeys": [String](), "startedAt": "2026-12-30T12:00:00Z",
+                    "finishedAt": run.finishedAt,
+                    "results": run.results.sorted { $0.key < $1.key }.map { ["mutant": ["key": $0.key], "status": $0.value] }]
+                report.merge(run.report) { $1 }
+                var chosen: [String: Any] = ["head": Self.fixture.candidate, "builtFromHead": true,
+                                             "exitStatus": run.noReport ? 1 : 0, "finishedAt": run.finishedAt,
+                                             "arguments": run.only.flatMap { ["--only", $0] }]
+                chosen.merge(run.selection) { $1 }
+                return (report, chosen)
+            }
+            func judged(_ runs: [Run], folder name: ((Int) -> String)? = nil, log: [Run] = []) throws -> [String: Any] {
                 var extra = ["--local", path.path]
+                let top = directory.appendingPathComponent(UUID().uuidString)
                 for (i, run) in runs.enumerated() {
-                    let folder = directory.appendingPathComponent("part-\(i)-\(UUID().uuidString.prefix(8))")
+                    let folder = top.appendingPathComponent(name?(i) ?? "part-\(i)-\(UUID().uuidString.prefix(8))")
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    var report: [String: Any] = [
-                        "commit": ["sha": Self.fixture.candidate, "dirty": false], "interrupted": false,
-                        "unevaluatedCount": 0, "pendingKeys": [String](), "startedAt": "2026-12-30T12:00:00Z",
-                        "finishedAt": run.finishedAt,
-                        "results": run.results.sorted { $0.key < $1.key }.map { ["mutant": ["key": $0.key], "status": $0.value] }]
-                    report.merge(run.report) { $1 }
-                    var chosen: [String: Any] = ["head": Self.fixture.candidate, "builtFromHead": true,
-                                                 "exitStatus": run.noReport ? 1 : 0, "finishedAt": run.finishedAt,
-                                                 "arguments": run.only.flatMap { ["--only", $0] }]
-                    chosen.merge(run.selection) { $1 }
+                    let (report, chosen) = documents(run)
+                    if !log.isEmpty {
+                        let lines = try log.map { run -> String in
+                            let (report, chosen) = documents(run)
+                            let entry: [String: Any] = ["selection": chosen, "report": run.noReport ? NSNull() : report]
+                            return String(decoding: try JSONSerialization.data(withJSONObject: entry), as: UTF8.self)
+                        }
+                        try (lines.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("only-runs.jsonl"),
+                                                                        atomically: true, encoding: .utf8)
+                    }
                     if !run.noReport {
                         try JSONSerialization.data(withJSONObject: report).write(to: folder.appendingPathComponent("report.json"))
                     }
@@ -866,6 +880,24 @@ import Testing
             #expect(try judged([one, doubled])["status"] as? String == "incomplete")
             // A newer run that names a key and detects it decides it over an older one that did not judge it
             #expect(try judged([one, Run(results: [second: "CompileError"], only: [second]), two])["status"] as? String == "passed")
+            // Two folders of the same name (the .build/self-mutation of two worktrees) are named by their paths
+            let same = try judged([one, two], folder: { i in "worktree-\(i)/self-mutation" })
+            #expect(same["status"] as? String == "passed", "\(same)")
+            #expect((same["runs"] as? [[String: Any]])?.compactMap { $0["directory"] as? String }
+                        .allSatisfy { $0.hasSuffix("/self-mutation") && $0.contains("worktree-") } == true, "\(same)")
+            // Runs of --only one after another in one folder: the earlier ones are in its only-runs.jsonl
+            func logged(_ earlier: [Run], then last: Run) throws -> [String: Any] {
+                try judged([last], log: earlier)
+            }
+            let inOneFolder = try logged([one], then: two)
+            #expect(inOneFolder["status"] as? String == "passed", "\(inOneFolder)")
+            #expect((inOneFolder["source"] as? String)?.contains("only-runs.jsonl, the run that ended 2026-12-30T12:10:00Z") == true,
+                    "\(inOneFolder)")
+            // ... the newest run is also the last line of the log: counted once
+            #expect((try logged([one, two], then: two)["runs"] as? [[String: Any]])?.count == 2)
+            #expect(try logged([Run(results: [first: "Survived"], only: [first])], then: two)["status"] as? String == "failed")
+            #expect(try logged([Run(results: [first: "Killed"], only: [first], report: ["interrupted": true])], then: two)["status"]
+                    as? String == "missing")
         }
     }
 

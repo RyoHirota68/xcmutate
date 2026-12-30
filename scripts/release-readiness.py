@@ -2918,38 +2918,61 @@ def only_keys(arguments):
 
 
 def reruns_at(directories, candidate):
-    """[(report, selection, directory)] of the runs of scripts/self-mutation.sh at the candidate given with
-    --self-mutation-dir that ran chosen mutants (--only) whole, on a clean tree, with the tool built from it."""
-    found = []
+    """[(report, selection, label)] of the runs of scripts/self-mutation.sh at the candidate given with
+    --self-mutation-dir that ran chosen mutants (--only) whole, on a clean tree, with the tool built from it: the run
+    whose reports a folder holds, and the earlier ones of its only-runs.jsonl, which keeps every run of --only (#617).
+    A run that ended without a report has None. `label` names the run: its folder, and for an earlier run the log and
+    when it ended."""
+    found, seen = [], set()
     run_checks = load("run-checks") if directories else None
-    for directory in directories:
+    def counts(report, selection):
         # A run with --runner swiftpm (Linux) decides only Killed: its Survived is no result of a run again
-        try:
-            with open(os.path.join(os.path.abspath(directory), "selection.json"), encoding="utf-8") as f:
-                arguments = (json.load(f) or {}).get("arguments")
-        except (OSError, ValueError, AttributeError):
-            arguments = None
-        if run_checks.self_mutation_runner(arguments) == "swiftpm":
-            continue
-        kept = read_report_folder(os.path.abspath(directory))
-        if not kept:
-            # A run that ended without a report (the tool refuses --only when none of the keys names a mutant any
-            # more, or the build or the baseline failed): its selection, with no results
+        if not isinstance(selection, dict) or run_checks.self_mutation_runner(selection.get("arguments")) == "swiftpm":
+            return False
+        if report is None:
+            # A run that ended without a report (the tool refuses --only when none of the keys names a mutant any more,
+            # or the build or the baseline failed): its selection, with no results
+            return (selection.get("head") == candidate and isinstance(selection.get("exitStatus"), int)
+                    and selection["exitStatus"] != 0 and bool(only_keys(selection.get("arguments"))))
+        return (whole_run_at(report, selection, candidate) and selection.get("builtFromHead") is True
+                and isinstance(selection.get("exitStatus"), int) and bool(only_keys(selection.get("arguments"))))
+    def add(report, selection, label):
+        # The newest run of a folder is also the last line of its log: one run, counted once
+        identity = json.dumps(selection, sort_keys=True)
+        if identity not in seen and counts(report, selection):
+            seen.add(identity)
+            found.append((report, selection, label))
+    for directory in directories:
+        folder = os.path.abspath(directory)
+        kept = read_report_folder(folder)
+        if kept:
+            add(*kept, directory)
+        elif not os.path.exists(os.path.join(folder, "report.json")):
             try:
-                with open(os.path.join(os.path.abspath(directory), "selection.json"), encoding="utf-8") as f:
-                    selection = json.load(f)
+                with open(os.path.join(folder, "selection.json"), encoding="utf-8") as f:
+                    add(None, json.load(f), directory)
             except (OSError, ValueError):
-                continue
-            if (isinstance(selection, dict) and selection.get("head") == candidate
-                    and isinstance(selection.get("exitStatus"), int) and selection["exitStatus"] != 0
-                    and only_keys(selection.get("arguments"))
-                    and not os.path.exists(os.path.join(os.path.abspath(directory), "report.json"))):
-                found.append((None, selection, directory))
+                pass
+        log = os.path.join(folder, "only-runs.jsonl")
+        if not os.path.isfile(log):
             continue
-        report, selection = kept
-        if (whole_run_at(report, selection, candidate) and selection.get("builtFromHead") is True
-                and isinstance(selection.get("exitStatus"), int) and only_keys(selection.get("arguments"))):
-            found.append((report, selection, directory))
+        try:
+            with open(log, encoding="utf-8") as f:
+                lines = f.readlines()
+        except OSError as error:
+            raise Failure(f"--self-mutation-dir {log}: {error.strerror}")
+        for text in lines:
+            try:
+                entry = json.loads(text)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict) or not isinstance(entry.get("selection"), dict):
+                continue
+            report = entry.get("report")
+            if report is not None and not (isinstance(report, dict) and isinstance(report.get("results"), list)):
+                continue
+            ended = (report or {}).get("finishedAt") or entry["selection"].get("finishedAt") or "?"
+            add(report, entry["selection"], f"{os.path.join(directory, 'only-runs.jsonl')}, the run that ended {ended}")
     return found
 
 
@@ -3239,7 +3262,15 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
                 else:
                     entry[1].append(k)
         used.sort(key=lambda u: finished(u[0]))
-        folders = [os.path.basename(u[0][2]) for u in used]
+        # Each run by the name of its folder, or by its path when two of them have the same name (the
+        # .build/self-mutation of two worktrees)
+        def short(label):
+            folder, sep, rest = label.partition(", the run that ended ")
+            return os.path.join(os.path.basename(os.path.dirname(folder)), os.path.basename(folder)) + sep + rest \
+                if folder.endswith("only-runs.jsonl") else os.path.basename(os.path.normpath(folder)) + sep + rest
+        folders = [short(u[0][2]) for u in used]
+        if len(set(folders)) < len(folders):
+            folders = [u[0][2] for u in used]
         ran_by = (f"self-mutation directory {folders[0]}" if len(used) == 1 else "self-mutation directories "
                   + ", ".join(f"{n} ({len(u[1])} of its keys)" for n, u in zip(folders, used)))
         row["runs"] = [{"directory": n, "keys": u[1]} for n, u in zip(folders, used)]
