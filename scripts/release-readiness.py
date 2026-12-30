@@ -1589,8 +1589,7 @@ def only_runs(directories):
             continue
         head, arguments = selection.get("head"), selection.get("arguments")
         keys = only_keys(arguments)
-        plain = (isinstance(arguments, list) and len(arguments) == len(keys) * 2
-                 and all(a == "--only" for a in arguments[0::2]))
+        plain = only_and_nothing_else(arguments)
         commit = report.get("commit") if isinstance(report.get("commit"), dict) else {}
         if not (keys and isinstance(head, str) and SHA.match(head) and selection.get("builtFromHead") is True
                 and commit.get("sha") == head and commit.get("dirty") is False and not commit.get("configChanged")):
@@ -2917,6 +2916,23 @@ def only_keys(arguments):
     return keys
 
 
+def only_and_nothing_else(arguments):
+    """Whether the arguments of a run of scripts/self-mutation.sh are keys given with --only (`--only <key>` or
+    `--only=<key>`) and nothing else."""
+    if not isinstance(arguments, list) or not arguments:
+        return False
+    i = 0
+    while i < len(arguments):
+        argument = arguments[i]
+        if argument == "--only" and i + 1 < len(arguments) and isinstance(arguments[i + 1], str):
+            i += 2
+        elif isinstance(argument, str) and argument.startswith("--only=") and len(argument) > len("--only="):
+            i += 1
+        else:
+            return False
+    return True
+
+
 def reruns_at(directories, candidate):
     """[(report, selection, label, whole, plain)] of the runs of scripts/self-mutation.sh at the candidate given with
     --self-mutation-dir that ran chosen mutants (--only) on a clean tree, with the tool built from it: the run whose
@@ -2945,11 +2961,9 @@ def reruns_at(directories, candidate):
         identity = json.dumps(selection, sort_keys=True)
         if identity not in seen and counts(report, selection):
             seen.add(identity)
-            arguments, keys = selection.get("arguments"), only_keys(selection.get("arguments"))
             whole = report is None or (whole_run_at(report, selection, candidate)
                                        and isinstance(selection.get("exitStatus"), int))
-            plain = (isinstance(arguments, list) and len(arguments) == len(keys) * 2
-                     and all(a == "--only" for a in arguments[0::2]))
+            plain = only_and_nothing_else(selection.get("arguments"))
             found.append((report, selection, label, whole, plain))
     for directory in directories:
         folder = os.path.abspath(directory)
@@ -3294,11 +3308,15 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         # detection of no test
         unplain = [k for k in deciding if k not in survivors and not deciding[k][4] and results[k] in DETECTED]
         stopped = next((u[0] for u in used if u[0][0] is None), None)
+        def caveat(run):
+            # A survivor of a run cut short or given other options counts too: say so
+            return "" if run[3] and run[4] else (" in a run " + " and ".join(
+                (["cut short"] if not run[3] else []) + (["given other options than --only"] if not run[4] else [])))
         def weak_of(key):
             return "Survived" if "Survived" in statuses_in(survivors[key], key) else "NotReached"
         if survivors:
             status, reason = "failed", (f"{len(survivors)} of its mutants are no longer detected at the candidate"
-                                        f" ({', '.join(f'{k}: {weak_of(k)}' for k in sorted(survivors))})"
+                                        f" ({', '.join(f'{k}: {weak_of(k)}' + caveat(survivors[k]) for k in sorted(survivors))})"
                                         ": add a test or accept them")
             if uncovered:
                 reason += f"; {len(uncovered)} of its keys are named by no run again there"

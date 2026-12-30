@@ -889,8 +889,12 @@ import Testing
             let timeout = ["arguments": ["--only", second, "--timeout-multiplier", "0.01"]]
             #expect(try judged([one, Run(results: [second: "Timeout"], only: [second], selection: timeout)])["status"]
                     as? String == "incomplete")
-            #expect(try judged([one, Run(results: [second: "Survived"], only: [second], selection: timeout)])["status"]
-                    as? String == "failed")
+            let withOptions = try judged([one, Run(results: [second: "Survived"], only: [second], selection: timeout)])
+            #expect(withOptions["status"] as? String == "failed"
+                    && (withOptions["reason"] as? String)?.contains("in a run given other options than --only") == true, "\(withOptions)")
+            // --only=<key> is --only too
+            #expect(try judged([one, Run(results: [second: "Killed"], only: [second], selection: ["arguments": ["--only=\(second)"]])])["status"]
+                    as? String == "passed")
             // Two folders of the same name (the .build/self-mutation of two worktrees) are named by their paths
             let same = try judged([one, two], folder: { i in "worktree-\(i)/self-mutation" })
             #expect(same["status"] as? String == "passed", "\(same)")
