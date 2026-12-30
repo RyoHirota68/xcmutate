@@ -2944,16 +2944,18 @@ def reruns_at(directories, candidate):
             found.append((report, selection, label))
     for directory in directories:
         folder = os.path.abspath(directory)
-        kept = read_report_folder(folder)
+        # A folder of reports, or its only-runs.jsonl given by itself
+        given_log = os.path.isfile(folder) and folder.endswith(".jsonl")
+        kept = None if given_log else read_report_folder(folder)
         if kept:
             add(*kept, directory)
-        elif not os.path.exists(os.path.join(folder, "report.json")):
+        elif not given_log and not os.path.exists(os.path.join(folder, "report.json")):
             try:
                 with open(os.path.join(folder, "selection.json"), encoding="utf-8") as f:
                     add(None, json.load(f), directory)
             except (OSError, ValueError):
                 pass
-        log = os.path.join(folder, "only-runs.jsonl")
+        log = folder if given_log else os.path.join(folder, "only-runs.jsonl")
         if not os.path.isfile(log):
             continue
         try:
@@ -2972,7 +2974,8 @@ def reruns_at(directories, candidate):
             if report is not None and not (isinstance(report, dict) and isinstance(report.get("results"), list)):
                 continue
             ended = (report or {}).get("finishedAt") or entry["selection"].get("finishedAt") or "?"
-            add(report, entry["selection"], f"{os.path.join(directory, 'only-runs.jsonl')}, the run that ended {ended}")
+            name = directory if given_log else os.path.join(directory, "only-runs.jsonl")
+            add(report, entry["selection"], f"{name}, the run that ended {ended}")
     return found
 
 
@@ -3267,7 +3270,7 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         def short(label):
             folder, sep, rest = label.partition(", the run that ended ")
             return os.path.join(os.path.basename(os.path.dirname(folder)), os.path.basename(folder)) + sep + rest \
-                if folder.endswith("only-runs.jsonl") else os.path.basename(os.path.normpath(folder)) + sep + rest
+                if folder.endswith(".jsonl") else os.path.basename(os.path.normpath(folder)) + sep + rest
         folders = [short(u[0][2]) for u in used]
         if len(set(folders)) < len(folders):
             folders = [u[0][2] for u in used]

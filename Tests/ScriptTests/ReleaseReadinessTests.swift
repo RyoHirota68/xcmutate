@@ -808,7 +808,8 @@ import Testing
                 chosen.merge(run.selection) { $1 }
                 return (report, chosen)
             }
-            func judged(_ runs: [Run], folder name: ((Int) -> String)? = nil, log: [Run] = []) throws -> [String: Any] {
+            func judged(_ runs: [Run], folder name: ((Int) -> String)? = nil, log: [Run] = [],
+                        givingTheLog: Bool = false) throws -> [String: Any] {
                 var extra = ["--local", path.path]
                 let top = directory.appendingPathComponent(UUID().uuidString)
                 for (i, run) in runs.enumerated() {
@@ -828,7 +829,7 @@ import Testing
                         try JSONSerialization.data(withJSONObject: report).write(to: folder.appendingPathComponent("report.json"))
                     }
                     try JSONSerialization.data(withJSONObject: chosen).write(to: folder.appendingPathComponent("selection.json"))
-                    extra += ["--self-mutation-dir", folder.path]
+                    extra += ["--self-mutation-dir", givingTheLog ? folder.appendingPathComponent("only-runs.jsonl").path : folder.path]
                 }
                 let result = try Self.run(Self.replayFile("per-pull-fixture-changed", in: directory), extra)
                 let row = ((result.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]])?.first
@@ -893,6 +894,9 @@ import Testing
             #expect(inOneFolder["status"] as? String == "passed", "\(inOneFolder)")
             #expect((inOneFolder["source"] as? String)?.contains("only-runs.jsonl, the run that ended 2026-12-30T12:10:00Z") == true,
                     "\(inOneFolder)")
+            // ... also when the log is given by itself, which holds the newest run as its last line
+            #expect(try judged([two], log: [one, two], givingTheLog: true)["status"] as? String == "passed")
+            #expect(try judged([two], log: [one], givingTheLog: true)["status"] as? String == "missing")
             // ... the newest run is also the last line of the log: counted once
             #expect((try logged([one, two], then: two)["runs"] as? [[String: Any]])?.count == 2)
             #expect(try logged([Run(results: [first: "Survived"], only: [first])], then: two)["status"] as? String == "failed")
