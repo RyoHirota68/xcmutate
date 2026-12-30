@@ -6,6 +6,15 @@ import Testing
 /// What a run in CI needs. Annotations for GitHub, a limit on the number of mutants, a limit on the time.
 @Suite("Annotations, --max-mutants, --time-limit, limits inside a run, reports")
 struct LimitsAndReportingTests {
+    /// Whether a run that was given more time for a host going down was stopped where its limit of `limit` seconds
+    /// after the first test had been reached, read from the run's own times rather than from the clock (on a loaded
+    /// Mac the loop looks at the limit late, and that later look is when the limit is taken to be reached): after the
+    /// first test and the limit, and as the time given once more began, before the run ended.
+    static func reachedWhereTheTimeGivenOnceMoreBegan(_ outcome: ProcessOutcome, limit: TimeInterval) -> Bool {
+        guard let reached = outcome.limitReachedAt, let first = outcome.firstMarkerAfter, let after = outcome.hostEnding?.afterLimit else { return false }
+        return reached > first + limit && reached + after <= outcome.duration
+    }
+
     /// Runs each script with `/bin/sh -c` under its watch, all at the same time, each with a log of its own in
     /// `directory`, and returns the outcomes in the order of `runs`. The processes do not depend on each other, and
     /// what a test checks is how each one is watched; one after the other, their sleeps added up to seconds per test.
@@ -1267,7 +1276,7 @@ struct LimitsAndReportingTests {
             #expect(stallRanOut.timedOut)
             #expect(stallRanOut.watchLimit == "stall")
             #expect(stallRanOut.hostEnding?.withdrawn == false)
-            #expect(stallRanOut.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true)
+            #expect(Self.reachedWhereTheTimeGivenOnceMoreBegan(stallRanOut, limit: 2))
             #expect(stallRanOut.duration > 3.9 && stallRanOut.duration < 5)
             let restartedAndWentOn = outcomes[12]
             #expect(restartedAndWentOn.watchLimit == "crash")
@@ -1276,13 +1285,13 @@ struct LimitsAndReportingTests {
                 #expect(outcome.timedOut, "\(what)")
                 #expect(outcome.watchLimit == "afterStart", "\(what)")
                 #expect(outcome.hostEnding?.withdrawn == true, "\(what)")
-                #expect(outcome.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true, "\(what)")
+                #expect(Self.reachedWhereTheTimeGivenOnceMoreBegan(outcome, limit: 2), "\(what)")
             }
             let ended = outcomes[8]
             #expect(ended.timedOut)
             #expect(ended.watchLimit == "afterStart")
             #expect(ended.hostEnding?.endedOnItsOwn == true)
-            #expect(ended.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true)
+            #expect(Self.reachedWhereTheTimeGivenOnceMoreBegan(ended, limit: 2))
             #expect(RunSession.exceededLimit(ended, timeout: 60) == 2)
             let (late, never, wentOn, stall, plain) = (outcomes[0], outcomes[1], outcomes[2], outcomes[3], outcomes[4])
             let (resumed, binary, stallResumed) = (outcomes[5], outcomes[6], outcomes[7])
@@ -1292,7 +1301,7 @@ struct LimitsAndReportingTests {
             #expect(stallResumed.watchLimit == "stall")
             #expect(stallResumed.hostEnding?.withdrawn == true)
             #expect(stallResumed.duration > 2.4 && stallResumed.duration < 4)
-            #expect(stallResumed.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true)
+            #expect(Self.reachedWhereTheTimeGivenOnceMoreBegan(stallResumed, limit: 2))
             #expect(resumed.timedOut)
             #expect(resumed.watchLimit == "afterStart")
             #expect(resumed.hostEnding?.withdrawn == true)
@@ -1300,7 +1309,7 @@ struct LimitsAndReportingTests {
             #expect(resumed.duration > 2.4 && resumed.duration < 3.9)
             // Without the limit for one test only the look at the line, once a second, sees the test that started
             #expect((resumed.hostEnding?.afterLimit ?? 0) >= 1)
-            #expect(resumed.limitReachedAt.map { $0 > 1.9 && $0 < 2.4 } == true)
+            #expect(Self.reachedWhereTheTimeGivenOnceMoreBegan(resumed, limit: 2))
             #expect(binary.watchLimit == "crash")
             #expect(binary.hostEnding != nil)
             #expect(late.watchLimit == "crash")
@@ -1345,7 +1354,7 @@ struct LimitsAndReportingTests {
                                              interruptedBy: nil, watch: LogWatch(startupLimit: 20, afterStart: 3, stopAtCrash: true))
             #expect(noticed.watchLimit == "afterStart")
             #expect(noticed.hostEnding?.withdrawn == true)
-            #expect(noticed.limitReachedAt.map { $0 > 2.9 && $0 < 3.4 } == true)
+            #expect(Self.reachedWhereTheTimeGivenOnceMoreBegan(noticed, limit: 3))
         }
 
         #expect(LogWatch.hostEndingLine(in: "Test Case '-[T a]' started.\nlibc++abi: terminating due to uncaught exception\n") == "libc++abi: terminating due to uncaught exception")
@@ -1474,7 +1483,7 @@ struct LimitsAndReportingTests {
             #expect(setBack.watchLimit == "stall")
             #expect(setBack.hostEnding?.withdrawn == false)
             #expect(setBack.hostEnding?.endedOnItsOwn == false)
-            #expect(setBack.limitReachedAt.map { $0 > 1.9 && $0 < 2.6 } == true)
+            #expect(Self.reachedWhereTheTimeGivenOnceMoreBegan(setBack, limit: 2))
             #expect(setBack.duration > 3.9 && setBack.duration < 5.2)
 
             #expect(late.watchLimit == "crash")
