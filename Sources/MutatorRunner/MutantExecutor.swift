@@ -567,8 +567,8 @@ final class MutantExecutor: @unchecked Sendable {
         if let timeouts = inputs.timeouts {
             let baseline = max((timeouts.full - timeouts.constant) / max(timeouts.factor, 1), 0)
             remaining.alonePrior = inputs.selector?.usable == true ? timeouts.overheadSeconds : baseline
-            // Under xcodebuild: every test, and what the baseline spent outside the tests
-            remaining.aloneWholePrior = baseline + timeouts.overheadSeconds
+            // A run of every test under xcodebuild: the baseline (what it spent outside the tests included)
+            remaining.aloneWholePrior = baseline
             remaining.confirmPrior = min(timeouts.overheadSeconds, baseline)
             // A run of every test: in a process started by the tool, or under xcodebuild
             remaining.recheckPrior = baseline + (inputs.shared?.directLaunch == true ? 0 : timeouts.overheadSeconds)
@@ -3559,7 +3559,8 @@ final class MutantExecutor: @unchecked Sendable {
             remaining.ranAlone(detected: outcome.status.isDetected)
             if schedule.isRechecking(mutant.id) {
                 remaining.recheck.add(spent)
-            } else if runsAgainstWhole(mutant) {
+            } else if planned.selected == nil || ranFirst {
+                // What this call ran: every test, or the suites run first of a mutant that would otherwise run them all
                 remaining.aloneWhole.add(spent)
             } else {
                 remaining.alone.add(spent)
