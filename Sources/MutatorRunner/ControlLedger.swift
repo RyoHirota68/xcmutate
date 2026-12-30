@@ -264,6 +264,19 @@ struct RemainingTime: Equatable, Sendable {
     var sharedThenAlone = 0
     /// Of those that then needed a run under `xcodebuild`: how many against the whole selection.
     var sharedThenAloneWhole = 0
+    /// Runs alone that gave a mutant its result, and of them those that did not pass (a detection).
+    var aloneRuns = 0
+    var aloneRunsDetected = 0
+
+    mutating func ranAlone(detected: Bool) {
+        aloneRuns += 1
+        if detected { aloneRunsDetected += 1 }
+    }
+
+    /// The share of runs alone that a run without mutants follows when there are such runs between mutants: those that
+    /// did not pass. Before the first run alone, all of them (an upper bound, while the estimate says "roughly").
+    var controlShare: Double { aloneRuns > 0 ? Double(aloneRunsDetected) / Double(aloneRuns) : 1 }
+
     /// Of the mutants run in a new process: how many then needed a run under `xcodebuild`.
     var confirmed = 0
     var confirmThenAlone = 0

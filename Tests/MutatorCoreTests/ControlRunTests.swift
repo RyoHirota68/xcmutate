@@ -2825,12 +2825,17 @@ struct ControlRunTests {
         #expect(fromShared.reliable)
     }
 
-    /// The share of runs alone that a run without mutants follows: the detections among the verdicts so far.
+    /// The share of runs alone that a run without mutants follows: the detections among the runs alone so far (not the
+    /// detections in shared processes, which no such run follows), and all of them before the first.
     @Test func theShareOfRunsFollowedByARunWithoutMutants() {
-        #expect(MutantExecutor.detectedShare([]) == 1)
-        #expect(MutantExecutor.detectedShare([.notReached, .runnerError]) == 1)
-        #expect(MutantExecutor.detectedShare([.killed, .crash, .timeout, .survived]) == 0.75)
-        #expect(MutantExecutor.detectedShare([.survived, .notReached]) == 0)
+        var time = RemainingTime()
+        #expect(time.controlShare == 1)
+        time.ranAlone(detected: true)
+        time.ranAlone(detected: false)
+        time.ranAlone(detected: false)
+        time.ranAlone(detected: true)
+        #expect(time.controlShare == 0.5)
+        #expect(time.aloneRuns == 4)
     }
 
     /// The mutants that the estimate counts as waiting for a run alone: not those queued for a recheck, and the

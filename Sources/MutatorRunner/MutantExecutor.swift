@@ -358,6 +358,9 @@ final class MutantExecutor: @unchecked Sendable {
     private var firstRunMade: Set<Int> = []
     /// The time of such a run, added to the time of the mutant's run against all selected tests.
     private var firstRunSeconds: [Int: Double] = [:]
+    /// The same runs, by the time from the start of the run alone (the runs without mutants before them included), for
+    /// the estimate of the time left.
+    private var firstRunSpent: [Int: Double] = [:]
     /// Runs of the suites likely to detect a mutant, and how many of them detected it.
     private(set) var firstRunCount = 0
     private(set) var firstRunDetected = 0
@@ -564,7 +567,8 @@ final class MutantExecutor: @unchecked Sendable {
         if let timeouts = inputs.timeouts {
             let baseline = max((timeouts.full - timeouts.constant) / max(timeouts.factor, 1), 0)
             remaining.alonePrior = inputs.selector?.usable == true ? timeouts.overheadSeconds : baseline
-            remaining.aloneWholePrior = baseline
+            // Under xcodebuild: every test, and what the baseline spent outside the tests
+            remaining.aloneWholePrior = baseline + timeouts.overheadSeconds
             remaining.confirmPrior = min(timeouts.overheadSeconds, baseline)
             // A run of every test: in a process started by the tool, or under xcodebuild
             remaining.recheckPrior = baseline + (inputs.shared?.directLaunch == true ? 0 : timeouts.overheadSeconds)
@@ -1164,6 +1168,34 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Mutants that a shared process started to run: their switches are evaluated equally often in every run of the tests.
     private var even: Set<Int> = []
+    /// Per mutant, under `unnarrowedLock`: whether its run alone is against the whole selection (`runsAgainstWhole`),
+    /// cleared when what decides it changes; `narrowingGeneration` counts those changes.
+    private var wholeSelectionRuns: [Int: Bool] = [:]
+    private var narrowingGeneration = 0
+
+    /// Call with `unnarrowedLock` held.
+    private func narrowingChanged() {
+        narrowingGeneration += 1
+        wholeSelectionRuns = [:]
+    }
+
+    /// Whether the mutant's run alone is against the whole selection: its tests are not narrowed (a run of the suites
+    /// that detected other mutants of its declaration first does not change that). Kept per mutant: the estimate of
+    /// the time left asks for every mutant that waits, at each result.
+    private func runsAgainstWhole(_ mutant: Mutant) -> Bool {
+        unnarrowedLock.lock()
+        if let known = wholeSelectionRuns[mutant.id] {
+            unnarrowedLock.unlock()
+            return known
+        }
+        let generation = narrowingGeneration
+        unnarrowedLock.unlock()
+        let whole = narrowedSelection(mutant) == nil
+        unnarrowedLock.lock()
+        if narrowingGeneration == generation { wholeSelectionRuns[mutant.id] = whole }
+        unnarrowedLock.unlock()
+        return whole
+    }
 
     private func isEven(_ id: Int) -> Bool {
         unnarrowedLock.lock()
@@ -1174,6 +1206,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func markEven(_ ids: [Int]) {
         unnarrowedLock.lock()
         even.formUnion(ids)
+        narrowingChanged()
         unnarrowedLock.unlock()
     }
 
@@ -1186,6 +1219,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func markUnnarrowed(_ id: Int) {
         unnarrowedLock.lock()
         unnarrowed.insert(id)
+        narrowingChanged()
         unnarrowedLock.unlock()
     }
 
@@ -1223,6 +1257,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func noteStanding(_ selected: [String], _ value: Bool) {
         unnarrowedLock.lock()
         standing[Array(Set(selected)).sorted()] = value
+        narrowingChanged()
         unnarrowedLock.unlock()
     }
 
@@ -1231,6 +1266,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func forgetStanding(of identifiers: [String]) {
         unnarrowedLock.lock()
         standing = standing.filter { entry in entry.value == false || !entry.key.contains { identifiers.contains($0) } }
+        narrowingChanged()
         unnarrowedLock.unlock()
     }
 
@@ -1307,12 +1343,18 @@ final class MutantExecutor: @unchecked Sendable {
             narrowed.options.onlyTesting = first.suites
             return (narrowed, BaselineEvidence(testCount: first.tests, passedTests: first.tests, skippedTests: 0), first.suites)
         }
-        guard !isUnnarrowed(mutant.id), let selection = inputs.selector?.selection(for: mutant.id, evenlyEvaluated: isEven(mutant.id)),
-              // Suites that do not pass by themselves are not run by themselves
-              standingAlone(selection.onlyTesting) != false else { return (inputs.xcode, inputs.evidence, nil) }
+        guard let selection = narrowedSelection(mutant) else { return (inputs.xcode, inputs.evidence, nil) }
         var narrowed = inputs.xcode
         narrowed.options.onlyTesting = selection.onlyTesting
         return (narrowed, BaselineEvidence(testCount: selection.testCount, passedTests: selection.testCount, skippedTests: 0), selection.onlyTesting)
+    }
+
+    /// The tests that reach the mutant, when its run is narrowed to them.
+    private func narrowedSelection(_ mutant: Mutant) -> (onlyTesting: [String], testCount: Int)? {
+        guard !isUnnarrowed(mutant.id), let selection = inputs.selector?.selection(for: mutant.id, evenlyEvaluated: isEven(mutant.id)),
+              // Suites that do not pass by themselves are not run by themselves
+              standingAlone(selection.onlyTesting) != false else { return nil }
+        return selection
     }
 
     /// Why a mutant that no shared process sent back was run against the whole selection: `selection` (no narrowing
@@ -1539,8 +1581,17 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Call with the lock held. What the mutants without a result still cost, by the kind of run each of them needs.
     private func remainingEstimate() -> RemainingTime.Estimate {
-        let counts = Self.waitingCounts(total: total, executed: executedCount, waiting: schedule.waiting,
+        var counts = Self.waitingCounts(total: total, executed: executedCount, waiting: schedule.waiting,
                                         sharedGiven: inputs.shared != nil, directOnly: directOnly)
+        let held = aloneHeld.values.filter { results[$0.id] == nil && !schedule.isRechecking($0.id) }
+        // With shared processes, `waitingCounts` counts a mutant that a worker runs alone now with those that wait for
+        // a shared process: it is a run alone
+        let sharing = inputs.shared != nil && !directOnly
+        if sharing {
+            let moved = min(held.count, counts.shared)
+            counts.shared -= moved
+            counts.alone += moved
+        }
         var remaining = remaining
         // A shared process that is still running: its time so far (the start of the process and the runs without
         // mutants included) for the mutants that have had a result since it started. Without this, the estimate
@@ -1560,30 +1611,16 @@ final class MutantExecutor: @unchecked Sendable {
         }
         // Of the mutants that run alone, those whose run is against the whole selection: of those queued (the queues
         // for shared processes and new processes too, when they run alone instead) and those that a worker runs alone now
-        let aloneQueued = schedule.waitingAlone + (inputs.shared != nil && !directOnly ? [] : schedule.shared + schedule.confirm)
-        let held = aloneHeld.values.filter { results[$0.id] == nil && !schedule.isRechecking($0.id) }
+        let aloneQueued = schedule.waitingAlone + (sharing ? [] : schedule.shared + schedule.confirm)
         let whole = (aloneQueued + held).filter { runsAgainstWhole($0) }.count
         return remaining.estimate(waitingShared: counts.shared, waitingConfirm: counts.confirm, waitingAlone: counts.alone, waitingAloneWhole: whole,
                                   waitingRecheck: counts.recheck, controlShare: controlShare(),
                                   workers: Self.estimateWorkers(live: liveWorkers.count, dropped: schedule.dropped.count))
     }
 
-    /// Whether the mutant's run alone is against the whole selection (not narrowed to the tests that reach it).
-    private func runsAgainstWhole(_ mutant: Mutant) -> Bool { plan(mutant).selected == nil }
-
-    /// Call with the lock held. The share of runs alone that a run without mutants follows: with runs without mutants
-    /// between mutants, those that did not pass, taken as the share of detections among the results so far (all of
-    /// them before the first result).
-    private func controlShare() -> Double {
-        guard controlsApply else { return 0 }
-        return Self.detectedShare(results.values.map(\.status))
-    }
-
-    /// The share of detections among `statuses` that have a verdict (Killed, Crash, Timeout or Survived); 1 when none has.
-    static func detectedShare(_ statuses: [MutantStatus]) -> Double {
-        let judged = statuses.filter { $0.isDetected || $0 == .survived }
-        return judged.isEmpty ? 1 : Double(judged.filter(\.isDetected).count) / Double(judged.count)
-    }
+    /// Call with the lock held. The share of runs alone that a run without mutants follows (`RemainingTime.controlShare`),
+    /// with runs without mutants between mutants; none without.
+    private func controlShare() -> Double { controlsApply ? remaining.controlShare : 0 }
 
     /// Call with the lock held. A mutant that went through a shared process now waits for a run alone.
     private func countSharedThenAlone(_ mutant: Mutant) {
@@ -3504,6 +3541,7 @@ final class MutantExecutor: @unchecked Sendable {
                 } else {
                     firstRunMade.insert(mutant.id)
                     firstRunSeconds[mutant.id, default: 0] += seconds
+                    firstRunSpent[mutant.id, default: 0] += Date().timeIntervalSince(aloneStart)
                     // Not a run without a result: the run against all selected tests comes next
                     schedule.runNext(mutant, note: note, interrupted: runStop.isStopped)
                 }
@@ -3516,12 +3554,15 @@ final class MutantExecutor: @unchecked Sendable {
         if let earlier = locked({ firstRunSeconds.removeValue(forKey: mutant.id) }) { outcome.duration += earlier }
         try locked {
             ledger.ran(.alone(aloneKind(mutant, selected: planned.selected)), seconds: outcome.duration)
+            // With the run of the suites run first, and the runs without mutants before each
+            let spent = Date().timeIntervalSince(aloneStart) + (firstRunSpent.removeValue(forKey: mutant.id) ?? 0)
+            remaining.ranAlone(detected: outcome.status.isDetected)
             if schedule.isRechecking(mutant.id) {
-                remaining.recheck.add(Date().timeIntervalSince(aloneStart))
-            } else if planned.selected == nil {
-                remaining.aloneWhole.add(Date().timeIntervalSince(aloneStart))
+                remaining.recheck.add(spent)
+            } else if runsAgainstWhole(mutant) {
+                remaining.aloneWhole.add(spent)
             } else {
-                remaining.alone.add(Date().timeIntervalSince(aloneStart))
+                remaining.alone.add(spent)
             }
             // Counted before `conclude`: a detection queued for another run (`--confirm-kills full`) is a gain all the same
             // Also when the run was queued again after a run of the suites run first or a set-back: the units it is owed to
