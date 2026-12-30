@@ -3264,8 +3264,8 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         def weak_in(run, key):
             got = statuses_in(run, key)
             return "Survived" in got or ("NotReached" in got and key not in reached)
-        # Only a run given nothing but --only counts: another option may narrow the tests or the time a test has,
-        # and so make a verdict of no test or hide one
+        # Only a run given nothing but --only decides: another option may narrow the tests or the time a test has,
+        # and so make a verdict of no test (a run with one that did not detect a key leaves the row incomplete)
         named = {k: sorted((r for r in reruns if r[4] and k in only_keys(r[1].get("arguments"))), key=finished)
                  for k in keys}
         # A mutant that a run at the candidate did not detect stays so: a later run at the same commit does not hide
@@ -3275,6 +3275,10 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
         deciding = {k: survivors.get(k) or [r for r in named[k] if r[3]][-1] for k in keys
                     if k in survivors or any(r[3] for r in named[k])}
         uncovered = [k for k in keys if k not in deciding]
+        # A run given other options did not detect a key: no evidence that the candidate's tests miss it (the option
+        # may have narrowed them), nor that they detect it; the row is not passed while it stands
+        doubted = sorted(k for k in keys if any(not r[4] and k in only_keys(r[1].get("arguments")) and weak_in(r, k)
+                                                for r in reruns))
         if uncovered and not survivors:
             rows.append(dict(row, status="missing", reason=f"{len(keys)} mutant{'s' if len(keys) != 1 else ''} that"
                              f" its tests killed{' or did not reach' if reached else ''},"
@@ -3337,10 +3341,12 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
                 ([f"{len(gone)} of its keys name no mutant at the candidate (their code, file or declaration"
                   " changed; plans of their whole files at the head and at the candidate, scripts/self-mutation.sh"
                   " --plan <files>, map a renamed or moved declaration one to one)"] if gone else [])
-                + ([f"not judged at the candidate: {', '.join(f'{k}: {results[k]}' for k in odd)}"] if odd else []))
+                + ([f"not judged at the candidate: {', '.join(f'{k}: {results[k]}' for k in odd)}"] if odd else [])
+                + ([f"not detected by a run there given other options than --only, which a later run does not hide:"
+                    f" {', '.join(doubted)}"] if doubted else []))
                 + f": run self-mutation at the candidate since its merge base {str(pull.get('since'))[:12]},"
                   " which answers it when it passes (its survivors on lines that other pull requests changed last go"
-                  " to their rows)") if odd or gone else ("passed", f"{len(keys)} detected again at the candidate")
+                  " to their rows)") if odd or gone or doubted else ("passed", f"{len(keys)} detected again at the candidate")
         if moved:
             reason += (f" ({len(moved)} under the key of the same mutant there, its declaration renamed or moved:"
                        f" {', '.join(f'{k} -> {v}' for k, v in sorted(moved.items()))})")

@@ -887,16 +887,22 @@ import Testing
                                then: Run(results: [first: "Killed", second: "Killed"], only: [first, second],
                                          finishedAt: "2026-12-30T12:20:00Z"))["status"] as? String == "failed")
             let timeout = ["arguments": ["--only", second, "--timeout-multiplier", "0.01"]]
-            // Only a run given nothing but --only counts: another option may narrow the tests or their time, so its
-            // verdicts, also NotReached or Survived, are none
+            // Only a run given nothing but --only decides: another option may narrow the tests or their time, so it
+            // detects nothing, and a key it did not detect leaves the row incomplete, also after a run that detected it
             let scope = ["arguments": ["--only", second, "--test-scope", "OtherSuite"]]
             for other in [Run(results: [second: "Timeout"], only: [second], selection: timeout),
                           Run(results: [second: "Survived"], only: [second], selection: timeout),
                           Run(results: [second: "NotReached"], only: [second], selection: scope)] {
                 #expect(try judged([one, other])["status"] as? String == "missing", "\(other.results)")
             }
-            #expect(try judged([one, Run(results: [second: "Survived"], only: [second], selection: scope), two])["status"]
+            #expect(try judged([one, Run(results: [second: "Killed"], only: [second], selection: timeout), two])["status"]
                     as? String == "passed")
+            for other in [Run(results: [second: "Survived"], only: [second], selection: timeout),
+                          Run(results: [second: "NotReached"], only: [second], selection: scope)] {
+                let doubted = try judged([one, other, two])
+                #expect(doubted["status"] as? String == "incomplete"
+                        && (doubted["reason"] as? String)?.contains("given other options than --only") == true, "\(doubted)")
+            }
             // --only=<key> is --only too
             #expect(try judged([one, Run(results: [second: "Killed"], only: [second], selection: ["arguments": ["--only=\(second)"]])])["status"]
                     as? String == "passed")
