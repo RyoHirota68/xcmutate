@@ -245,8 +245,16 @@ calls.
    Swift, `Fixtures/`, `scripts/fixtures/`, `Package.swift`, `Package.resolved`), with one `scripts/self-mutation.sh --only` command that
    runs them all again in a worktree at the candidate. Give that worktree's `.build/self-mutation` with
    `--self-mutation-dir`: a row passes when each of its mutants is detected there, and fails on one that Survived or
-   is NotReached. A key that names no mutant at the candidate (its code, file or declaration changed) leaves the row
-   incomplete, and so does a run again that ended without a report (the tool refuses `--only` when none of the keys
+   is NotReached. The row's keys may be split over several such runs
+   ([#617](https://github.com/RyoHirota68/xcmutate/issues/617)): runs in other worktrees, each folder given with
+   `--self-mutation-dir`, and runs one after another in one worktree, whose earlier ones its `only-runs.jsonl` keeps.
+   Only runs given nothing but `--only` decide (another option may narrow the tests or the time they have; a key that
+   such a run did not detect leaves the row incomplete). Each key is decided by the newest whole one that names it (at
+   the candidate, on a clean tree, with the tool built from it, as for a single run); a key that Survived or is
+   NotReached in any of them (also one cut short) fails the row even when a later run detected it, a key that no whole
+   one names leaves the row missing, and the row names the runs that decided its keys, by the names of their folders. A
+   key that names no mutant at the candidate (its code, file or declaration changed) leaves the row incomplete, and so
+   does a run again that ended without a report (the tool refuses `--only` when none of the keys
    names a mutant any more); a run of self-mutation at the candidate since the pull request's merge base answers it,
    and the report prints that command. A key whose declaration was renamed or moved within its file (or whose file
    git reports as renamed) stands for one mutant of the candidate instead, which the `--only` command then names

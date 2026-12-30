@@ -777,6 +777,161 @@ import Testing
         }
     }
 
+    /// The keys of a row of runs again may be covered by several runs of --only at the candidate together (#617): each
+    /// key is decided by the newest run that names it, a survivor in any run that names a key fails the row, and the
+    /// row names the runs that decided it.
+    @Test func theKeysOfARunAgainMayBeCoveredBySeveralRunsAtTheCandidate() throws {
+        try Self.withTemporaryDirectory { directory in
+            let first = "Sources/A.swift::f()::op::1", second = "Sources/A.swift::f()::op::2"
+            let record = Self.pullRecord().replacingOccurrences(of: "\"exit\"", with: "\"killed\":{\"\(first)\":"
+                + "[\"ATests/keepsTheLine()\"],\"\(second)\":[\"BTests/other()\"]},\"exit\"")
+            let path = directory.appendingPathComponent("results.jsonl")
+            try (record + "\n").write(to: path, atomically: true, encoding: .utf8)
+            struct Run {
+                var results: [String: String]
+                var only: [String]
+                var finishedAt = "2026-12-30T12:10:00Z"
+                var report: [String: Any] = [:]
+                var selection: [String: Any] = [:]
+                var noReport = false
+            }
+            func documents(_ run: Run) -> (report: [String: Any], selection: [String: Any]) {
+                var report: [String: Any] = [
+                    "commit": ["sha": Self.fixture.candidate, "dirty": false], "interrupted": false,
+                    "unevaluatedCount": 0, "pendingKeys": [String](), "startedAt": "2026-12-30T12:00:00Z",
+                    "finishedAt": run.finishedAt,
+                    "results": run.results.sorted { $0.key < $1.key }.map { ["mutant": ["key": $0.key], "status": $0.value] }]
+                report.merge(run.report) { $1 }
+                var chosen: [String: Any] = ["head": Self.fixture.candidate, "builtFromHead": true,
+                                             "exitStatus": run.noReport ? 1 : 0, "finishedAt": run.finishedAt,
+                                             "arguments": run.only.flatMap { ["--only", $0] }]
+                chosen.merge(run.selection) { $1 }
+                return (report, chosen)
+            }
+            func judged(_ runs: [Run], folder name: ((Int) -> String)? = nil, log: [Run] = [],
+                        givingTheLog: Bool = false) throws -> [String: Any] {
+                var extra = ["--local", path.path]
+                let top = directory.appendingPathComponent(UUID().uuidString)
+                for (i, run) in runs.enumerated() {
+                    let folder = top.appendingPathComponent(name?(i) ?? "part-\(i)-\(UUID().uuidString.prefix(8))")
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let (report, chosen) = documents(run)
+                    if !log.isEmpty {
+                        let lines = try log.map { run -> String in
+                            let (report, chosen) = documents(run)
+                            let entry: [String: Any] = ["selection": chosen, "report": run.noReport ? NSNull() : report]
+                            return String(decoding: try JSONSerialization.data(withJSONObject: entry), as: UTF8.self)
+                        }
+                        try (lines.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent("only-runs.jsonl"),
+                                                                        atomically: true, encoding: .utf8)
+                    }
+                    if !run.noReport {
+                        try JSONSerialization.data(withJSONObject: report).write(to: folder.appendingPathComponent("report.json"))
+                    }
+                    try JSONSerialization.data(withJSONObject: chosen).write(to: folder.appendingPathComponent("selection.json"))
+                    extra += ["--self-mutation-dir", givingTheLog ? folder.appendingPathComponent("only-runs.jsonl").path : folder.path]
+                }
+                let result = try Self.run(Self.replayFile("per-pull-fixture-changed", in: directory), extra)
+                let row = ((result.report["sections"] as? [String: Any])?["retests"] as? [[String: Any]])?.first
+                return try #require(row, "\(result.output)")
+            }
+            let one = Run(results: [first: "Killed"], only: [first])
+            let two = Run(results: [second: "Killed"], only: [second], finishedAt: "2026-12-30T12:20:00Z")
+            // Two runs that together name both keys, each detected: passed, and the row names both runs
+            let passed = try judged([one, two])
+            #expect(passed["keys"] as? [String] == [first, second] && passed["status"] as? String == "passed", "\(passed)")
+            let runs = try #require(passed["runs"] as? [[String: Any]], "\(passed)")
+            #expect(runs.map { $0["keys"] as? [String] ?? [] } == [[first], [second]], "\(runs)")
+            #expect((passed["source"] as? String)?.hasPrefix("self-mutation directories part-0-") == true, "\(passed)")
+            #expect((passed["source"] as? String)?.contains("part-1-") == true, "\(passed)")
+            // One run that names both keys, as before
+            #expect(try judged([Run(results: [first: "Killed", second: "Killed"], only: [first, second])])["status"]
+                    as? String == "passed")
+            // A survivor in either run fails the row, also when a later run that names that key detected it
+            #expect(try judged([one, Run(results: [second: "Survived"], only: [second])])["status"] as? String == "failed")
+            #expect(try judged([Run(results: [first: "Survived"], only: [first]), two,
+                                Run(results: [first: "Killed"], only: [first], finishedAt: "2026-12-30T12:30:00Z")])["status"]
+                    as? String == "failed")
+            // A survivor in a run that names only some keys fails the row, even when the others were not run again
+            let partial = try judged([Run(results: [second: "Survived"], only: [second])])
+            #expect(partial["status"] as? String == "failed" && (partial["reason"] as? String)?.contains("named by no run") == true,
+                    "\(partial)")
+            // A key that no run names: missing
+            let half = try judged([one])
+            #expect(half["status"] as? String == "missing" && (half["reason"] as? String)?.contains("1 of them named by no run") == true,
+                    "\(half)")
+            // A run that does not count covers nothing: another commit, a dirty tree, a tool not built from the
+            // candidate, an interrupted run
+            for broken in [Run(results: [second: "Killed"], only: [second], report: ["commit": ["sha": Self.pullHead, "dirty": false]]),
+                           Run(results: [second: "Killed"], only: [second], report: ["commit": ["sha": Self.fixture.candidate, "dirty": true]]),
+                           Run(results: [second: "Killed"], only: [second], selection: ["builtFromHead": false]),
+                           Run(results: [second: "Killed"], only: [second], report: ["interrupted": true])] {
+                #expect(try judged([one, broken])["status"] as? String == "missing")
+            }
+            // The newest run that names a key decides it: one that ended without a report, or names no mutant there
+            #expect(try judged([one, two, Run(results: [:], only: [second], finishedAt: "2026-12-30T12:30:00Z", noReport: true)])["status"]
+                    as? String == "incomplete")
+            #expect(try judged([one, two, Run(results: [:], only: [second], finishedAt: "2026-12-30T12:30:00Z")])["status"]
+                    as? String == "incomplete")
+            #expect(try judged([one, Run(results: [second: "CompileError"], only: [second])])["status"] as? String == "incomplete")
+            // A key with two different results in one run has no verdict
+            let doubled = Run(results: [second: "Killed"], only: [second],
+                              report: ["results": [["mutant": ["key": second], "status": "Killed"],
+                                                   ["mutant": ["key": second], "status": "Timeout"]]])
+            #expect(try judged([one, doubled])["status"] as? String == "incomplete")
+            // A newer run that names a key and detects it decides it over an older one that did not judge it
+            #expect(try judged([one, Run(results: [second: "CompileError"], only: [second]), two])["status"] as? String == "passed")
+            // A survivor in a run cut short fails the row too
+
+            #expect(try logged([Run(results: [first: "Survived"], only: [first], report: ["interrupted": true])],
+                               then: Run(results: [first: "Killed", second: "Killed"], only: [first, second],
+                                         finishedAt: "2026-12-30T12:20:00Z"))["status"] as? String == "failed")
+            let timeout = ["arguments": ["--only", second, "--timeout-multiplier", "0.01"]]
+            // Only a run given nothing but --only decides: another option may narrow the tests or their time, so it
+            // detects nothing, and a key it did not detect leaves the row incomplete, also after a run that detected it
+            let scope = ["arguments": ["--only", second, "--test-scope", "OtherSuite"]]
+            for other in [Run(results: [second: "Timeout"], only: [second], selection: timeout),
+                          Run(results: [second: "Survived"], only: [second], selection: timeout),
+                          Run(results: [second: "NotReached"], only: [second], selection: scope)] {
+                #expect(try judged([one, other])["status"] as? String == "missing", "\(other.results)")
+            }
+            #expect(try judged([one, Run(results: [second: "Killed"], only: [second], selection: timeout), two])["status"]
+                    as? String == "passed")
+            for other in [Run(results: [second: "Survived"], only: [second], selection: timeout),
+                          Run(results: [second: "NotReached"], only: [second], selection: scope)] {
+                let doubted = try judged([one, other, two])
+                #expect(doubted["status"] as? String == "incomplete"
+                        && (doubted["reason"] as? String)?.contains("given other options than --only") == true, "\(doubted)")
+            }
+            // --only=<key> is --only too
+            #expect(try judged([one, Run(results: [second: "Killed"], only: [second], selection: ["arguments": ["--only=\(second)"]])])["status"]
+                    as? String == "passed")
+            // Two folders of the same name (the .build/self-mutation of two worktrees)
+            let same = try judged([one, two], folder: { i in "worktree-\(i)/self-mutation" })
+            #expect(same["status"] as? String == "passed", "\(same)")
+            // ... by the position of their --self-mutation-dir, not by a local path
+            #expect((same["runs"] as? [[String: Any]])?.compactMap { $0["directory"] as? String }
+                        == ["self-mutation (--self-mutation-dir number 1)", "self-mutation (--self-mutation-dir number 2)"], "\(same)")
+            #expect((same["source"] as? String)?.contains(directory.path) == false, "\(same)")
+            // Runs of --only one after another in one folder: the earlier ones are in its only-runs.jsonl
+            func logged(_ earlier: [Run], then last: Run) throws -> [String: Any] {
+                try judged([last], log: earlier)
+            }
+            let inOneFolder = try logged([one], then: two)
+            #expect(inOneFolder["status"] as? String == "passed", "\(inOneFolder)")
+            #expect((inOneFolder["source"] as? String)?.contains("only-runs.jsonl, the run that ended 2026-12-30T12:10:00Z") == true,
+                    "\(inOneFolder)")
+            // ... also when the log is given by itself, which holds the newest run as its last line
+            #expect(try judged([two], log: [one, two], givingTheLog: true)["status"] as? String == "passed")
+            #expect(try judged([two], log: [one], givingTheLog: true)["status"] as? String == "missing")
+            // ... the newest run is also the last line of the log: counted once
+            #expect((try logged([one, two], then: two)["runs"] as? [[String: Any]])?.count == 2)
+            #expect(try logged([Run(results: [first: "Survived"], only: [first])], then: two)["status"] as? String == "failed")
+            #expect(try logged([Run(results: [first: "Killed"], only: [first], report: ["interrupted": true])], then: two)["status"]
+                    as? String == "missing")
+        }
+    }
+
     /// A key of a run again whose declaration was renamed or moved within its file names no mutant at the candidate.
     /// It stands for one mutant there only when plans of the whole file at the head and at the candidate each have
     /// exactly one mutant of that file with its operator and hash (#595); anything else leaves the key as it was.
