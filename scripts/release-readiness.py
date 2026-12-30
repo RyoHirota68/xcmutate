@@ -3199,60 +3199,89 @@ def retest_items(source, facts, candidate, pulls, directories, unread):
             keys = sorted(moved.get(k, k) for k in keys)
             reached = sorted(moved.get(k, k) for k in reached)
         row["keys"] = keys
-        covering = sorted((r for r in reruns if set(keys) <= set(only_keys(r[1].get("arguments")))),
-                          key=lambda r: (r[0] or {}).get("finishedAt") or r[1].get("finishedAt") or "")
-        if not covering:
+        # Each key is decided by the runs again that name it (#617), which may be several: the newest of them, as the
+        # newest run that named every key decided the row before; results of two runs are never merged for one key
+        def finished(run):
+            return (run[0] or {}).get("finishedAt") or run[1].get("finishedAt") or ""
+        def statuses_in(run, key):
+            return {r.get("status") for r in (run[0] or {}).get("results") or []
+                    if isinstance(r, dict) and isinstance(r.get("mutant"), dict) and r["mutant"].get("key") == key}
+        def status_in(run, key):
+            # One result for a key in a run; two that differ are no verdict
+            got = statuses_in(run, key)
+            return None if not got else got.pop() if len(got) == 1 else "conflicting results"
+        def weak_in(run, key):
+            got = statuses_in(run, key)
+            return "Survived" in got or ("NotReached" in got and key not in reached)
+        named = {k: sorted((r for r in reruns if k in only_keys(r[1].get("arguments"))), key=finished) for k in keys}
+        # A mutant that a run at the candidate did not detect stays so: a later run at the same commit does not hide
+        # it, also when that run named only some of the row's keys
+        survivors = {k: [r for r in named[k] if weak_in(r, k)][-1] for k in keys if any(weak_in(r, k) for r in named[k])}
+        deciding = {k: survivors.get(k) or named[k][-1] for k in keys if named[k]}
+        uncovered = [k for k in keys if not named[k]]
+        if uncovered and not survivors:
             rows.append(dict(row, status="missing", reason=f"{len(keys)} mutant{'s' if len(keys) != 1 else ''} that"
                              f" its tests killed{' or did not reach' if reached else ''},"
                              f" {'after code or tests changed' if everything else 'whose tests changed later'}"
                              f" ({', '.join(by) or 'a fixture of Tests/'}): run them again at the candidate"
+                             + (f" ({len(uncovered)} of them named by no run again there)" if deciding else "")
                              + (f" ({len(moved)} under the key of the same mutant there, its declaration renamed or"
                                 f" moved)" if moved else "")))
             continue
-        # A mutant that a run at the candidate did not detect stays so: a later run at the same commit does not hide it
-        def weak_of(run):
-            got = {r["mutant"]["key"]: r.get("status") for r in (run[0] or {}).get("results") or []
-                   if isinstance(r, dict) and isinstance(r.get("mutant"), dict)}
-            return [(k, got[k]) for k in keys if got.get(k) == "Survived" or (got.get(k) == "NotReached" and k not in reached)]
-        failing = [r for r in covering if weak_of(r)]
-        report, selection, directory = (failing or covering)[-1]
-        if report is None:
-            reason = (f"the run again at the candidate ended without a report (exit {selection['exitStatus']}; its"
+        # The runs that decided the row's keys, in the order they ended, with the keys each decided
+        used = []
+        for k in keys:
+            if k in deciding:
+                run = deciding[k]
+                entry = next((u for u in used if u[0] is run), None)
+                if entry is None:
+                    used.append((run, [k]))
+                else:
+                    entry[1].append(k)
+        used.sort(key=lambda u: finished(u[0]))
+        folders = [os.path.basename(u[0][2]) for u in used]
+        ran_by = (f"self-mutation directory {folders[0]}" if len(used) == 1 else "self-mutation directories "
+                  + ", ".join(f"{n} ({len(u[1])} of its keys)" for n, u in zip(folders, used)))
+        row["runs"] = [{"directory": n, "keys": u[1]} for n, u in zip(folders, used)]
+        row["source"] = ran_by
+        results = {k: status_in(deciding[k], k) for k in deciding}
+        stopped = next((u[0] for u in used if u[0][0] is None), None)
+        def weak_of(key):
+            return "Survived" if "Survived" in statuses_in(survivors[key], key) else "NotReached"
+        if survivors:
+            status, reason = "failed", (f"{len(survivors)} of its mutants are no longer detected at the candidate"
+                                        f" ({', '.join(f'{k}: {weak_of(k)}' for k in sorted(survivors))})"
+                                        ": add a test or accept them")
+            if uncovered:
+                reason += f"; {len(uncovered)} of its keys are named by no run again there"
+        elif stopped:
+            reason = (f"the run again at the candidate ended without a report (exit {stopped[1]['exitStatus']}; its"
                       " log says why). When none of its keys names a mutant any more: run self-mutation at the"
                       f" candidate since its merge base {str(pull.get('since'))[:12]}, which answers it when it"
                       " passes (its survivors on lines that other pull requests changed last go to their rows)")
             rows.append(dict(row, status="incomplete", reason=reason))
             continue
-        results = {r["mutant"]["key"]: r.get("status") for r in report["results"]
-                   if isinstance(r, dict) and isinstance(r.get("mutant"), dict)}
-        evidence = item("retest", "passed", "", source=f"self-mutation directory {os.path.basename(directory)}",
-                        commit=candidate, at=report["finishedAt"])
-        gone = [k for k in keys if k not in results]
-        # A mutant that no test reached on the earlier head may stay so at the candidate
-        weak = [k for k in keys if results.get(k) == "Survived" or (results.get(k) == "NotReached" and k not in reached)]
-        # ... and one that did not compile there, as at the head itself, where self-mutation passes with it (#586):
-        # a mutant detected on the earlier head is answered only by a verdict
-        odd = [k for k in keys if k in results and results[k] not in DETECTED + ("Survived", "NotReached")
-               and not (results[k] == "CompileError" and k in reached)]
-        if weak:
-            status, reason = "failed", (f"{len(weak)} of its mutants are no longer detected at the candidate"
-                                        f" ({', '.join(f'{k}: {results[k]}' for k in weak)}): add a test or accept them")
-        elif odd or gone:
+        else:
+            gone = [k for k in keys if results[k] is None]
+            # A mutant that no test reached on the earlier head may stay so at the candidate, and one that did not
+            # compile there, as at the head itself, where self-mutation passes with it (#586): a mutant detected on the
+            # earlier head is answered only by a verdict
+            odd = [k for k in keys if results[k] is not None and results[k] not in DETECTED + ("Survived", "NotReached")
+                   and not (results[k] == "CompileError" and k in reached)]
             # A key also changes when its file moves or its declaration is renamed, which no later row mutates; a
             # mutant that no longer compiles there, or was not judged, is no answer either
-            status, reason = "incomplete", ("; ".join(
+            status, reason = ("incomplete", "; ".join(
                 ([f"{len(gone)} of its keys name no mutant at the candidate (their code, file or declaration"
                   " changed; plans of their whole files at the head and at the candidate, scripts/self-mutation.sh"
                   " --plan <files>, map a renamed or moved declaration one to one)"] if gone else [])
                 + ([f"not judged at the candidate: {', '.join(f'{k}: {results[k]}' for k in odd)}"] if odd else []))
                 + f": run self-mutation at the candidate since its merge base {str(pull.get('since'))[:12]},"
-                  " which answers it when it passes (its survivors on lines that other pull requests changed last go to their rows)")
-        else:
-            status, reason = "passed", f"{len(keys)} detected again at the candidate"
+                  " which answers it when it passes (its survivors on lines that other pull requests changed last go"
+                  " to their rows)") if odd or gone else ("passed", f"{len(keys)} detected again at the candidate")
         if moved:
             reason += (f" ({len(moved)} under the key of the same mutant there, its declaration renamed or moved:"
                        f" {', '.join(f'{k} -> {v}' for k, v in sorted(moved.items()))})")
-        evidence = dict(evidence, status=status, reason=reason)
+        evidence = item("retest", status, reason, source=ran_by, commit=candidate, at=max(finished(u[0]) for u in used))
         rows.append(dict(row, status=status, reason=reason, decided_by=evidence, evidence=[evidence]))
     return rows, unchecked
 
