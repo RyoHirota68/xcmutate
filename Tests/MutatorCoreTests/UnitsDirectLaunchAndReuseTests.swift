@@ -938,6 +938,18 @@ struct ReuseTests {
             olderPlain.update(data: Data(ReuseState.sha256(Data((Self.files()[path] ?? "").utf8)).utf8))
         }
         #expect(olderPlain.finalize().map { String(format: "%02x", $0) }.joined() != plain.supportState)
+        // What the rule hashes: its marker and a separator first, then each file (path, separator, content hash), so
+        // that another rule gives another support state for the same files
+        var current = PortableSHA256()
+        current.update(data: Data("support-rule=\(ReuseState.supportRule)".utf8))
+        current.update(data: Data([0]))
+        for path in ["AppTests/Fixtures/data.json", "AppTests/Helpers.swift"] {
+            current.update(data: Data(path.utf8))
+            current.update(data: Data([0]))
+            current.update(data: Data(ReuseState.sha256(Data((Self.files()[path] ?? "").utf8)).utf8))
+        }
+        #expect(current.finalize().map { String(format: "%02x", $0) }.joined() == plain.supportState)
+        #expect(ReuseState.supportRule == 2)
     }
 
     @Test func theStoreFollowsTheLatestRun() {
