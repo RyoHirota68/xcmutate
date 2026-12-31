@@ -149,7 +149,7 @@ final class BodyAndConditionOperatorCollector: SyntaxVisitor {
         if parent.is(ReturnStmtSyntax.self), options.operators.contains(.returnValue),
            let owner = ExtendedOperatorCollector.returningDecl(of: parent),
            let type = ExtendedOperatorCollector.returnType(of: owner),
-           ExtendedOperatorCollector.defaultValue(forType: type) == "nil" { return .visitChildren }
+           ExtendedOperatorCollector.defaultValue(for: type) == "nil" { return .visitChildren }
         let range = node.trimmedByteRange
         candidates.append(Candidate(
             op: .tryOptionalNil, node: Syntax(node), region: range, point: range,

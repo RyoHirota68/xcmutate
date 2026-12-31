@@ -1,10 +1,25 @@
 @testable import MutatorCore
+import SwiftParser
+import SwiftSyntax
 import Testing
 
 @Suite("Operators for return values and control flow")
 struct ExtendedOperatorTests {
     private func mutants(_ source: String, _ ops: Set<MutationOperator>) -> [Mutant] {
         generate(source, options: GeneratorOptions(operators: ops)).mutants
+    }
+
+    /// The value that return-value takes for the type written as `text` in a type annotation.
+    /// The type must parse as the annotation, so that nil comes from `defaultValue(for:)` and not from a parse that
+    /// went elsewhere.
+    private func defaultValue(_ text: String, sourceLocation: Testing.SourceLocation = #_sourceLocation) -> String? {
+        let file = Parser.parse(source: "let x: \(text)")
+        let binding = file.statements.first?.item.as(VariableDeclSyntax.self)?.bindings.first
+        guard let type = binding?.typeAnnotation?.type else {
+            Issue.record("`\(text)` does not parse as a type annotation", sourceLocation: sourceLocation)
+            return "no type annotation"
+        }
+        return ExtendedOperatorCollector.defaultValue(for: type)
     }
 
     @Test func returnValueEnumAlternatives() {
@@ -55,25 +70,25 @@ struct ExtendedOperatorTests {
 
     @Test func returnValueSkipsMemberTypesOfGenericCollections() {
         // #632: a member type such as `Array<Int>.Index` is not a collection; `[]` there does not compile.
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<Int>.Index") == nil)
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "Set<String>.Index") == nil)
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "Dictionary<String, Int>.Keys") == nil)
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "Optional<Int>.Wrapped") == nil)
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "[Int].Index") == nil)
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "(Int) -> [Int]") == nil)
+        #expect(defaultValue("Array<Int>.Index") == nil)
+        #expect(defaultValue("Set<String>.Index") == nil)
+        #expect(defaultValue("Dictionary<String, Int>.Keys") == nil)
+        #expect(defaultValue("Optional<Int>.Wrapped") == nil)
+        #expect(defaultValue("[Int].Index") == nil)
+        #expect(defaultValue("(Int) -> [Int]") == nil)
         // Brackets that do not close (source that does not parse) give no value.
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "[Int") == nil)
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<Int") == nil)
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "[Int]") == "[]")
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "[[Int]]") == "[]")
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "[String: [Int]]") == "[:]")
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<Int>") == "[]")
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<Set<Int>>") == "[]")
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<(Int) -> Int>") == "[]")
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "Set<String>") == "[]")
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "Dictionary<String, Array<Int>>") == "[:]")
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "Optional<Int>") == "nil")
-        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<Int>.Index?") == "nil")
+        #expect(defaultValue("[Int") == nil)
+        #expect(defaultValue("Array<Int") == nil)
+        #expect(defaultValue("[Int]") == "[]")
+        #expect(defaultValue("[[Int]]") == "[]")
+        #expect(defaultValue("[String: [Int]]") == "[:]")
+        #expect(defaultValue("Array<Int>") == "[]")
+        #expect(defaultValue("Array<Set<Int>>") == "[]")
+        #expect(defaultValue("Array<(Int) -> Int>") == "[]")
+        #expect(defaultValue("Set<String>") == "[]")
+        #expect(defaultValue("Dictionary<String, Array<Int>>") == "[:]")
+        #expect(defaultValue("Optional<Int>") == "nil")
+        #expect(defaultValue("Array<Int>.Index?") == "nil")
 
         let source = """
         func firstEven(_ slice: ArraySlice<Int>) -> Array<Int>.Index {
@@ -91,6 +106,83 @@ struct ExtendedOperatorTests {
 
         """
         #expect(mutants(source, [.returnValue]).map { "\($0.originalExpression)->\($0.replacement)" } == ["xs->[]"])
+    }
+
+    @Test func returnValueFollowsTheOutermostTypeNode() {
+        // #643: only the outermost node decides. A function that returns an optional is a function; nil fits only an
+        // optional function.
+        #expect(defaultValue("() -> Int?") == nil)
+        #expect(defaultValue("@Sendable () -> Int?") == nil)
+        #expect(defaultValue("(Int) throws -> [Int]?") == nil)
+        #expect(defaultValue("(() -> Int)?") == "nil")
+        #expect(defaultValue("Optional<() -> Int>") == "nil")
+        #expect(defaultValue("Array<(Int) -> Int>") == "[]")
+        #expect(defaultValue("[(Int) -> Int?]") == "[]")
+        #expect(defaultValue("[String: () -> Int?]") == "[:]")
+        #expect(defaultValue("Dictionary<String, () -> Int?>") == "[:]")
+        #expect(defaultValue("sending Int?") == "nil")
+        // The number of generic arguments must fit the type.
+        #expect(defaultValue("Optional<Int, Int>") == nil)
+        #expect(defaultValue("Array<Int, Int>") == nil)
+        #expect(defaultValue("Dictionary<String>") == nil)
+        #expect(defaultValue("String<Int>") == nil)
+        // Left alone: implicitly unwrapped optionals, member types, parenthesized types, aliases, generic parameters.
+        #expect(defaultValue("Int!") == nil)
+        #expect(defaultValue("Swift.Int") == nil)
+        #expect(defaultValue("Swift.Optional<Int>") == nil)
+        #expect(defaultValue("([Int])") == nil)
+        #expect(defaultValue("(Int, Int)") == nil)
+        #expect(defaultValue("Element") == nil)
+        #expect(defaultValue("Bool") == nil)
+        #expect(defaultValue("some Collection") == nil)
+        #expect(defaultValue("Int.Type") == nil)
+        #expect(defaultValue("String") == "\"\"")
+        #expect(defaultValue("CGFloat") == "0")
+    }
+
+    @Test func returnValueOfFunctionTypes() {
+        let source = """
+        func factory(_ f: @escaping () -> Int?) -> () -> Int? { return f }
+        func maybeFactory(_ f: @escaping () -> Int) -> (() -> Int)? { return f }
+        func table(_ t: [String: () -> Int?]) -> [String: () -> Int?] { return t }
+        func handlers(_ h: [(Int) -> Int]) -> Array<(Int) -> Int> { return h }
+        func index(_ xs: [Int]) -> Array<Int>.Index { return xs.startIndex }
+        func maybeIndex(_ xs: [Int]) -> Array<Int>.Index? { return xs.firstIndex(of: 1) }
+        struct Box {
+            var f: () -> Int?
+            var maker: () -> Int? { get { return f } }
+            var maybeMaker: (() -> Int?)? { get { return f } }
+        }
+
+        """
+        #expect(mutants(source, [.returnValue]).map { "\($0.originalExpression)->\($0.replacement)" } == [
+            "f->nil", "t->[:]", "h->[]", "xs.firstIndex(of: 1)->nil", "f->nil",
+        ])
+        expectValidInstrumentation(process(source, options: GeneratorOptions(operators: [.returnValue])))
+    }
+
+    @Test func implicitReturnValueOfFunctionTypes() {
+        let source = """
+        func factory(_ f: @escaping () -> Int?) -> () -> Int? { f }
+        func maybeFactory(_ f: @escaping () -> Int) -> (() -> Int)? { f }
+        func table(_ t: [String: () -> Int?]) -> [String: () -> Int?] { t }
+        func handlers(_ h: [(Int) -> Int]) -> Array<(Int) -> Int> { h }
+        func index(_ xs: [Int]) -> Array<Int>.Index { xs.startIndex }
+        func maybeIndex(_ xs: [Int]) -> Array<Int>.Index? { xs.firstIndex(of: 1) }
+        struct Box {
+            var f: () -> Int?
+            var maker: () -> Int? { f }
+            var maybeMaker: (() -> Int?)? { get { f } }
+            subscript(i: Int) -> () -> Int? { f }
+        }
+        let pick = { (x: Int) -> (() -> Int)? in nil ?? { x } }
+        let call = { (f: @escaping () -> Int?) -> () -> Int? in f }
+
+        """
+        #expect(mutants(source, [.implicitReturnValue]).map { "\($0.originalExpression)->\($0.replacement)" } == [
+            "f->nil", "t->[:]", "h->[]", "xs.firstIndex(of: 1)->nil", "f->nil", "nil ?? { x }->nil",
+        ])
+        expectValidInstrumentation(process(source, options: GeneratorOptions(operators: [.implicitReturnValue])))
     }
 
     @Test func earlyReturnForFlagInLoop() throws {

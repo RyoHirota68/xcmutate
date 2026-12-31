@@ -335,6 +335,43 @@ import Testing
         if ending.name.hasPrefix("byte order mark") { #expect(result.instrumented.unicodeScalars.first == "\u{FEFF}", "\(ending.name)") }
     }
 
+    /// #643: a function that returns an optional is not an optional; `nil` in its place does not compile.
+    static let functionTypes = #"""
+    func factory(_ f: @escaping () -> Int?) -> () -> Int? { return f }
+    func maybeFactory(_ f: @escaping () -> Int) -> (() -> Int)? { return f }
+    func shortFactory(_ f: @escaping () -> Int?) -> () -> Int? { f }
+    func shortMaybeFactory(_ f: @escaping () -> Int) -> (() -> Int)? { f }
+    struct Box {
+        var f: () -> Int?
+        var maker: () -> Int? { f }
+        var maybeMaker: (() -> Int?)? { get { return f } }
+    }
+    let box = Box(f: { 3 })
+    print(factory({ 1 })() ?? -1, maybeFactory({ 2 })?() ?? -1, shortFactory({ nil })() ?? -1, shortMaybeFactory({ 4 })?() ?? -1)
+    print(box.maker() ?? -1, box.maybeMaker?() ?? -1)
+
+    """#
+
+    @Test(.enabled(if: swiftcAvailable), .timeLimit(.minutes(10)))
+    func returnValuesOfFunctionTypesCompileAndBehaveAsBefore() throws {
+        try withTemporaryDirectory { directory in
+            let options = GeneratorOptions(operators: [.returnValue, .implicitReturnValue])
+            let result = FileProcessor(options: options).process(source: Self.functionTypes, file: "main.swift", firstID: 0)
+            expectValidInstrumentation(result)
+            // Only the optional functions get `nil`, one with an explicit and one with an implicit return in each pair.
+            #expect(result.mutants.map { "\($0.operator.rawValue) \($0.start.line) \($0.replacement)" } == [
+                "return-value 2 nil", "implicit-return-value 4 nil", "return-value 8 nil",
+            ])
+            let original = try compileSwift(Self.functionTypes, in: directory, name: "original", arguments: ["-swift-version", "5"])
+            try #require(original.status == 0, "the original must compile:\n\(original.output)")
+            let instrumented = try compileSwift(result.instrumented, in: directory, name: "instrumented", arguments: ["-swift-version", "5"])
+            try #require(instrumented.status == 0, "the instrumented program must compile:\n\(instrumented.output)")
+            let before = try #require(runProcess(original.executable, []))
+            let after = try #require(runProcess(instrumented.executable, []))
+            #expect(after.output == before.output)
+        }
+    }
+
     @Test(.enabled(if: swiftcAvailable), .timeLimit(.minutes(10)))
     func aFileWithCRLFLineEndingsCompilesAndBehavesAsBefore() throws {
         try withTemporaryDirectory { directory in
