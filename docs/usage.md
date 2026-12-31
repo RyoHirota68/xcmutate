@@ -444,7 +444,7 @@ A stored Killed is taken over only if all of this holds:
 |---|---|
 | Same tool, same toolchain, same way of building and testing | Tool version, `xcodebuild -version` (with `--runner swiftpm`, `swift --version` and, on macOS, `xcodebuild -version` when there is an Xcode), `--runner`, the project or package, scheme, destination, test plan, build and test arguments in their order, build settings, `--prepare`, `--only-testing` / `--skip-testing`, `--select-tests` (`impact` and `reach` differ: a Killed confirmed among the suites of an impact map was not run against every test, so runs of the two modes in one work directory replace each other's results; give them separate work directories). The toolchain version is read in the directory the build runs in. When it cannot be read, nothing is reused and nothing is kept |
 | No file outside the tests changed | Every file of the repository that is not on the test side, byte for byte. One change anywhere and nothing is taken over |
-| No shared test code changed | The test-side files that declare no tests (helpers, mocks, resources) |
+| No shared test code changed | The test-side files that declare no tests (helpers, mocks, resources), and every file with tests that also declares something other files can use: a function, a variable, a type or an extension at file level, or a static member, a method that is not a test or a nested type of a suite, unless `private` or `fileprivate`. Such a file is compared whole, so a change of one of its tests also counts. A file with tests and only private helpers is not shared test code |
 | The mutant is the same | Same stable key, and the same tokens in the declaration that encloses it |
 | A test that killed it is unchanged and still runs | Every file that declares or extends the test's type, or one of its superclasses, is byte-identical, and the baseline of this run ran a test with that identifier |
 | The Killed was confirmed as this run asks | The stored result records the `--confirm-kills` mode of its run and whether the detection rests on the tests that reach the mutant alone; the table below compares that with this run's mode |
@@ -462,7 +462,7 @@ The worktrees of a repository share the stored results ([configuration.md](confi
 
 Survived, NotReached, Crash, Timeout and everything else are always run again. In the report, a result that was taken over has `reused: true`, and `reuse` at the top has `reusedCount`, `storedCount` and, when nothing was taken over, `refusal` with the reason.
 
-The option assumes three things that it does not check: a test does not depend on code written in another file that declares tests, tests do not depend on each other's order or leftovers, and nothing outside the repository changed (the toolchain version is checked; the operating system and the simulator runtime are not). So make a full run without `--reuse` regularly, and when a reused result surprises you.
+The option assumes three things that it does not check: what a file with tests offers other files is seen from its declarations (a test that uses another file's code in a way the list above does not name, such as an instance of another suite, is not seen), tests do not depend on each other's order or leftovers, and nothing outside the repository changed (the toolchain version is checked; the operating system and the simulator runtime are not). So make a full run without `--reuse` regularly, and when a reused result surprises you.
 
 ### Rechecking the gaps of an earlier report: `--retry-unresolved`
 

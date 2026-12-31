@@ -12,7 +12,7 @@ import MutatorCore
 /// |---|---|
 /// | The same tool and the same way of building and testing | Tool version, toolchain version (`xcodebuild -version`; with `--runner swiftpm` also `swift --version`), and `BuildTestIdentity` (runner, project or package, scheme, destination, test plan, filters, build and test arguments, build settings, prepare command and test selection) are hashed into `environment`. When the toolchain version cannot be read, nothing is reused or kept |
 /// | No product code changed, anywhere | `productState` hashes every file of the repository that is not on the test side. One changed byte in any of them and nothing is reused |
-/// | No shared test code changed | `supportState` hashes the test-side files that declare no tests (helpers, mocks, resources) |
+/// | No shared test code changed | `supportState` hashes the test-side files that declare no tests (helpers, mocks, resources), and the files that declare tests and also something other files can use (`TestDeclarations.sharedDeclarations`: a helper function, a type, an extension, a static member of a suite), whole |
 /// | The mutant is the same | Same stable key, and the same tokens in the declaration that encloses it |
 /// | A test that killed it is unchanged and still runs | Every file that declares or extends the test's type or one of its superclasses is byte-identical, and the baseline of this run ran a test with that identifier |
 /// | The Killed was confirmed as this run asks | Each entry records the `--confirm-kills` mode of the run that killed the mutant and whether the detection rests on the tests that reach the mutant alone (`narrowedOnly`); `ReuseStore.Entry.satisfies` compares that with the mode of this run |
@@ -20,8 +20,9 @@ import MutatorCore
 /// Survived, NotReached, Crash, Timeout and everything else are run again: a new test can reach or kill a mutant
 /// that no earlier test did, and that cannot be known without running.
 ///
-/// What is assumed and not checked: that a test does not depend on code in another file that declares tests (a
-/// helper function written next to other tests); that tests do not depend on each other's order or leftovers; and
+/// What is assumed and not checked: that what a file with tests offers other files is seen by its syntax (a test
+/// that reaches into another file in a way `TestDeclarations.sharedDeclarations` does not list, such as an
+/// instance of another suite, is not seen); that tests do not depend on each other's order or leftovers; and
 /// that nothing outside the repository changed (the toolchain is covered by the Xcode version, the operating system
 /// and the simulator runtime are not). A full run without `--reuse` is the way to be sure, and should be made
 /// regularly.
@@ -75,6 +76,9 @@ public struct ReuseStore: Codable, Sendable, Equatable {
     public var environment: String
     public var productState: String
     public var supportState: String
+    /// The rule that `supportState` was computed by (`ReuseState.supportRule`). Absent in stores written before
+    /// files with tests and shared declarations were hashed: their support state never equals a new one.
+    public var supportRule: Int?
     /// Stable key → entry.
     public var entries: [String: Entry] = [:]
 
@@ -94,6 +98,11 @@ public struct ReuseStore: Codable, Sendable, Equatable {
 
 /// The state of the working tree that reuse depends on.
 public struct ReuseState: Sendable, Equatable {
+    /// The version of what `supportState` covers, hashed into it. 2: also the files that declare tests and shared
+    /// declarations (#658). A store written under another rule has another support state, so none of its entries is
+    /// taken over or carried into the next store.
+    public static let supportRule = 2
+
     public var productState: String
     public var supportState: String
     /// Test-side Swift files that declare tests or types → SHA-256.
@@ -129,6 +138,8 @@ public struct ReuseState: Sendable, Equatable {
     static func scan(paths: [String], read: (String) -> Data?) -> ReuseState {
         var product = SHA256()
         var support = SHA256()
+        support.update(data: Data("support-rule=\(supportRule)".utf8))
+        support.update(data: Data([0]))
         var state = ReuseState(productState: "", supportState: "", testFiles: [:], declaringFiles: [:], inherited: [:], topLevelTests: [:])
         for path in paths.sorted() {
             guard let data = read(path) else { continue }
@@ -152,6 +163,9 @@ public struct ReuseState: Sendable, Equatable {
                 add(&support)
                 continue
             }
+            // A helper, a type or an extension that other files can use, written next to tests: a change of the file can
+            // change what tests elsewhere do, so the whole file counts as shared test code. Its tests are indexed as well
+            if !declarations.sharedDeclarations.isEmpty { add(&support) }
             state.testFiles[path] = hash
             for (type, parents) in declarations.types {
                 state.declaringFiles[type, default: []].insert(path)
@@ -236,7 +250,10 @@ public enum Reuse {
             return Decision(refusal: "files outside the tests changed since the earlier run (any such change can alter any result)")
         }
         guard store.supportState == state.supportState else {
-            return Decision(refusal: "test-side files that declare no tests (helpers, resources) changed since the earlier run")
+            guard store.supportRule == ReuseState.supportRule else {
+                return Decision(refusal: "the earlier run was made by a version that did not count helpers declared in files with tests as shared test code")
+            }
+            return Decision(refusal: "shared test code changed since the earlier run: test-side files that declare no tests (helpers, resources), or files with tests that also declare something other files can use (a helper function, a type, an extension, a static member of a suite)")
         }
         guard let baselineTests else {
             return Decision(refusal: "the tests that the baseline ran could not be listed")
@@ -277,7 +294,8 @@ public enum Reuse {
     public static func updated(_ earlier: ReuseStore?, environment: String, state: ReuseState, results: [MutantResult],
                                declarations: [String: String], commit: String?, confirmation: KillConfirmation,
                                now: Date = Date()) -> ReuseStore {
-        var store = ReuseStore(toolVersion: ToolInfo.version, environment: environment, productState: state.productState, supportState: state.supportState)
+        var store = ReuseStore(toolVersion: ToolInfo.version, environment: environment, productState: state.productState, supportState: state.supportState,
+                               supportRule: ReuseState.supportRule)
         if let earlier, earlier.toolVersion == store.toolVersion, earlier.environment == environment,
            earlier.productState == state.productState, earlier.supportState == state.supportState {
             store.entries = earlier.entries

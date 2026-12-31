@@ -11,6 +11,11 @@
 #   3. an existing test file was changed (a test was removed)   → mutants killed by tests of that file are run again
 #   4. product code was changed (a function was added)          → nothing is taken over
 #
+# Then, on a fresh copy of Fixtures/LogicKit with a test that takes its input from a helper declared in another file
+# with tests (issue #658):
+#   1. nothing changed                                          → every Killed is taken over
+#   2. only the helper changed (the boundary mutant survives now) → nothing is taken over
+#
 # The copies live in .build/reuse-check (git repositories of their own); nothing in Fixtures/ is modified.
 #
 #   scripts/verify-reuse.sh --two-states
@@ -265,6 +270,41 @@ extension Pricing {
 }
 SWIFT
 check "4-product-changed" none
+finish
+
+# --- LogicKit: a helper declared next to other tests (#658). The boundary of shipping is checked with the value of
+# a helper that another file with tests declares; a change of that helper alone lets the mutant `>` survive
+cd "$ROOT"
+rm -rf "$CHECK/LogicKit"
+copy LogicKit
+PROJECT=LogicKit-mixed
+cat > Tests/LogicKitTests/ShippingFromHelperTests.swift <<'SWIFT'
+import LogicKit
+import Testing
+
+@Suite struct ShippingFromHelperTests {
+    @Test func freeAtTheSampleAmount() {
+        #expect(Pricing.shipping(for: freeShippingSample(), itemCount: 1) == 0)
+    }
+}
+SWIFT
+cat > Tests/LogicKitTests/SampleTests.swift <<'SWIFT'
+import LogicKit
+import Testing
+
+@Suite struct SampleTests {
+    @Test func emptyOrderHasNoSubtotal() {
+        #expect(Pricing.subtotal([]) == 0)
+    }
+}
+
+func freeShippingSample() -> Int { 3_000 }
+SWIFT
+store
+check "1-unchanged" all
+sed -i.bak 's/func freeShippingSample() -> Int { 3_000 }/func freeShippingSample() -> Int { 3_001 }/' Tests/LogicKitTests/SampleTests.swift
+rm Tests/LogicKitTests/SampleTests.swift.bak
+check "2-shared-helper-changed" none
 finish
 
 # --- SampleApp: app-hosted tests on a simulator, one source file
