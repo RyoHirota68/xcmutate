@@ -42,6 +42,9 @@ struct StateLeftWarningTests {
             #expect(message.hasPrefix("After the run of mutant #4 (App/Cart.swift:3, \(mutant.key)), the tests failed once without mutants (T/a(), T/b(), T/c())."), "\(message)")
             #expect(!message.contains("on worker") && !message.contains("T/d()") && message.hasSuffix(" Log: /w/c1.log"))
             #expect(!message.contains("were removed before the next run"))
+            // Neither cause is stated as a fact: state left behind and a test that does not always pass are both named
+            #expect(message.contains("Either that run left state behind (a file, UserDefaults, a database) that fails a test by itself, or a test named here does not always pass (random inputs, the time, the order of tests); the tool cannot tell which."), "\(message)")
+            #expect(!message.contains("That run left state behind"))
 
             // A run without a result, and files that were removed before the next run
             let other = ConfigJournalAndReportTests.mutant(5)

@@ -40,7 +40,10 @@ import Testing
     /// 3: an observation from a shared process without a failed test is not Killed.
     @Test func item3_aSharedObservationWithoutFailuresIsNotKilled() {
         #expect(Judgement.classify(observation(exit: 0, summary: summary(failed: 0), shared: true), baseline: Self.baseline).status == .survived)
-        #expect(Judgement.classify(observation(exit: 0, summary: summary(failed: 0), activated: false, shared: true), baseline: Self.baseline).status == .notActivated)
+        let notActivated = Judgement.classify(observation(exit: 0, summary: summary(failed: 0), activated: false, shared: true), baseline: Self.baseline)
+        #expect(notActivated.status == .notActivated)
+        // The detail names inputs that vary from run to run as a possible cause (#624), not as a fact
+        #expect(notActivated.detail?.contains("the baseline reached this code, this run did not. That can happen when a test's inputs vary from run to run") == true, "\(notActivated.detail ?? "")")
     }
 
     /// 4: an observation from a shared process that timed out is a Timeout, not Killed.

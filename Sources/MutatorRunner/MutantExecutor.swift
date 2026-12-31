@@ -2252,7 +2252,7 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// The warning that a run without mutants that did not pass gets.
     enum LeakWarning: Equatable {
-        /// `stateLeak`: a test failed, so the run before it left state behind.
+        /// `stateLeak`: a test failed: the run before it left state behind, or the test does not always pass.
         case stateLeak
         /// `possibleStateLeak`: the run ended without a result directly after a run that did not pass. Said as a
         /// possibility; nothing is blamed and no verdict rests on it.
@@ -2309,7 +2309,7 @@ final class MutantExecutor: @unchecked Sendable {
             cleanupProgress("state left behind, again:" + again)
             return
         }
-        var message = "After the run of \(culprit.map { "mutant #\($0.id) (\($0.file):\($0.start.line), \($0.key))" } ?? "a mutant"), the tests failed once without mutants\(place) (\(tests)). That run left state behind (a file, UserDefaults, a database) that fails a test by itself. The tests were run again without mutants until they passed before the next mutant, so that this state is not counted as a detection; make the tests remove what they create, also when they fail."
+        var message = "After the run of \(culprit.map { "mutant #\($0.id) (\($0.file):\($0.start.line), \($0.key))" } ?? "a mutant"), the tests failed once without mutants\(place) (\(tests)). Either that run left state behind (a file, UserDefaults, a database) that fails a test by itself, or a test named here does not always pass (random inputs, the time, the order of tests); the tool cannot tell which. The tests were run again without mutants until they passed before the next mutant, so that this failure is not counted as a detection. If the test creates state, make it remove what it creates, also when it fails; if it passes and fails without a change, make its result the same in every run."
         if !removed.isEmpty {
             message += " Files that had appeared in the work copy since the baseline were removed before the next run: \(WorkCopyLeftovers.describe(removed))."
         } else if let left = leftoversStillThere(), !left.isEmpty {

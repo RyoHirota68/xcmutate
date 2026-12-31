@@ -59,6 +59,6 @@ import Testing
         #expect(FinalReport.notActivatedWarning([]) == nil)
         let warning = FinalReport.notActivatedWarning([Self.result(0, .notActivated), Self.result(1, .survived), Self.result(2, .notActivated)])
         #expect(warning?.kind == "notActivated")
-        #expect(warning?.message == "2 mutants passed without an activation record; they are not counted as survived")
+        #expect(warning?.message == "2 mutants passed without an activation record; they are not counted as survived. The baseline reached their code and their runs did not, which can happen when a test's inputs vary from run to run (random values, the time, the order of tests): such a test reaches some code in some runs only. Fixed inputs make it reach the same code in every run")
     }
 }
