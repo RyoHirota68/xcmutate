@@ -144,9 +144,12 @@ enum SwiftPMResults {
             var countsKnown = true
             /// A `<testcase>` was started and not ended.
             var caseOpen = false
+            /// `<testsuites>` was started and not ended.
+            var rootOpen = false
             var tests = 0, skipped = 0, issues = 0
             func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
                 switch element {
+                case "testsuites": rootOpen = true
                 case "testsuite":
                     file.suites += 1
                     suiteStart = all.count
@@ -166,6 +169,7 @@ enum SwiftPMResults {
             }
             func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
                 if element == "testcase" { caseOpen = false }
+                if element == "testsuites" { rootOpen = false }
                 if element == "testsuite" { endSuite() }
             }
             /// A `<testsuite>` that ends: its count against its cases.
@@ -184,7 +188,9 @@ enum SwiftPMResults {
         let reader = Reader()
         let parser = XMLParser(data: data)
         parser.delegate = reader
-        let parsed = parser.parse()
+        // A parse that stopped: an error (macOS), or the end of the data with an element still open (Linux's XMLParser
+        // ends a cut file without an error, and gives the `<failure` that the cut ended with its message so far)
+        let parsed = parser.parse() && !reader.rootOpen && reader.suiteStart == nil && !reader.caseOpen
         if !parsed {
             reader.file.incomplete = true
             // The case that was being read when the parse stopped (inside its failure's message, before `<failure` was read)
