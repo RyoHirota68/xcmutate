@@ -25,8 +25,10 @@ public enum ScoreHistory {
         public var reachedScore: Double?
         public var scoreInterval: RunReport.ScoreInterval?
         /// Every mutant of the selection got a verdict: not interrupted or cut short by a time limit, no RunnerError
-        /// or NotActivated, no declaration left out because it did not compile, no file that could not be mutated,
-        /// not one shard of several. Only a complete run is taken as the run to compare with.
+        /// or NotActivated, no declaration left out because it did not compile, no file that could not be mutated, no
+        /// `--only` key that names nothing, no check for state left by earlier runs that a resumed run could not repeat
+        /// (written as complete before #652), not one shard of several. Only a complete run is taken as the run to
+        /// compare with.
         public var complete: Bool
 
         public struct Series: Codable, Sendable, Equatable {
@@ -68,10 +70,9 @@ public enum ScoreHistory {
                             maxMutants: targets == nil ? report.sampling?.limit : nil),
               files: report.files.count, mutants: report.results.count, counts: report.counts,
               score: report.score, reachedScore: report.reachedScore, scoreInterval: report.scoreInterval,
-              // A run in which mutants got no verdict (RunnerError, NotActivated) has the score of the rest only
-              // The same conditions as `AgentReport.incompleteReasons`, but a sample, which is a series of its own
-              complete: !report.interrupted && report.pendingKeys.isEmpty && report.shard == nil && report.unevaluatedCount == 0
-                  && report.collateralCount == 0 && report.skippedFiles.isEmpty && !report.warnings.contains { $0.kind == "unknownKey" })
+              // A run in which mutants got no verdict (RunnerError, NotActivated) has the score of the rest only.
+              // What the gate and `AgentReport.incompleteReasons` read (#652), but a sample, which is a series of its own
+              complete: !report.interrupted && report.pendingKeys.isEmpty && report.shard == nil && report.unexaminedFacts.isEmpty)
     }
 
     /// The arguments that make mutants, without `--root` and `--config` and their values: those name places, which

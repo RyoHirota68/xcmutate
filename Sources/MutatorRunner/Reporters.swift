@@ -227,12 +227,10 @@ public struct AgentReport: Encodable {
         }
         if sampling != nil { reasons.append("sampled") }
         if shard != nil { reasons.append("shard") }
-        // The same conditions as `RunReport.unexamined`, which makes a gate end with exit code 7
-        if report.unevaluatedCount > 0 { reasons.append("unevaluated") }
-        if report.collateralCount > 0 { reasons.append("collateral") }
-        if !report.skippedFiles.isEmpty { reasons.append("skippedFiles") }
-        if report.warnings.contains(where: { $0.kind == "unknownKey" }) { reasons.append("unknownKeys") }
-        if report.checksNotRepeated?.isEmpty == false { reasons.append("checkNotRepeated") }
+        // What `RunReport.unexamined` lists, which makes a gate end with exit code 7, in the order the reasons have
+        // always had (what the time limit left out is `timeLimit` above)
+        let unexamined = Set(report.unexaminedFacts.compactMap(\.agentReason))
+        reasons += ["unevaluated", "collateral", "skippedFiles", "unknownKeys", "checkNotRepeated"].filter(unexamined.contains)
         // --retry-unresolved: the conditions of its exit code 7
         reasons += RetryUnresolved.incompleteness(report).map(\.reason)
         complete = reasons.isEmpty

@@ -951,30 +951,73 @@ public struct RunReport: Codable, Sendable {
     public var collateralCount: Int { results.filter { $0.status == .compileError && $0.collateral == true }.count }
 
     /// What was asked for and could not be examined, one line per kind; empty if everything was. A gate does not pass
-    /// while this is not empty (exit status 7): the run says nothing about these.
-    public var unexamined: [String] {
-        var lines: [String] = []
-        if unevaluatedCount > 0 { lines.append("\(unevaluatedCount) mutants could not be evaluated (RunnerError / NotActivated)") }
+    /// while this is not empty (exit status 7): the run says nothing about these. The texts of [unexaminedFacts].
+    public var unexamined: [String] { unexaminedFacts.map(\.message) }
+
+    /// What was asked for and could not be examined, as typed facts, in the order of [unexamined]: the one list that
+    /// the gate, the agent report, SARIF and the score history read, each with its own policy on top (#652).
+    var unexaminedFacts: [Unexamined] {
+        var facts: [Unexamined] = []
+        if unevaluatedCount > 0 { facts.append(.unevaluated(unevaluatedCount)) }
         if collateralCount > 0 {
             let declarations = Set(results.filter { $0.status == .compileError && $0.collateral == true }.map { "\($0.mutant.file): \($0.mutant.enclosingDecl)" }).sorted()
-            lines.append("\(collateralCount) mutants were removed with their whole declaration or line because the instrumented code does not compile there (\(declarations.prefix(3).joined(separator: "; "))\(declarations.count > 3 ? "; …" : ""))")
+            facts.append(.collateral(collateralCount, declarations: declarations))
         }
-        if !skippedFiles.isEmpty {
-            let files = skippedFiles.sorted { $0.key < $1.key }.map { "\($0.key) (\($0.value))" }
-            lines.append("\(skippedFiles.count) files could not be mutated: \(files.prefix(5).joined(separator: ", "))\(files.count > 5 ? ", …" : "")")
-        }
-        if timeLimitReached == true, !pendingKeys.isEmpty { lines.append("\(pendingKeys.count) mutants were not run before the time limit (--time-limit)") }
+        if !skippedFiles.isEmpty { facts.append(.skippedFiles(skippedFiles.sorted { $0.key < $1.key }.map { "\($0.key) (\($0.value))" })) }
+        if timeLimitReached == true, !pendingKeys.isEmpty { facts.append(.notRunBeforeTimeLimit(pendingKeys.count)) }
         // Every mutant has a result, but the check that would have said whether state left by earlier runs affected them
         // was not completed: the results are not yet those of a whole run (#474)
-        if timeLimitReached == true, pendingKeys.isEmpty, let stoppedCheck {
-            lines.append("the check for state left by earlier runs (\(stoppedCheck == RunEnd.Phase.finalBaseline.rawValue ? "the final baseline" : "settling the destinations")) was not completed before the time limit (--time-limit)")
-        }
-        if let checksNotRepeated, !checksNotRepeated.isEmpty {
-            lines.append("the check for state left by earlier runs on \(checksNotRepeated.joined(separator: ", ")) was stopped in the run that --resume continued and cannot be repeated; run again without --resume")
-        }
+        if timeLimitReached == true, pendingKeys.isEmpty, let stoppedCheck { facts.append(.checkStoppedByTimeLimit(stoppedCheck)) }
+        if let checksNotRepeated, !checksNotRepeated.isEmpty { facts.append(.checksNotRepeated(checksNotRepeated)) }
         let unknownKeys = warnings.filter { $0.kind == "unknownKey" }.count
-        if unknownKeys > 0 { lines.append("\(unknownKeys) keys given with --only name no mutant") }
-        return lines
+        if unknownKeys > 0 { facts.append(.unknownKeys(unknownKeys)) }
+        return facts
+    }
+
+    /// One kind of thing that a run was asked to examine and could not ([unexaminedFacts]).
+    enum Unexamined: Equatable, Sendable {
+        /// Mutants without a verdict (RunnerError, NotActivated).
+        case unevaluated(Int)
+        /// Mutants removed with their whole declaration or line, and those declarations.
+        case collateral(Int, declarations: [String])
+        /// Files that could not be mutated, each with why.
+        case skippedFiles([String])
+        /// Mutants not run before `--time-limit`.
+        case notRunBeforeTimeLimit(Int)
+        /// The check for state left by earlier runs that `--time-limit` stopped (its phase).
+        case checkStoppedByTimeLimit(String)
+        /// The places whose check for state left by earlier runs was stopped in the run that `--resume` continued (#491).
+        case checksNotRepeated([String])
+        /// Keys given with `--only` that name no mutant.
+        case unknownKeys(Int)
+
+        var message: String {
+            switch self {
+            case let .unevaluated(count): return "\(count) mutants could not be evaluated (RunnerError / NotActivated)"
+            case let .collateral(count, declarations):
+                return "\(count) mutants were removed with their whole declaration or line because the instrumented code does not compile there (\(declarations.prefix(3).joined(separator: "; "))\(declarations.count > 3 ? "; …" : ""))"
+            case let .skippedFiles(files): return "\(files.count) files could not be mutated: \(files.prefix(5).joined(separator: ", "))\(files.count > 5 ? ", …" : "")"
+            case let .notRunBeforeTimeLimit(count): return "\(count) mutants were not run before the time limit (--time-limit)"
+            case let .checkStoppedByTimeLimit(phase):
+                return "the check for state left by earlier runs (\(phase == RunEnd.Phase.finalBaseline.rawValue ? "the final baseline" : "settling the destinations")) was not completed before the time limit (--time-limit)"
+            case let .checksNotRepeated(places):
+                return "the check for state left by earlier runs on \(places.joined(separator: ", ")) was stopped in the run that --resume continued and cannot be repeated; run again without --resume"
+            case let .unknownKeys(count): return "\(count) keys given with --only name no mutant"
+            }
+        }
+
+        /// Its name in the agent report's `incompleteReasons`; nil for what the time limit left out, which the agent
+        /// report names `timeLimit` from the run's end.
+        var agentReason: String? {
+            switch self {
+            case .unevaluated: return "unevaluated"
+            case .collateral: return "collateral"
+            case .skippedFiles: return "skippedFiles"
+            case .notRunBeforeTimeLimit, .checkStoppedByTimeLimit: return nil
+            case .checksNotRepeated: return "checkNotRepeated"
+            case .unknownKeys: return "unknownKeys"
+            }
+        }
     }
 }
 
