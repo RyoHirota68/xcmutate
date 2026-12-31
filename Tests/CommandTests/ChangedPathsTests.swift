@@ -6,18 +6,27 @@ import Testing
 /// The changed files of `test-scope` and `--select-tests impact` when `--root` is a package below the top level of the
 /// repository (#657): relative to the root, limited to it, and read from it at the merge base.
 @Suite struct ChangedPathsTests {
+    /// What changed outside the package.
+    enum Outside {
+        case nothing
+        /// The top level's test at the same path as an unchanged package test, and a source of the sibling.
+        case code
+        /// The sibling's README, which no test sees.
+        case readme
+    }
+
     /// A repository with the package `Packages/Shop` and, at the top level, test files at the same paths as the
     /// package's, and the directory `Sibling`. After the base commit: a committed, a staged and an unstaged change of
     /// the package's sources (the unstaged one in a file whose name holds a tab), a new untracked source, a package
-    /// test edited (it no longer declares one of its suites), one removed and one added; and changes of the top
-    /// level's test at the same path as an unchanged package test, and of the sibling.
+    /// test edited (it no longer declares one of its suites), one removed and one added; and outside the package, what
+    /// `outside` says.
     final class Repository {
         let top: URL
         private(set) var base = ""
         var package: URL { top.appendingPathComponent("Packages/Shop") }
         static let tabbed = "Sources/Shop/Ta\tx.swift"
 
-        init() throws {
+        init(outside: Outside = .nothing) throws {
             top = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-tests-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: top, withIntermediateDirectories: true)
             try git("init", "-q")
@@ -33,6 +42,7 @@ import Testing
             try write("import XCTest\nfinal class TopPriceTests: XCTestCase { func testA() {} }\n", "Tests/ShopTests/PriceTests.swift")
             try write("import XCTest\nfinal class TopAddedTests: XCTestCase { func testA() {} }\n", "Tests/ShopTests/AddedTests.swift")
             try write("let library = 1\n", "Sibling/Sources/Library.swift")
+            try write("# Sibling\n", "Sibling/README.md")
             try git("add", ".")
             try git("commit", "-qm", "base")
             base = try GitDiff.git(["-C", top.path, "rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -46,8 +56,14 @@ import Testing
             try write("import XCTest\nfinal class CartTests: XCTestCase { func testA() {}; func testC() {} }\n", "Packages/Shop/Tests/ShopTests/CartTests.swift")
             try git("rm", "-q", "Packages/Shop/Tests/ShopTests/GoneTests.swift")
             try write("import XCTest\nfinal class AddedTests: XCTestCase { func testA() {} }\n", "Packages/Shop/Tests/ShopTests/AddedTests.swift")
-            try write("import XCTest\nfinal class TopPriceTests: XCTestCase { func testA() {}; func testB() {} }\n", "Tests/ShopTests/PriceTests.swift")
-            try write("let library = 2\n", "Sibling/Sources/Library.swift")
+            switch outside {
+            case .nothing: break
+            case .code:
+                try write("import XCTest\nfinal class TopPriceTests: XCTestCase { func testA() {}; func testB() {} }\n", "Tests/ShopTests/PriceTests.swift")
+                try write("let library = 2\n", "Sibling/Sources/Library.swift")
+            case .readme:
+                try write("# Sibling, edited\n", "Sibling/README.md")
+            }
         }
 
         func git(_ arguments: String...) throws {
@@ -71,12 +87,14 @@ import Testing
 
     @Test(arguments: ["true", "false"])
     func theRunnerListsThePackagesChangesRelativeToIt(relative: String) throws {
-        let repository = try Repository()
+        let repository = try Repository(outside: .readme)
         defer { repository.remove() }
         try repository.git("config", "diff.relative", relative)
 
-        let listed = try ChangedPaths.list(since: repository.base, through: "HEAD", root: repository.package.path, interruptedBy: nil).get()
-        #expect(listed == Self.packageChanges)
+        // The sibling's README does not count
+        let listed = try ChangedPaths.list(since: repository.base, through: "HEAD", root: repository.package.path, interruptedBy: nil).get().inside
+        #expect(try ChangedPaths.list(since: repository.base, through: "HEAD", root: repository.package.path, interruptedBy: nil).get()
+                == .init(inside: Self.packageChanges, outside: []))
 
         // The map of a run with --root at the package: its paths are relative to the package
         let map = ImpactMap(tool: "0", commit: repository.base, dirty: false,
@@ -92,16 +110,37 @@ import Testing
         #expect(reasons.count == 1 && reasons[0].hasPrefix("Sources/Shop/New.swift is not in the map"), "\(reasons)")
         // Without it, the suites that the map records for the changed sources and those of the changed tests
         try FileManager.default.removeItem(at: repository.package.appendingPathComponent("Sources/Shop/New.swift"))
-        let again = try ChangedPaths.list(since: repository.base, through: "HEAD", root: repository.package.path, interruptedBy: nil).get()
+        let again = try ChangedPaths.list(since: repository.base, through: "HEAD", root: repository.package.path, interruptedBy: nil).get().inside
         #expect(again == Self.packageChanges.filter { $0 != "Sources/Shop/New.swift" })
         #expect(map.selection(changed: again, source: source, testTargets: ["ShopTests"])
                 == .suites(["ShopTests/AddedTests", "ShopTests/CartTests", "ShopTests/PriceTests"], newSuites: []))
     }
 
-    @Test func theRunnerListsEveryChangeAtTheTopLevel() throws {
-        let repository = try Repository()
+    /// A change outside the package is never read as one of the package, and is named apart, so that the selection
+    /// falls back to all tests: the map knows nothing of it.
+    @Test(arguments: ["true", "false"])
+    func changesOutsideThePackageAreNamedApart(relative: String) throws {
+        let repository = try Repository(outside: .code)
         defer { repository.remove() }
-        let listed = try ChangedPaths.list(since: repository.base, through: "HEAD", root: repository.top.path, interruptedBy: nil).get()
+        try repository.git("config", "diff.relative", relative)
+        try repository.write("let draft = 1\n", "Sibling/Sources/Draft.swift")   // untracked, outside
+        let listed = try ChangedPaths.list(since: repository.base, through: "HEAD", root: repository.package.path, interruptedBy: nil).get()
+        #expect(listed == .init(inside: Self.packageChanges,
+                                outside: ["Sibling/Sources/Draft.swift", "Sibling/Sources/Library.swift", "Tests/ShopTests/PriceTests.swift"]))
+        let reason = ChangedPaths.outsideReason(listed.outside, since: repository.base)
+        #expect(reason.contains("Sibling/Sources/Library.swift") && reason.contains("Tests/ShopTests/PriceTests.swift"))
+        let impact = ChangedPaths.forImpact(since: repository.base, root: repository.package.path, interruptedBy: nil)
+        #expect(impact.files == Self.packageChanges && impact.problem == reason)
+        #expect(ChangedPaths.forImpact(since: repository.base, root: repository.top.path, interruptedBy: nil).problem == nil)
+        #expect(ChangedPaths.outsideReason((1...7).map { "f\($0)" }, since: "abc").contains("f5 and 2 more"))
+    }
+
+    @Test func theRunnerListsEveryChangeAtTheTopLevel() throws {
+        let repository = try Repository(outside: .code)
+        defer { repository.remove() }
+        let listing = try ChangedPaths.list(since: repository.base, through: "HEAD", root: repository.top.path, interruptedBy: nil).get()
+        #expect(listing.outside == [])
+        let listed = listing.inside
         #expect(listed == (Self.packageChanges.map { "Packages/Shop/" + $0 } + ["Sibling/Sources/Library.swift", "Tests/ShopTests/PriceTests.swift"]).sorted())
         let map = ImpactMap(tool: "0", commit: repository.base, dirty: false, suites: ["ShopTests/CartTests"],
                             files: ["Packages/Shop/Sources/Shop/Cart.swift": ["ShopTests/CartTests"]])
@@ -118,11 +157,13 @@ import Testing
             return
         }
         #expect(failure.said.contains("no-such-commit"), "\(failure.said)")
+        let impact = ChangedPaths.forImpact(since: "no-such-commit", root: repository.package.path, interruptedBy: nil)
+        #expect(impact.files.isEmpty && impact.problem?.hasPrefix("git could not list the files changed since no-such-co (git said: ") == true, "\(impact)")
     }
 
     @Test(arguments: ["true", "false"])
     func testScopeTakesThePackagesTestsAndSourcesOnly(relative: String) throws {
-        let repository = try Repository()
+        let repository = try Repository(outside: .readme)
         defer { repository.remove() }
         try repository.git("config", "diff.relative", relative)
         let map = ImpactMap(tool: "0", commit: repository.base, dirty: false,
@@ -155,8 +196,27 @@ import Testing
         #expect(!text.contains("Sibling") && !text.contains("TopPriceTests") && !text.contains("TopCartTests"))
     }
 
+    @Test func testScopeFallsBackForAChangeOutsideThePackage() throws {
+        let repository = try Repository(outside: .code)
+        defer { repository.remove() }
+        let map = ImpactMap(tool: "0", commit: repository.base, dirty: false,
+                            suites: ["ShopTests/AddedTests", "ShopTests/CartTests", "ShopTests/PriceTests"],
+                            files: ["Sources/Shop/Cart.swift": ["ShopTests/CartTests"]])
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-map-\(UUID().uuidString).json")
+        try JSONEncoder().encode(map).write(to: outside)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let command = try TestScopeCommand.parse(["--root", repository.package.path, "--since", repository.base, "--impact-map", outside.path, "--format", "json"])
+        let plan = try command.scope(cwd: repository.top).output.plan
+        // The top level's test at the same path is not a test of the package
+        #expect(plan.testFiles.map(\.path) == ["Tests/ShopTests/AddedTests.swift", "Tests/ShopTests/CartTests.swift", "Tests/ShopTests/GoneTests.swift"])
+        #expect(plan.tests == ["ShopTests/AddedTests", "ShopTests/CartTests"])
+        #expect(plan.basis == .fallback)
+        #expect(plan.fallbackReasons.contains { $0.hasPrefix("files outside the root changed") && $0.contains("Sibling/Sources/Library.swift") }, "\(plan.fallbackReasons)")
+        #expect(plan.files == ["Sources/Shop/Cart.swift", "Sources/Shop/New.swift", "Sources/Shop/Other.swift", "Sources/Shop/Price.swift", Repository.tabbed])
+    }
+
     @Test func testScopeAtTheTopLevelSeesEveryChange() throws {
-        let repository = try Repository()
+        let repository = try Repository(outside: .code)
         defer { repository.remove() }
         let outside = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-map-\(UUID().uuidString).json")
         let map = ImpactMap(tool: "0", commit: repository.base, dirty: false, suites: ["ShopTests/CartTests"],

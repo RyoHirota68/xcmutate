@@ -945,13 +945,8 @@ public final class RunSession {
         guard let ancestor = try? Subprocess.capture(["git", "-C", root, "merge-base", "--is-ancestor", map.commit, "HEAD"], timeout: 60, interruptedBy: stop), ancestor.status == 0 else {
             return (nil, map.commit, [], [], ["the map's commit \(map.commit.prefix(10)) is not an ancestor of HEAD in this clone (fetch the history, or make a new map)"], digest)
         }
-        // Committed since the map, staged and unstaged, and untracked; below the root and relative to it, as the map's paths
-        let files: [String]
-        switch ChangedPaths.list(since: map.commit, through: "HEAD", root: root, interruptedBy: stop) {
-        case let .success(listed): files = listed
-        case let .failure(failure):
-            return (nil, map.commit, [], [], ["git could not list the files changed since \(map.commit.prefix(10))" + (failure.said.isEmpty ? "" : " (git said: \(failure.said))")], digest)
-        }
+        let (files, problem) = ChangedPaths.forImpact(since: map.commit, root: root, interruptedBy: stop)
+        if let problem { return (nil, map.commit, files, [], [problem], digest) }
         let targets = TestSelector.testTargets(xctestrun: xctestrun).filter { !$0.isUITest }.map(\.name)
         switch map.selection(changed: files, source: { try? String(contentsOf: self.config.root.appendingPathComponent($0), encoding: .utf8) }, testTargets: targets) {
         case let .suites(suites, newSuites):

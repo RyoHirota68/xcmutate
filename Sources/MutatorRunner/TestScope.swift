@@ -133,7 +133,8 @@ public enum TestScope {
     ///   - changedSinceMap: production files changed since the map's commit (their entries may be out of date).
     ///   - allFiles: every production file that a run of whole files would mutate: the bound of the fallback.
     public static func plan(changedTests: [TestFile], changedProduction: [String], explicitTests: [String],
-                            map: ImpactMap?, mapProblem: String?, changedSinceMap: [String], allFiles: [String]) -> Plan {
+                            map: ImpactMap?, mapProblem: String?, changedSinceMap: [String], allFiles: [String],
+                            changedOutside: [String] = []) -> Plan {
         let found = Array(Set(changedTests.flatMap(identifiers))).sorted()
         let tests = explicitTests.isEmpty ? found : Array(Set(explicitTests)).sorted()
         var fallback: [String] = []
@@ -149,6 +150,9 @@ public enum TestScope {
             if file.helper { fallback.append("\(file.path) declares no tests: any test of \(file.target ?? "its target") may use it, so the whole target runs") }
         }
         if let mapProblem { fallback.append(mapProblem) }
+        // Files outside the root that changed (`ChangedPaths.outsideReason`): neither the map nor the changed tests
+        // say what they change for the tests of the root
+        fallback += changedOutside
         if tests.isEmpty { fallback.append("no test was found in the changed files: run would use all tests") }
 
         var chosen: Set<String> = []

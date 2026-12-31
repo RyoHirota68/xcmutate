@@ -106,6 +106,15 @@ struct TestScopeCommand: ParsableCommand {
             }
             return ChangedPaths.decode(outputs)
         }
+        // And those outside the root over the same range (from the top level), which make the plan fall back
+        var changedOutside: [String] = []
+        func noteOutside(since commit: String) throws {
+            let outputs = try [ChangedPaths.outsideTrackedArguments(from: commit, to: nil), ChangedPaths.outsideUntrackedArguments].map {
+                Data(try GitDiff.git($0, cwd: top).utf8)
+            }
+            let outside = ChangedPaths.thatCount(outside: ChangedPaths.decode(outputs))
+            if !outside.isEmpty { changedOutside.append(ChangedPaths.outsideReason(outside, since: commit)) }
+        }
 
         var changedTests: [TestScope.TestFile] = []
         var changedProduction: [String] = []
@@ -116,6 +125,7 @@ struct TestScopeCommand: ParsableCommand {
             }
             let found = (try? GitDiff.git(["merge-base", since, "HEAD"], cwd: top).trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? since
             base = found
+            try noteOutside(since: found)
             for path in try changed(since: found) where path.hasSuffix(".swift") {
                 if let packagePrefix, !path.hasPrefix(packagePrefix) { continue }
                 if TestScope.isTestPath(path) {
@@ -141,6 +151,7 @@ struct TestScopeCommand: ParsableCommand {
                 } else {
                     map = decoded
                     changedSinceMap = try changed(since: decoded.commit).filter { $0.hasSuffix(".swift") && !TestScope.isTestPath($0) }
+                    if decoded.commit != base { try noteOutside(since: decoded.commit) }
                     if decoded.dirty { mapNotes.append("the map was written from a working tree with uncommitted changes") }
                     if decoded.wholeFiles == false {
                         mapNotes.append("the map's run did not mutate whole files (--since, --only, --max-mutants or --shard): it records a suite's reach only through the lines that had mutants")
@@ -154,7 +165,8 @@ struct TestScopeCommand: ParsableCommand {
         }
 
         var plan = TestScope.plan(changedTests: changedTests, changedProduction: changedProduction, explicitTests: tests,
-                                  map: map, mapProblem: mapProblem, changedSinceMap: changedSinceMap, allFiles: allFiles)
+                                  map: map, mapProblem: mapProblem, changedSinceMap: changedSinceMap, allFiles: allFiles,
+                                  changedOutside: changedOutside)
         plan.omissions += mapNotes
         return (Output(base: base, plan: plan), rootURL)
     }

@@ -23,6 +23,27 @@ public enum ChangedPaths {
     /// The arguments of `git` (run in the root) for the files below the root that git does not track and does not ignore.
     public static let untrackedArguments = options + ["ls-files", "-z", "--others", "--exclude-standard", "--", "."]
 
+    /// The arguments of `git` (run in the root) for the tracked files outside the root that changed over the same
+    /// range as `trackedArguments`, as paths from the top level. Nothing when the root is the top level.
+    public static func outsideTrackedArguments(from: String, to: String?) -> [String] {
+        options + ["diff", "--name-only", "-z", "--no-renames", "--no-relative", from] + (to.map { [$0] } ?? []) + ["--", ":/", ":(exclude)."]
+    }
+
+    /// The arguments of `git` (run in the root) for the untracked files outside the root, as paths from the top level.
+    public static let outsideUntrackedArguments = options + ["ls-files", "-z", "--others", "--exclude-standard", "--full-name", "--", ":/", ":(exclude)."]
+
+    /// The files outside the root that can change what the tests of the root see: all but documentation and
+    /// `.github/` (`ImpactMap.outsideTheBuild`). A package that the root depends on, or settings above it, are among them.
+    public static func thatCount(outside paths: [String]) -> [String] {
+        paths.filter { !ImpactMap.outsideTheBuild($0) }
+    }
+
+    /// Why a selection from the map cannot be trusted when files outside the root changed.
+    public static func outsideReason(_ paths: [String], since commit: String) -> String {
+        let named = paths.prefix(5).joined(separator: ", ") + (paths.count > 5 ? " and \(paths.count - 5) more" : "")
+        return "files outside the root changed since \(commit.prefix(10)) (\(named)): a package that the root depends on, or settings above it, can change what any test reaches, and the map records files of the root only"
+    }
+
     /// The paths of the outputs of the commands above, without duplicates, sorted.
     public static func decode(_ outputs: [Data]) -> [String] {
         var paths: Set<String> = []
@@ -45,25 +66,46 @@ public enum ChangedPaths {
         ":(literal)" + path
     }
 
-    /// The files changed since `commit` in the working tree below `root` (tracked or new), or git's message when a
-    /// listing fails. Runs inside a run: `stop` interrupts it.
-    static func list(since commit: String, through end: String? = nil, root: String, interruptedBy stop: RunStop?) -> Result<[String], ListingFailure> {
-        var listings: [[String]] = []
-        if let end {
-            listings = [trackedArguments(from: commit, to: end), trackedArguments(from: end, to: nil)]
-        } else {
-            listings = [trackedArguments(from: commit, to: nil)]
-        }
-        listings.append(untrackedArguments)
-        var outputs: [Data] = []
-        for arguments in listings {
-            guard let result = try? Subprocess.captureSeparately(["git", "-C", root] + arguments, timeout: 120, interruptedBy: stop) else {
-                return .failure(ListingFailure(said: ""))
+    /// The files changed since `commit` (and through `end`, then to the working tree) below `root`, relative to it,
+    /// and those outside it that count (`thatCount`), from the top level; or git's message when a listing fails.
+    /// Runs inside a run: `stop` interrupts it.
+    static func list(since commit: String, through end: String? = nil, root: String, interruptedBy stop: RunStop?) -> Result<Listing, ListingFailure> {
+        let ranges: [(String, String?)] = end.map { [(commit, $0), ($0, nil)] } ?? [(commit, nil)]
+        func run(_ listings: [[String]]) -> Result<[String], ListingFailure> {
+            var outputs: [Data] = []
+            for arguments in listings {
+                guard let result = try? Subprocess.captureSeparately(["git", "-C", root] + arguments, timeout: 120, interruptedBy: stop) else {
+                    return .failure(ListingFailure(said: ""))
+                }
+                guard result.status == 0 else { return .failure(ListingFailure(said: result.errors.trimmingCharacters(in: .whitespacesAndNewlines))) }
+                outputs.append(result.output)
             }
-            guard result.status == 0 else { return .failure(ListingFailure(said: result.errors.trimmingCharacters(in: .whitespacesAndNewlines))) }
-            outputs.append(result.output)
+            return .success(decode(outputs))
         }
-        return .success(decode(outputs))
+        return run(ranges.map { trackedArguments(from: $0.0, to: $0.1) } + [untrackedArguments]).flatMap { inside in
+            run(ranges.map { outsideTrackedArguments(from: $0.0, to: $0.1) } + [outsideUntrackedArguments]).map {
+                Listing(inside: inside, outside: thatCount(outside: $0))
+            }
+        }
+    }
+
+    /// `--select-tests impact`: the files below the root changed since the map's commit (committed since, staged,
+    /// unstaged, untracked), relative to the root as the map's paths are, and why the map cannot choose the suites:
+    /// git could not list the files, or files outside the root changed, of which the map knows nothing.
+    static func forImpact(since commit: String, root: String, interruptedBy stop: RunStop?) -> (files: [String], problem: String?) {
+        switch list(since: commit, through: "HEAD", root: root, interruptedBy: stop) {
+        case let .success(listed):
+            return (listed.inside, listed.outside.isEmpty ? nil : outsideReason(listed.outside, since: commit))
+        case let .failure(failure):
+            return ([], "git could not list the files changed since \(commit.prefix(10))" + (failure.said.isEmpty ? "" : " (git said: \(failure.said))"))
+        }
+    }
+
+    struct Listing: Equatable {
+        /// Relative to the root.
+        var inside: [String]
+        /// From the top level, without documentation (`thatCount`).
+        var outside: [String]
     }
 
     struct ListingFailure: Error {
