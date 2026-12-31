@@ -1,0 +1,293 @@
+import Foundation
+@testable import MutatorCore
+@testable import MutatorRunner
+import Testing
+
+/// `--runner swiftpm`: a Swift Testing failure whose message holds a NUL character (#621). Swift Testing ends its result
+/// file at the NUL, and its console loses the rest of that line with its newline. The texts are those that
+/// `swift test --parallel --xunit-output out.xml` wrote for a package with tests like these (paths shortened):
+///
+/// ```swift
+/// @Test func aFails() { #expect(escape("x") == "y") }
+/// @Test func escapesNUL() { let out = escape("a\u{0}b"); #expect(out == "WRONG", "output was: \(out)") }
+/// @Test func plain1() { #expect(escape("abc1") == "abc1") }
+/// @Test(.disabled("off")) func skippedOne() {}
+/// @Test(arguments: [1, 2]) func param(x: Int) { #expect(x == 1) }
+/// @Suite struct S { @Test func t() { #expect(1 == 1) }
+///   @Test func nulToo() { #expect(escape("c\u{0}d") == "z", "out: \(escape("c\u{0}d"))") } }
+/// @Suite struct T { @Test func t() { #expect(1 == 2) } }
+/// ```
+@Suite("--runner swiftpm: a Swift Testing result file cut at a NUL")
+struct SwiftTestingIncompleteFileTests {
+    /// macOS (Xcode 27.2): the file ends at the NUL in the message of `S.nulToo()`.
+    static let macFile = #"""
+    <?xml version="1.0" encoding="UTF-8"?>
+    <testsuites>
+      <testsuite name="TestResults" errors="0" tests="7" failures="5" skipped="1" time="0.000782875">
+        <testcase classname="EscTests.T" name="t()" time="0.000380167" >
+          <failure message="Expectation failed: 1 == 2 (error)" />
+        </testcase>
+        <testcase classname="EscTests" name="plain1()" time="0.000194792" />
+        <testcase classname="EscTests" name="param(x:)" time="0.000431958" >
+          <failure message="Expectation failed: x == 1 (error)" />
+        </testcase>
+        <testcase classname="EscTests" name="skippedOne()" >
+          <skipped>off</skipped>
+        </testcase>
+        <testcase classname="EscTests.S" name="t()" time="0.000111" />
+        <testcase classname="EscTests.S" name="nulToo()" time="0.000475041" >
+          <failure message="Expectation failed: escape(&quot;c\u{0}d&quot;) == &quot;z&quot; (error): out: c
+    """#
+
+    static let macLog = #"""
+    ◇ Test run started.
+    ↳ Testing Library Version: 2403
+    ◇ Suite T started.
+    ◇ Suite S started.
+    ◇ Test plain1() started.
+    ◇ Test param(x:) started.
+    ➜ Test skippedOne() skipped: "off"
+    ◇ Test nulToo() started.
+    ◇ Test escapesNUL() started.
+    ◇ Test t() started.
+    ◇ Test t() started.
+    ◇ Test case passing 1 argument x → 2 to param(x:) started.
+    ◇ Test case passing 1 argument x → 1 to param(x:) started.
+    ◇ Test aFails() started.
+    ✔ Test t() passed after 0.001 seconds.
+    ✔ Test plain1() passed after 0.001 seconds.
+    ✘ Test t() recorded an issue at EscTests.swift:10:36: Expectation failed: 1 == 2
+    ↳ 1 == 2 → false
+    ✘ Test escapesNUL() recorded an issue at EscTests.swift:4:56: Expectation failed: out == "WRONG"
+    ↳ output was: a✘ Test param(x:) recorded an issue with 1 argument x → 2 at EscTests.swift:7:47: Expectation failed: x == 1
+    ↳ x == 1 → false
+    ↳   x → 2
+    ✘ Test aFails() recorded an issue at EscTests.swift:3:23: Expectation failed: escape("x") == "y"
+    ↳ escape("x") == "y" → false
+    ↳   escape("x") → "x"
+    ✘ Test t() failed after 0.001 seconds with 1 issue.
+    ✘ Test aFails() failed after 0.001 seconds with 1 issue.
+    ✘ Test nulToo() recorded an issue at EscTests.swift:9:25: Expectation failed: escape("c\u{0}d") == "z"
+    ↳ out: c✘ Test param(x:) with 2 test cases failed after 0.001 seconds with 1 issue.
+    ✘ Suite T failed after 0.001 seconds with 1 issue.
+    ✘ Test escapesNUL() failed after 0.001 seconds with 1 issue.
+    ✘ Test nulToo() failed after 0.001 seconds with 1 issue.
+    ✘ Suite S failed after 0.001 seconds with 1 issue.
+    ✘ Test run with 8 tests in 2 suites failed after 0.001 seconds with 5 issues.
+    Note: Some test targets reported failures:
+      - EscTests (Swift Testing)
+    """#
+
+    /// The Swift Testing tests that the run without mutants listed (`SwiftPMResults.testsOfCompleteFile`).
+    static let macKnown: [String: Set<String>] = ["EscTests": [
+        "EscTests.aFails()", "EscTests.escapesNUL()", "EscTests.plain1()", "EscTests.skippedOne()", "EscTests.param(x:)",
+        "EscTests.S/t()", "EscTests.S/nulToo()", "EscTests.T/t()",
+    ]]
+
+    /// Linux (`swift:6.4`), with a second target: SwiftPM merges the file of each target, and the one that was cut
+    /// keeps its header and the cases before the cut (the cut one as `<failure/>`).
+    static let linuxFile = #"""
+    <?xml version="1.0" encoding="utf-8" standalone="no"?>
+    <testsuites>
+      <testsuite name="TestResults" errors="0" tests="2" failures="1" skipped="0" time="0.000883261">
+        <testcase classname="OtherTests" name="otherFail()" time="0.000664761">
+          <failure message="Expectation failed: escape(&quot;o&quot;) == &quot;p&quot; (error)"/>
+        </testcase>
+        <testcase classname="OtherTests" name="otherPass()" time="0.00032219"/>
+      </testsuite>
+      <testsuite name="TestResults" errors="0" tests="5" failures="3" skipped="1" time="0.000972023">
+        <testcase classname="EscTests" name="plain1()" time="0.000229967"/>
+        <testcase classname="EscTests.S" name="nulToo()" time="0.000539654">
+          <failure/>
+        </testcase>
+      </testsuite>
+    </testsuites>
+
+    """#
+
+    static let linuxLog = #"""
+    Entity: line 6: parser error : Couldn't find end of Start Tag failure line 6
+    ◇ Test run started.
+    ◇ Test otherFail() started.
+    ◇ Test otherPass() started.
+    ✔ Test otherPass() passed after 0.001 seconds.
+    ✘ Test otherFail() recorded an issue at OtherTests.swift:4:26: Expectation failed: escape("o") == "p"
+    ✘ Test otherFail() failed after 0.001 seconds with 1 issue.
+    ✘ Test run with 2 tests in 0 suites failed after 0.001 seconds with 1 issue.
+    ◇ Test run started.
+    ◇ Suite S started.
+    ◇ Test escapesNUL() started.
+    ◇ Test aFails() started.
+    ➜ Test skippedOne() skipped: "off"
+    ◇ Test plain1() started.
+    ◇ Test t() started.
+    ◇ Test nulToo() started.
+    ✔ Test t() passed after 0.001 seconds.
+    ✔ Test plain1() passed after 0.001 seconds.
+    ✘ Test aFails() recorded an issue at EscTests.swift:3:23: Expectation failed: escape("x") == "y"
+    ✘ Test escapesNUL() recorded an issue at EscTests.swift:4:56: Expectation failed: out == "WRONG"
+    ↳ output was: a✘ Test nulToo() recorded an issue at EscTests.swift:8:25: Expectation failed: escape("c\u{0}d") == "z"
+    ↳ out: c✘ Test aFails() failed after 0.001 seconds with 1 issue.
+    ✘ Test escapesNUL() failed after 0.001 seconds with 1 issue.
+    ✘ Test nulToo() failed after 0.001 seconds with 1 issue.
+    ✘ Suite S failed after 0.001 seconds with 1 issue.
+    ✘ Test run with 6 tests in 1 suite failed after 0.001 seconds with 3 issues.
+    """#
+
+    static let linuxKnown: [String: Set<String>] = [
+        "EscTests": ["EscTests.aFails()", "EscTests.escapesNUL()", "EscTests.plain1()", "EscTests.skippedOne()", "EscTests.S/t()", "EscTests.S/nulToo()"],
+        "OtherTests": ["OtherTests.otherPass()", "OtherTests.otherFail()"],
+    ]
+
+    static func file(_ text: String) throws -> URL {
+        let dir = Scratch.unique("xcmutate-swift-testing-nul")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("tests-swift-testing.xml")
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    static func summary(_ file: String, _ log: String, known: [String: Set<String>]) throws -> TestSummary? {
+        SwiftPMResults.summary(xctest: [], crashedXCTests: [], testing: try Self.file(file), log: log, knownTests: known)
+    }
+
+    @Test func theFileOfMacOSIsIncompleteAndKnowsItsLastCaseOnly() {
+        let read = SwiftPMResults.readSwiftTesting(Data(Self.macFile.utf8))
+        #expect(read.incomplete)
+        #expect(read.cases.map(\.identifier) == ["T/t()", "EscTests/plain1()", "EscTests/param(x:)", "EscTests/skippedOne()", "S/t()"])
+        // Its `<failure` was not read: the test is known, its result is not
+        #expect(read.uncertain.map(\.identifier) == ["S/nulToo()"])
+        #expect(read.tests == 8)
+        #expect(read.skipped == 1)
+        #expect(read.issues == 5)
+    }
+
+    @Test func aRunOnMacOSIsRebuiltAndKilled() throws {
+        let summary = try #require(try Self.summary(Self.macFile, Self.macLog, known: Self.macKnown))
+        #expect(summary.totalTestCount == 8)
+        #expect(summary.skippedTests == 1)
+        #expect(summary.passedTests == 2)
+        #expect(summary.failedTests == 5)
+        #expect(Set(summary.failures.map(\.test)) == ["T/t()", "EscTests/param(x:)", "EscTests/aFails()", "EscTests/escapesNUL()", "S/nulToo()"])
+        // The message comes from the console
+        #expect(summary.failures.first { $0.test == "EscTests/aFails()" }?.message == #"Expectation failed: escape("x") == "y""#)
+        let judged = Judgement.classify(exitStatus: 1, timedOut: false, summary: summary, activated: true, timeout: 60, runnerErrorPattern: nil,
+                                        baseline: BaselineEvidence(testCount: 8, passedTests: 7, skippedTests: 1))
+        #expect(judged.status == .killed)
+        #expect(judged.killedBy == ["EscTests/aFails()", "EscTests/escapesNUL()", "EscTests/param(x:)", "S/nulToo()", "T/t()"])
+    }
+
+    @Test func aRunOnLinuxIsRebuiltAndKilled() throws {
+        let read = SwiftPMResults.readSwiftTesting(Data(Self.linuxFile.utf8))
+        // Closed, but the second `<testsuite>` holds 2 of its 6 cases; the cut one has its `<failure/>`
+        #expect(read.incomplete)
+        #expect(read.uncertain.isEmpty)
+        let summary = try #require(try Self.summary(Self.linuxFile, Self.linuxLog, known: Self.linuxKnown))
+        #expect(summary.totalTestCount == 8)
+        #expect(summary.skippedTests == 1)
+        #expect(summary.failedTests == 4)
+        #expect(Set(summary.failures.map(\.test)) == ["OtherTests/otherFail()", "EscTests/aFails()", "EscTests/escapesNUL()", "S/nulToo()"])
+        let judged = Judgement.classify(exitStatus: 1, timedOut: false, summary: summary, activated: true, timeout: 60, runnerErrorPattern: nil,
+                                        baseline: BaselineEvidence(testCount: 8, passedTests: 7, skippedTests: 1))
+        #expect(judged.status == .killed)
+        // The merged file is not taken for a complete one of a run without mutants
+        #expect(SwiftPMResults.testsOfCompleteFile(try Self.file(Self.linuxFile)).isEmpty)
+    }
+
+    static func reason(_ file: String, _ log: String, known: [String: Set<String>]) throws -> String? {
+        guard case .noEvidence(let why) = SwiftPMResults.swiftTesting(try Self.file(file), log: log, knownTests: known) else { return nil }
+        return why
+    }
+
+    @Test func aFailedTestThatCannotBeNamedGivesNoEvidence() throws {
+        // Without the tests of a run without mutants, aFails() is not in the file and matches nothing
+        #expect(try Self.reason(Self.macFile, Self.macLog, known: [:])?.contains("aFails() is not in it and matches no test by its name") == true)
+        #expect(try Self.summary(Self.macFile, Self.macLog, known: [:]) == nil)
+        // A name that two tests have
+        var two = Self.macKnown
+        two["EscTests", default: []].insert("EscTests.U/aFails()")
+        #expect(try Self.reason(Self.macFile, Self.macLog, known: two)?.contains("has a name that 2 tests have") == true)
+        // A display name without its function
+        let display = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after", with: #"✘ Test "A fails" failed after"#)
+        #expect(try Self.reason(Self.macFile, display, known: Self.macKnown)?.contains(#""A fails" is not in it"#) == true)
+        // ... and with it
+        let aka = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after", with: #"✘ Test "A fails" (aka 'aFails()') failed after"#)
+        #expect(try Self.reason(Self.macFile, aka, known: Self.macKnown) == nil)
+        // The only test of a name is a whole case that passed
+        let passed = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after", with: "✘ Test plain1() failed after")
+        #expect(try Self.reason(Self.macFile, passed, known: Self.macKnown)?.contains("plain1() is not in it and has its name only in tests that it holds as passed or skipped") == true)
+    }
+
+    @Test func countsThatDifferGiveNoEvidence() throws {
+        // A failed test whose record was lost: its issue is in the header and not in the records
+        let lost = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after 0.001 seconds with 1 issue.\n", with: "")
+        #expect(try Self.reason(Self.macFile, lost, known: Self.macKnown)?.contains("count 4 issues, its headers 5") == true)
+        // A process that did not end: no line that the run ended
+        let unended = Self.macLog.replacingOccurrences(of: "✘ Test run with 8 tests in 2 suites failed after 0.001 seconds with 5 issues.\n", with: "")
+        #expect(try Self.reason(Self.macFile, unended, known: Self.macKnown)?.contains("count 0 tests, its headers 8") == true)
+        // On Linux, a target whose process did not end
+        let target = Self.linuxLog.replacingOccurrences(of: "✘ Test run with 2 tests in 0 suites failed after 0.001 seconds with 1 issue.\n", with: "")
+        #expect(try Self.reason(Self.linuxFile, target, known: Self.linuxKnown)?.contains("count 6 tests, its headers 8") == true)
+        // A failed case of the file without a record
+        let noRecord = Self.macLog.replacingOccurrences(of: "↳ out: c✘ Test param(x:) with 2 test cases failed after 0.001 seconds with 1 issue.",
+                                                        with: "↳ out: c✘ Test aFails() failed after 0.001 seconds with 1 issue.")
+        #expect(try Self.reason(Self.macFile, noRecord, known: Self.macKnown)?.contains("param(x:) has no line that it failed") == true)
+    }
+
+    @Test func aCrashOfSwiftTestingKeepsTheFileAsItReads() throws {
+        let crashed = Self.macLog + "\nerror: Process '/tmp/x/swiftpm-testing-helper --test-bundle-path /tmp/x/EscPackageTests.xctest --testing-library swift-testing' exited with unexpected signal code 11"
+        guard case .asRead(let cases) = SwiftPMResults.swiftTesting(try Self.file(Self.macFile), log: crashed, knownTests: Self.macKnown) else {
+            Issue.record("not read as it is"); return
+        }
+        // As before: every case read so far, the last one as it reads
+        #expect(cases?.count == 6)
+    }
+
+    @Test func aCompleteFileReadsAsBefore() throws {
+        let complete = #"""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <testsuites>
+          <testsuite name="TestResults" errors="0" tests="4" failures="3" skipped="1" time="0.001">
+            <testcase classname="EscTests" name="twoIssues()" time="0.0003" >
+              <failure message="Expectation failed: 1 == 2 (error)" />
+              <failure message="Expectation failed: 3 == 4 (error)" />
+            </testcase>
+            <testcase classname="EscTests" name="plain1()" time="0.0001" />
+            <testcase classname="EscTests" name="skippedOne()" >
+              <skipped>off</skipped>
+            </testcase>
+            <testcase classname="EscTests" name="param(x:)" time="0.0003" >
+              <failure message="Expectation failed: x == 1 (error)" />
+            </testcase>
+            <testcase classname="EscTests.S" name="t()" time="0.0001" />
+          </testsuite>
+        </testsuites>
+        """#
+        let read = SwiftPMResults.readSwiftTesting(Data(complete.utf8))
+        #expect(!read.incomplete)
+        #expect(read.uncertain.isEmpty)
+        #expect(read.cases == SwiftPMResults.cases(Data(complete.utf8)))
+        guard case .asRead(let cases) = SwiftPMResults.swiftTesting(try Self.file(complete), log: "", knownTests: [:]) else {
+            Issue.record("not read as it is"); return
+        }
+        #expect(cases?.count == 5)
+        // A file without counts in its header reads as it is
+        let noCounts = "<testsuites><testsuite name=\"TestResults\"><testcase classname=\"M\" name=\"f()\"/></testsuite></testsuites>"
+        #expect(!SwiftPMResults.readSwiftTesting(Data(noCounts.utf8)).incomplete)
+    }
+
+    @Test func theRecordsAreReadInTheMiddleOfALine() {
+        let records = SwiftPMResults.swiftTestingRecords(inLog: Self.macLog)
+        #expect(records.runs == [8])
+        #expect(records.failed.map(\.name) == ["t()", "aFails()", "param(x:)", "escapesNUL()", "nulToo()"])
+        #expect(records.failed.map(\.issues) == [1, 1, 1, 1, 1])
+        // Not a suite, the run, a passed test, or an issue
+        #expect(SwiftPMResults.swiftTestingRecords(inLog: "✘ Suite S failed after 0.001 seconds with 1 issue.\n✔ Test p() passed after 0.001 seconds.\n✘ Test f() recorded an issue at A.swift:1:1: failed after all").failed.isEmpty)
+        #expect(SwiftPMResults.swiftTestingRecords(inLog: "✘ Test f() failed after 0.001 seconds with 2 issues.").failed.map(\.issues) == [2])
+    }
+
+    @Test func theNoteOfAnIncompleteFileIsTheDetail() {
+        let log = "✘ Test run with 8 tests\nxcmutate: Swift Testing's result file is incomplete, and its failed test aFails() is not in it and matches no test by its name; no verdict without it; log: /tmp/m.log\n"
+        #expect(RunnerErrorPatterns.match(in: log) == "Swift Testing's result file is incomplete, and its failed test aFails() is not in it and matches no test by its name; no verdict without it; log: /tmp/m.log")
+    }
+}

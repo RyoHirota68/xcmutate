@@ -637,10 +637,10 @@ extension RunSession {
         }
         guard baselineOutcome.status == 0, !baselineOutcome.timedOut, let summary = baselineSummary, summary.failedTests == 0 else {
             let failures = Self.failureLines(baselineSummary?.failures.prefix(5) ?? [])
-            // A run of --runner swiftpm whose results give no evidence says why in its log (Xcode.unreadableNote)
+            // A run of --runner swiftpm whose results give no evidence says why in its log (Xcode.noEvidenceNotes)
             if baselineSummary == nil, let line = (try? Data(contentsOf: baselineLog)).map { String(decoding: $0, as: UTF8.self) }?
-                .split(separator: "\n").last(where: { $0.hasPrefix(Xcode.unreadableNote) }) {
-                throw RunError.stage("baseline", "the run without mutants gives no result: " + line.dropFirst("xcmutate: ".count).replacingOccurrences(of: "; no verdict without them", with: ""), log: baselineLog.path)
+                .split(separator: "\n").last(where: { line in Xcode.noEvidenceNotes.contains { line.hasPrefix($0) } }) {
+                throw RunError.stage("baseline", "the run without mutants gives no result: " + line.dropFirst("xcmutate: ".count).replacingOccurrences(of: "; no verdict without them", with: "").replacingOccurrences(of: "; no verdict without it", with: ""), log: baselineLog.path)
             }
             throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)\(baselineOutcome.timedOut ? ", timed out" : ""))" + failures + filterNote, log: baselineLog.path)
         }
