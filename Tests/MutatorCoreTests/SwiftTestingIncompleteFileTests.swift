@@ -286,6 +286,47 @@ struct SwiftTestingIncompleteFileTests {
         #expect(SwiftPMResults.swiftTestingRecords(inLog: "✘ Test f() failed after 0.001 seconds with 2 issues.").failed.map(\.issues) == [2])
     }
 
+    /// Lines of `swift test --parallel -v` (macOS, Xcode 27.2): a test case of a test with arguments has a record of
+    /// its own, and the known issues and warnings are not in the result file's `failures` (here 3).
+    @Test func testCasesKnownIssuesAndWarningsAreNotCounted() {
+        let log = #"""
+        ⚠︎ Test warn() recorded a warning at EscTests.swift:7:33: Issue recorded
+        ✔ Test warn() passed after 0.001 seconds with 1 warning.
+        ━ Test realAndKnown() recorded a known issue at EscTests.swift:3:46: Expectation failed: 1 == 2
+        ✔ Test case passing 1 argument x → 1 (Swift.Int) to param(x:) passed after 0.001 seconds.
+        ✘ Test case passing 1 argument x → 2 (Swift.Int) to param(x:) failed after 0.001 seconds with 1 issue.
+        ✘ Test realAndKnown() failed after 0.001 seconds with 2 issues (including 1 known issue).
+        ━ Test onlyKnown() passed after 0.001 seconds with 1 known issue.
+        ✘ Test "Display fails" (aka 'displayed()') failed after 0.001 seconds with 1 issue.
+        ✘ Test param(x:) with 2 test cases failed after 0.001 seconds with 1 issue.
+        ✘ Test run with 6 tests in 0 suites failed after 0.001 seconds with 6 issues (including 1 warning and 2 known issues).
+        """#
+        let records = SwiftPMResults.swiftTestingRecords(inLog: log)
+        #expect(records.runs == [6])
+        #expect(records.failed.map(\.name) == ["realAndKnown()", #""Display fails" (aka 'displayed()')"#, "param(x:)"])
+        #expect(records.failed.compactMap(\.issues).reduce(0, +) == 3)
+        #expect(SwiftPMResults.swiftTestingRecords(inLog: "✘ Test f() failed after 0.1 seconds with 4 issues (including 1 warning and 2 known issues).").failed.map(\.issues) == [1])
+    }
+
+    @Test func aFailedCaseWithADisplayNameIsFoundByItsFunction() throws {
+        // T.t() has a display name: with `-v` its record names the function
+        let aka = Self.macLog.replacingOccurrences(of: "✘ Test t() failed after", with: #"✘ Test "T fails" (aka 't()') failed after"#)
+        #expect(try Self.reason(Self.macFile, aka, known: Self.macKnown) == nil)
+        // Without it, the case of the file has no record under its function's name
+        let display = Self.macLog.replacingOccurrences(of: "✘ Test t() failed after", with: #"✘ Test "T fails" failed after"#)
+        #expect(try Self.reason(Self.macFile, display, known: Self.macKnown)?.contains("T/t() has no line that it failed under its function's name") == true)
+    }
+
+    @Test func anXCTestCrashKeepsItsVerdictWhenTheFileGivesNoEvidence() throws {
+        let file = try Self.file(Self.macFile)
+        // No evidence from Swift Testing alone
+        #expect(SwiftPMResults.summary(xctest: [], crashedXCTests: [], testing: file, log: Self.macLog, knownTests: [:]) == nil)
+        // An XCTest test crashed: the file as it reads, and the crash decides
+        let summary = try #require(SwiftPMResults.summary(xctest: [], crashedXCTests: ["ATests/testX()"], testing: file, log: Self.macLog, knownTests: [:]))
+        #expect(summary.hasCrash)
+        #expect(summary.totalTestCount == 7)
+    }
+
     @Test func theNoteOfAnIncompleteFileIsTheDetail() {
         let log = "✘ Test run with 8 tests\nxcmutate: Swift Testing's result file is incomplete, and its failed test aFails() is not in it and matches no test by its name; no verdict without it; log: /tmp/m.log\n"
         #expect(RunnerErrorPatterns.match(in: log) == "Swift Testing's result file is incomplete, and its failed test aFails() is not in it and matches no test by its name; no verdict without it; log: /tmp/m.log")

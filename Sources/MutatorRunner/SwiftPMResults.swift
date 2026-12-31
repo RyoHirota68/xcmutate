@@ -229,10 +229,11 @@ enum SwiftPMResults {
             return .noEvidence("Swift Testing's result file is incomplete, and its lines of failed tests count \(records.failed.compactMap(\.issues).reduce(0, +)) issues, its headers \(issues)")
         }
         // The failed records that the failed cases of the file account for, by name
+        // (A record names a test by its function, or by a display name with the function in `(aka 'f()')`)
         var unaccounted = records.failed.map(\.name)
         for c in read.cases where c.failure != nil {
-            guard let index = unaccounted.firstIndex(of: c.name) else {
-                return .noEvidence("Swift Testing's result file is incomplete, and its failed test \(c.identifier) has no line that it failed")
+            guard let index = unaccounted.firstIndex(where: { swiftTestingFunction($0) == c.name }) else {
+                return .noEvidence("Swift Testing's result file is incomplete, and its failed test \(c.identifier) has no line that it failed under its function's name")
             }
             unaccounted.remove(at: index)
         }
@@ -281,10 +282,17 @@ enum SwiftPMResults {
     /// Swift Testing's records in a log, read anywhere in a line (the console loses the rest of a line after a NUL
     /// with its newline, and the next record follows on the same line): `N` of each `Test run with N tests … after`
     /// (one per process), and each failed test, `✘ Test <name> failed after … with k issue(s)` (or
-    /// `✘ Test <name> with n test cases failed after …`), with `k` (nil when the record has none).
+    /// `✘ Test <name> with n test cases failed after …`), with `k` (nil when the record has none). The known issues
+    /// and warnings among them (`with 2 issues (including 1 warning and 1 known issue)`) are left out of `k`, as the
+    /// result file's `failures` leaves them out. A test case of a test with arguments (`✘ Test case passing 1 argument
+    /// … to f(x:) failed …`, with `-v`) is not a test.
     static func swiftTestingRecords(inLog log: String) -> (runs: [Int], failed: [(name: String, issues: Int?)]) {
         let runPattern = #/^run with (\d+) tests? in \d+ suites? (?:passed|failed) after /#
-        let failedPattern = #/^(.+?) (?:with \d+ test cases? )?failed after [0-9.]+ seconds?(?: with (\d+) issues?)?/#
+        let failedPattern = #/^(.+?) (?:with \d+ test cases? )?failed after [0-9.]+ seconds?(?: with (\d+) issues?(?: \(including ([^)]*)\))?)?/#
+        func notCounted(_ text: Substring?) -> Int {
+            guard let text else { return 0 }
+            return text.matches(of: #/(\d+) (?:known issues?|warnings?)/#).reduce(0) { $0 + (Int($1.1) ?? 0) }
+        }
         var runs: [Int] = []
         var failed: [(name: String, issues: Int?)] = []
         for line in log.split(separator: "\n") {
@@ -295,8 +303,8 @@ enum SwiftPMResults {
                     from = range.upperBound
                     if let run = rest.prefixMatch(of: runPattern) {
                         runs.append(Int(run.1) ?? 0)
-                    } else if mark == "\u{2718} Test ", !rest.hasPrefix("run "), let match = rest.prefixMatch(of: failedPattern) {
-                        failed.append((String(match.1), match.2.flatMap { Int($0) }))
+                    } else if mark == "\u{2718} Test ", !rest.hasPrefix("run "), !rest.hasPrefix("case "), let match = rest.prefixMatch(of: failedPattern) {
+                        failed.append((String(match.1), match.2.flatMap { Int($0) }.map { $0 - notCounted(match.3) }))
                     }
                 }
             }
@@ -1259,7 +1267,8 @@ enum SwiftPMResults {
     /// not end, with its class name); otherwise it is read from SwiftPM's line about the process (`Module.Suite/test`).
     ///
     /// `knownTests`: the Swift Testing tests that runs without mutants listed, which name a failed test that an
-    /// incomplete result file lost ([swiftTesting(_:log:knownTests:)]). Nil when that file gives no evidence.
+    /// incomplete result file lost ([swiftTesting(_:log:knownTests:)]). Nil when that file gives no evidence, unless an
+    /// XCTest test crashed.
     static func summary(xctest: [Case]?, crashedXCTests: [String], testing testingFile: URL, log: String, crashLog: String? = nil,
                         crashedTargets: [String: String] = [:], knownTests: [String: Set<String>] = [:]) -> TestSummary? {
         let testing: [Case]?
@@ -1267,7 +1276,10 @@ enum SwiftPMResults {
         switch swiftTesting(testingFile, log: log, knownTests: knownTests) {
         case .asRead(let cases): testing = cases
         case .rebuilt(let cases, let passed, let skipped): testing = cases; passedOutside = passed; skippedOutside = skipped
-        case .noEvidence: return nil
+        case .noEvidence:
+            // A crash of an XCTest test decides without the count of tests (Crash), as before: the file as it reads
+            guard !crashedXCTests.isEmpty || xctestCrashed(inLog: crashLog ?? log) else { return nil }
+            testing = FileManager.default.contents(atPath: testingFile.path).flatMap(cases)
         }
         let crash = crashes(inLog: crashLog ?? log)
         // The listing of the XCTest tests died from a signal: no XCTest test ran, and SwiftPM wrote no result file for
