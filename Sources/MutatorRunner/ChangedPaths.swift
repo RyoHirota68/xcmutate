@@ -92,27 +92,34 @@ public enum ChangedPaths {
         func run(_ listings: [[String]]) -> Result<[String], ListingFailure> {
             var outputs: [Data] = []
             for arguments in listings {
-                guard let result = try? Subprocess.captureSeparately(["git", "-C", root] + arguments, timeout: 120, interruptedBy: stop) else {
-                    return .failure(ListingFailure(said: ""))
+                switch git(arguments, root: root, interruptedBy: stop) {
+                case let .success(output): outputs.append(output)
+                case let .failure(failure): return .failure(failure)
                 }
-                guard result.status == 0 else { return .failure(ListingFailure(said: result.errors.trimmingCharacters(in: .whitespacesAndNewlines))) }
-                outputs.append(result.output)
             }
             return .success(decode(outputs))
         }
         var excluding: [String] = []
         if !ignoring.isEmpty {
-            guard let result = try? Subprocess.captureSeparately(["git", "-C", root, "rev-parse", "--show-toplevel"], timeout: 60, interruptedBy: stop) else {
-                return .failure(ListingFailure(said: ""))
+            switch git(["rev-parse", "--show-toplevel"], root: root, interruptedBy: stop) {
+            case let .success(top): excluding = excluded(ignoring, top: String(decoding: top, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+            case let .failure(failure): return .failure(failure)
             }
-            guard result.status == 0 else { return .failure(ListingFailure(said: result.errors.trimmingCharacters(in: .whitespacesAndNewlines))) }
-            excluding = excluded(ignoring, top: String(decoding: result.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
         }
         return run(ranges.map { trackedArguments(from: $0.0, to: $0.1) } + [untrackedArguments]).flatMap { inside in
             run(ranges.map { outsideTrackedArguments(from: $0.0, to: $0.1, excluding: excluding) } + [outsideUntrackedArguments(excluding: excluding)]).map {
                 Listing(inside: inside, outside: thatCount(outside: $0))
             }
         }
+    }
+
+    /// Standard output of `git -C <root> <arguments>`, or what git said on standard error when it failed.
+    static func git(_ arguments: [String], root: String, interruptedBy stop: RunStop?) -> Result<Data, ListingFailure> {
+        guard let result = try? Subprocess.captureSeparately(["git", "-C", root] + arguments, timeout: 120, interruptedBy: stop) else {
+            return .failure(ListingFailure(said: ""))
+        }
+        guard result.status == 0 else { return .failure(ListingFailure(said: result.errors.trimmingCharacters(in: .whitespacesAndNewlines))) }
+        return .success(result.output)
     }
 
     /// `--select-tests impact`: the files below the root changed since the map's commit (committed since, staged,
@@ -123,17 +130,16 @@ public enum ChangedPaths {
     /// `ImpactMap.selection`.
     static func forImpact(since commit: String, root: String, ignoring: [String] = [],
                           interruptedBy stop: RunStop?) -> (files: [String], rootPrefix: String, problem: String?) {
-        func failed(_ said: String) -> (files: [String], rootPrefix: String, problem: String?) {
-            ([], "", "git could not list the files changed since \(commit.prefix(10))" + (said.isEmpty ? "" : " (git said: \(said))"))
+        let listing = git(["rev-parse", "--show-prefix"], root: root, interruptedBy: stop).flatMap { prefix in
+            list(since: commit, through: "HEAD", root: root, ignoring: ignoring, interruptedBy: stop).map {
+                (listed: $0, rootPrefix: String(decoding: prefix, as: UTF8.self).trimmingCharacters(in: .newlines))
+            }
         }
-        guard let prefix = try? Subprocess.captureSeparately(["git", "-C", root, "rev-parse", "--show-prefix"], timeout: 60, interruptedBy: stop) else { return failed("") }
-        guard prefix.status == 0 else { return failed(prefix.errors.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        let rootPrefix = String(decoding: prefix.output, as: UTF8.self).trimmingCharacters(in: .newlines)
-        switch list(since: commit, through: "HEAD", root: root, ignoring: ignoring, interruptedBy: stop) {
-        case let .success(listed):
+        switch listing {
+        case let .success((listed, rootPrefix)):
             return (listed.inside, rootPrefix, listed.outside.isEmpty ? nil : outsideReason(listed.outside, since: commit))
         case let .failure(failure):
-            return failed(failure.said)
+            return ([], "", "git could not list the files changed since \(commit.prefix(10))" + (failure.said.isEmpty ? "" : " (git said: \(failure.said))"))
         }
     }
 

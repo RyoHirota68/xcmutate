@@ -134,7 +134,8 @@ import Testing
         let impact = ChangedPaths.forImpact(since: repository.base, root: repository.package.path, interruptedBy: nil)
         #expect(impact.files == Self.packageChanges && impact.problem == reason)
         #expect(ChangedPaths.forImpact(since: repository.base, root: repository.top.path, interruptedBy: nil).problem == nil)
-        #expect(ChangedPaths.outsideReason((1...7).map { "f\($0)" }, since: "abc").contains("f5 and 2 more"))
+        #expect(ChangedPaths.outsideReason((1...7).map { "f\($0)" }, since: "abc").contains("(f1, f2, f3, f4, f5 and 2 more)"))
+        #expect(ChangedPaths.outsideReason((1...5).map { "f\($0)" }, since: "abc").contains("(f1, f2, f3, f4, f5)"))
     }
 
     /// The tool's own files at the top level (the map, the work directory), untracked and not ignored by git, are
@@ -199,6 +200,48 @@ import Testing
         guard case .unknown = unreadable else { Issue.record("expected unknown, got \(unreadable)"); return }
     }
 
+    /// Outside a repository, every listing says what git said.
+    @Test func outsideARepositoryTheListingFails() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ignoring = ChangedPaths.list(since: "HEAD", root: directory.path, ignoring: [directory.appendingPathComponent("impact.json").path], interruptedBy: nil)
+        guard case let .failure(failure) = ignoring else { Issue.record("expected a failure, got \(ignoring)"); return }
+        #expect(failure.said.contains("not a git repository"), "\(failure.said)")
+        let impact = ChangedPaths.forImpact(since: "HEAD", root: directory.path, interruptedBy: nil)
+        #expect(impact.files.isEmpty && impact.rootPrefix.isEmpty && impact.problem?.contains("(git said: fatal: not a git repository") == true, "\(impact)")
+    }
+
+    /// Standard error apart from standard output, in files that are removed after; `capture` keeps both in one.
+    @Test func standardErrorIsKeptApart() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let separate = try Subprocess.captureSeparately(["/bin/sh", "-c", "echo out; echo err >&2; exit 3"], directory: directory, interruptedBy: nil)
+        #expect(separate.status == 3 && String(decoding: separate.output, as: UTF8.self) == "out\n" && separate.errors == "err\n")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+        let merged = try Subprocess.capture(["/bin/sh", "-c", "echo out; echo err >&2"], interruptedBy: nil)
+        #expect(merged.output.contains("out") && merged.output.contains("err"), "\(merged.output)")
+    }
+
+    /// test-scope with a map and without --since looks for changes outside the root since the map's commit; with
+    /// both at the same commit, it names them once.
+    @Test func testScopeLooksOutsideSinceTheMap() throws {
+        let repository = try Repository(outside: .code)
+        defer { repository.remove() }
+        let map = ImpactMap(tool: "0", commit: repository.base, dirty: false, suites: ["ShopTests/CartTests"],
+                            files: ["Sources/Shop/Cart.swift": ["ShopTests/CartTests"]])
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-map-\(UUID().uuidString).json")
+        try JSONEncoder().encode(map).write(to: outside)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let cwd = URL(fileURLWithPath: repository.top.path, isDirectory: true)
+        let mapOnly = try TestScopeCommand.parse(["--root", repository.package.path, "--test", "ShopTests/CartTests", "--impact-map", outside.path])
+        let plan = try mapOnly.scope(cwd: cwd).output.plan
+        #expect(plan.basis == .fallback && plan.fallbackReasons.filter { $0.hasPrefix("files outside the root changed") }.count == 1, "\(plan.fallbackReasons)")
+        let both = try TestScopeCommand.parse(["--root", repository.package.path, "--since", repository.base, "--impact-map", outside.path])
+        #expect(try both.scope(cwd: cwd).output.plan.fallbackReasons.filter { $0.hasPrefix("files outside the root changed") }.count == 1)
+    }
+
     @Test func theRunnerListsEveryChangeAtTheTopLevel() throws {
         let repository = try Repository(outside: .code)
         defer { repository.remove() }
@@ -220,7 +263,7 @@ import Testing
             Issue.record("expected a failure")
             return
         }
-        #expect(failure.said.contains("no-such-commit"), "\(failure.said)")
+        #expect(failure.said.contains("no-such-commit") && failure.said == failure.said.trimmingCharacters(in: .whitespacesAndNewlines), "\(failure.said)")
         let impact = ChangedPaths.forImpact(since: "no-such-commit", root: repository.package.path, interruptedBy: nil)
         #expect(impact.files.isEmpty && impact.problem?.hasPrefix("git could not list the files changed since no-such-co (git said: ") == true, "\(impact)")
     }

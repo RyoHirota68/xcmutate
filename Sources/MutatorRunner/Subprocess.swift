@@ -714,9 +714,11 @@ enum Subprocess {
 
     /// `capture` with standard output as bytes and standard error apart, for output that must not have git's warnings
     /// mixed into it (NUL-separated paths).
+    /// `directory`: where the two files are kept while the command runs (removed after).
     static func captureSeparately(_ arguments: [String], cwd: String? = nil, timeout: TimeInterval? = 120,
+                                  directory: URL = FileManager.default.temporaryDirectory,
                                   interruptedBy runStop: RunStop?) throws -> (status: Int32, output: Data, errors: String) {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-\(UUID().uuidString)").path
+        let base = directory.appendingPathComponent("\(ToolInfo.name)-\(UUID().uuidString)").path
         let log = base + ".out", errors = base + ".err"
         defer {
             try? FileManager.default.removeItem(atPath: log)
