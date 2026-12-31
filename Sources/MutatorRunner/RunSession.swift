@@ -1123,6 +1123,20 @@ public final class RunSession {
         }
     }
 
+    /// The failed tests that Swift Testing's lines `✘ Test … failed` name in a log of a run without mutants, each once:
+    /// in the lines of the run that decided, after the last note that the run was made again with --parallel (#621, #633).
+    static func swiftTestingFailedNames(inLog text: String) -> [String] {
+        let lines = text.split(separator: "\n")
+        let start = lines.lastIndex { $0.hasPrefix(Xcode.parallelRerunNote) }.map { lines.index(after: $0) } ?? lines.startIndex
+        var seen: Set<String> = []
+        return SwiftPMResults.swiftTestingRecords(inLog: lines[start...].joined(separator: "\n")).failed.map(\.name).filter { seen.insert($0).inserted }
+    }
+
+    /// Up to five names, and how many more.
+    static func firstFive(_ names: [String]) -> String {
+        names.prefix(5).joined(separator: ", ") + (names.count > 5 ? " and \(names.count - 5) more" : "")
+    }
+
     /// The failures of a stopped run's message, one line `    <test>: <message>` each. The further lines of a message
     /// (an assertion that prints a diff or an expanded macro) get six spaces before them, so that only the run's own
     /// lines start after exactly four: `init` tells a failure from a line of a message by that when it cuts a long one.

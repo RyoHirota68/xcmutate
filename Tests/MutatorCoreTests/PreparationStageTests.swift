@@ -1157,6 +1157,11 @@ import Testing
             fake.summary = summary
             let stopped = refusal { _ = try baseline(session, selection, fake) }
             #expect(stopped?.message.contains("(Swift Testing's result file is incomplete, and its failed test aFails() is not in it and has a name that 2 tests have)\n    ?: 1 failed Swift Testing test not named\n    T/t(): Expectation failed") == true, "\(stopped?.message ?? "")")
+            // The failed tests that Swift Testing's console names, also those that are not named in the summary
+            fake.testLog = "✘ Test aFails() failed after 0.001 seconds with 1 issue.\n✘ Test bFails() failed after 0.001 seconds with 1 issue.\n"
+            let named = refusal { _ = try baseline(session, selection, fake) }
+            #expect(named?.message.contains("): aFails(), bFails() (Swift Testing's result file is incomplete, and its failed test aFails() is not in it and has a name that 2 tests have)\n    ?: 1 failed Swift Testing test not named") == true, "\(named?.message ?? "")")
+            fake.testLog = ""
             // The run without mutants after the last mutant
             #expect(RunSession.finalFailures(summary, crashes: []) == "T/t(), and failed tests that are not named")
             summary.failuresIncomplete = nil
