@@ -30,7 +30,7 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             // Another enum case returned in the same function
             let others = Self.returnedImplicitMembers(in: owner).filter { $0 != member }
             replacements = others.prefix(options.maxReturnAlternatives).map { ".\($0)" }
-        } else if let type = Self.returnType(of: owner), let value = Self.defaultValue(forType: type), value != text,
+        } else if let type = Self.returnType(of: owner), let value = Self.defaultValue(for: type), value != text,
                   !(value == "0" && ["0", "0.0"].contains(text)) {
             replacements = [value]
         }
@@ -62,69 +62,49 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         return nil
     }
 
-    static func returnType(of owner: Syntax) -> String? {
-        if let f = owner.as(FunctionDeclSyntax.self) { return f.signature.returnClause?.type.trimmedDescription }
-        if let s = owner.as(SubscriptDeclSyntax.self) { return s.returnClause.type.trimmedDescription }
+    static func returnType(of owner: Syntax) -> TypeSyntax? {
+        if let f = owner.as(FunctionDeclSyntax.self) { return f.signature.returnClause?.type }
+        if let s = owner.as(SubscriptDeclSyntax.self) { return s.returnClause.type }
         var current: Syntax? = owner
         while let n = current {
-            if let binding = n.as(PatternBindingSyntax.self) { return binding.typeAnnotation?.type.trimmedDescription }
+            if let binding = n.as(PatternBindingSyntax.self) { return binding.typeAnnotation?.type }
             current = n.parent
         }
         return nil
     }
 
-    /// "Another value" that can be built from the return type annotation. nil if the type is unknown, generic, or Bool.
-    static func defaultValue(forType raw: String) -> String? {
-        let type = raw.replacingSpaces()
-        if type.hasSuffix("?") || genericType(type, named: "Optional") { return "nil" }
-        if type.hasSuffix("!") { return nil }
-        if type.hasPrefix("[") && closes(type, at: type.startIndex, open: "[", close: "]") {
-            return topLevelColon(in: String(type.dropFirst().dropLast())) ? "[:]" : "[]"
+    /// "Another value" that can be built from the declared type, decided by its outermost syntax node: an optional
+    /// (`T?`, `Optional<T>`) gives `nil`, an array (`[T]`, `Array<T>`, `Set<T>`) `[]`, a dictionary (`[K: V]`,
+    /// `Dictionary<K, V>`) `[:]`, `String` `""` and a number type `0`. nil for anything else: a function type (also one
+    /// that returns an optional, `() -> Int?`), a member type (`Array<Int>.Index`), an implicitly unwrapped optional,
+    /// a parenthesized type, a type with an attribute, a generic parameter, an alias, `Bool`, or a type that does not parse.
+    static func defaultValue(for type: TypeSyntax) -> String? {
+        if type.hasError { return nil }
+        // `sending T?`: a specifier does not change which values the type has. An attribute is left alone.
+        if let attributed = type.as(AttributedTypeSyntax.self) {
+            return attributed.attributes.isEmpty ? defaultValue(for: attributed.baseType) : nil
         }
-        if genericType(type, named: "Array") || genericType(type, named: "Set") { return "[]" }
-        if genericType(type, named: "Dictionary") { return "[:]" }
-        if type == "String" { return "\"\"" }
-        let numeric: Set<String> = ["Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
-                                    "Double", "Float", "CGFloat", "TimeInterval", "Decimal"]
-        if numeric.contains(type) { return "0" }
-        return nil
+        if type.is(OptionalTypeSyntax.self) { return "nil" }
+        if type.is(ArrayTypeSyntax.self) { return "[]" }
+        if type.is(DictionaryTypeSyntax.self) { return "[:]" }
+        guard let identifier = type.as(IdentifierTypeSyntax.self) else { return nil }
+        let name = identifier.name.text
+        guard let arguments = identifier.genericArgumentClause?.arguments else {
+            if name == "String" { return "\"\"" }
+            return numericTypes.contains(name) ? "0" : nil
+        }
+        switch (name, arguments.count) {
+        case ("Optional", 1): return "nil"
+        case ("Array", 1), ("Set", 1): return "[]"
+        case ("Dictionary", 2): return "[:]"
+        default: return nil
+        }
     }
 
-    /// `Name<…>` and nothing after the closing `>`: `Array<Int>`, not the member type `Array<Int>.Index`.
-    private static func genericType(_ type: String, named name: String) -> Bool {
-        guard type.hasPrefix(name + "<") else { return false }
-        return closes(type, at: type.index(type.startIndex, offsetBy: name.count), open: "<", close: ">")
-    }
-
-    /// Whether the bracket at `start` is closed by the last character of `type` (and not earlier). A closing character
-    /// right after `-` (the `>` of `->`) closes nothing; no valid type has `-]`.
-    private static func closes(_ type: String, at start: String.Index, open: Character, close: Character) -> Bool {
-        var depth = 0
-        var previous: Character?
-        var index = start
-        while index < type.endIndex {
-            let c = type[index]
-            if c == open {
-                depth += 1
-            } else if c == close && previous != "-" {
-                depth -= 1
-                if depth == 0 { return type.index(after: index) == type.endIndex }
-            }
-            previous = c
-            index = type.index(after: index)
-        }
-        return false
-    }
-
-    private static func topLevelColon(in text: String) -> Bool {
-        var depth = 0
-        for c in text {
-            if c == "[" || c == "(" || c == "<" { depth += 1 }
-            if c == "]" || c == ")" || c == ">" { depth -= 1 }
-            if c == ":" && depth == 0 { return true }
-        }
-        return false
-    }
+    private static let numericTypes: Set<String> = [
+        "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
+        "Double", "Float", "CGFloat", "TimeInterval", "Decimal",
+    ]
 
     /// If this is an implicit member expression without arguments (`.noVariant`), its name.
     static func implicitMember(_ expr: ExprSyntax) -> String? {
@@ -412,7 +392,7 @@ final class ConditionAndOperandOperatorCollector: SyntaxVisitor {
     override func visit(_ node: ReturnStmtSyntax) -> SyntaxVisitorContinueKind {
         guard options.operators.contains(.returnNegation), let expr = node.expression, Self.isBare(expr),
               let owner = ExtendedOperatorCollector.returningDecl(of: Syntax(node)),
-              ExtendedOperatorCollector.returnType(of: owner)?.replacingSpaces() == "Bool" else { return .visitChildren }
+              ExtendedOperatorCollector.returnType(of: owner)?.trimmedDescription.replacingSpaces() == "Bool" else { return .visitChildren }
         negation(expr, op: .returnNegation)
         return .visitChildren
     }

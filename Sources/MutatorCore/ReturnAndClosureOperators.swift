@@ -101,21 +101,21 @@ final class ReturnAndClosureOperatorCollector: SyntaxVisitor {
 
     override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind {
         if let statements = node.body?.statements {
-            implicitValue(statements, type: node.signature.returnClause?.type.trimmedDescription, owner: Syntax(node))
+            implicitValue(statements, type: node.signature.returnClause?.type, owner: Syntax(node))
         }
         return .visitChildren
     }
 
     override func visit(_ node: PatternBindingSyntax) -> SyntaxVisitorContinueKind {
         if case let .getter(statements)? = node.accessorBlock?.accessors {
-            implicitValue(statements, type: node.typeAnnotation?.type.trimmedDescription, owner: Syntax(node))
+            implicitValue(statements, type: node.typeAnnotation?.type, owner: Syntax(node))
         }
         return .visitChildren
     }
 
     override func visit(_ node: SubscriptDeclSyntax) -> SyntaxVisitorContinueKind {
         if case let .getter(statements)? = node.accessorBlock?.accessors {
-            implicitValue(statements, type: node.returnClause.type.trimmedDescription, owner: Syntax(node))
+            implicitValue(statements, type: node.returnClause.type, owner: Syntax(node))
         }
         return .visitChildren
     }
@@ -124,8 +124,8 @@ final class ReturnAndClosureOperatorCollector: SyntaxVisitor {
         if node.accessorSpecifier.tokenKind == .keyword(.get), let statements = node.body?.statements {
             var current = node.parent
             while let n = current, !n.is(PatternBindingSyntax.self), !n.is(SubscriptDeclSyntax.self) { current = n.parent }
-            let type = current?.as(PatternBindingSyntax.self)?.typeAnnotation?.type.trimmedDescription
-                ?? current?.as(SubscriptDeclSyntax.self)?.returnClause.type.trimmedDescription
+            let type = current?.as(PatternBindingSyntax.self)?.typeAnnotation?.type
+                ?? current?.as(SubscriptDeclSyntax.self)?.returnClause.type
             implicitValue(statements, type: type, owner: Syntax(node))
         }
         return .visitChildren
@@ -133,13 +133,13 @@ final class ReturnAndClosureOperatorCollector: SyntaxVisitor {
 
     override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind {
         // Only a closure that declares its return type: `{ (x: Int) -> Int? in table[x] }`
-        if let type = node.signature?.returnClause?.type.trimmedDescription {
+        if let type = node.signature?.returnClause?.type {
             implicitValue(node.statements, type: type, owner: nil)
         }
         return .visitChildren
     }
 
-    private func implicitValue(_ statements: CodeBlockItemListSyntax, type: String?, owner: Syntax?) {
+    private func implicitValue(_ statements: CodeBlockItemListSyntax, type: TypeSyntax?, owner: Syntax?) {
         guard options.operators.contains(.implicitReturnValue), let type, statements.count == 1,
               var expr = statements.first?.item.as(ExprSyntax.self) else { return }
         if let owner, ExclusionRules.isResultBuilderBody(owner, options: options) { return }
@@ -160,7 +160,7 @@ final class ReturnAndClosureOperatorCollector: SyntaxVisitor {
         if expr.is(SwitchExprSyntax.self) || expr.is(IfExprSyntax.self) || Self.isLiteral(expr) { return }
         let text = expr.trimmedDescription
         if text == "self" || text == "Self()" { return }
-        guard let value = ExtendedOperatorCollector.defaultValue(forType: type), value != text else { return }
+        guard let value = ExtendedOperatorCollector.defaultValue(for: type), value != text else { return }
         let range = expr.trimmedByteRange
         candidates.append(Candidate(
             op: .implicitReturnValue, node: Syntax(expr), region: range, point: range,
