@@ -532,7 +532,7 @@ struct SwiftTestingIncompleteFileTests {
 
     private enum Event { case start(String, [String: String] = [:]), end(String) }
 
-    private static func readLinux(_ events: [Event]) -> SwiftPMResults.SwiftTestingFile {
+    private static func readLinux(_ events: [Event], parsed: Bool = true) -> SwiftPMResults.SwiftTestingFile {
         let reader = SwiftPMResults.SwiftTestingReader()
         let parser = XMLParser(data: Data())
         for event in events {
@@ -543,7 +543,7 @@ struct SwiftTestingIncompleteFileTests {
                 reader.parser(parser, didEndElement: element, namespaceURI: nil, qualifiedName: nil)
             }
         }
-        return reader.finish(parsed: true)
+        return reader.finish(parsed: parsed)
     }
 
     private static let suite: [String: String] = ["tests": "1", "skipped": "0", "failures": "0"]
@@ -561,6 +561,15 @@ struct SwiftTestingIncompleteFileTests {
         let read = Self.readLinux([.start("testsuite", Self.suite), .start("testcase", ["classname": "M", "name": "a()"]), .end("testcase"), .end("testsuite")])
         #expect(!read.incomplete)
         #expect(read.cases == [Self.passed])
+    }
+
+    @Test func aParserErrorAfterEveryElementEndedIsIncomplete() {
+        // Something after the root that does not parse: the parser's error alone decides
+        let read = Self.readLinux([.start("testsuites"), .start("testsuite", Self.suite), .start("testcase", ["classname": "M", "name": "a()"]),
+                                   .end("testcase"), .end("testsuite"), .end("testsuites")], parsed: false)
+        #expect(read.incomplete)
+        #expect(read.cases == [Self.passed])
+        #expect(read.uncertain.isEmpty)
     }
 
     @Test func aLinuxFileCutAfterItsLastSuiteIsIncomplete() {
