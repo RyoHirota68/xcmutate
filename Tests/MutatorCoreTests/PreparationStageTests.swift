@@ -1115,6 +1115,20 @@ import Testing
         }
     }
 
+    /// A baseline whose Swift Testing result file a NUL in a failure's message cut off (#621): its tests fail, and the
+    /// console names them.
+    @Test func aBaselineWithAnIncompleteSwiftTestingFileSaysThatTestsFail() throws {
+        try withSession { session, selection in
+            let fake = Fake(session: session)
+            fake.summary = nil
+            fake.testLog = "✘ Test aFails() failed after 0.001 seconds with 1 issue.\n\(Xcode.swiftTestingIncompleteNote), and its failed test aFails() is not in it and matches no test by its name; no verdict without it; log: /tmp/b.log\n"
+            let stopped = refusal { _ = try baseline(session, selection, fake) }
+            #expect(stopped?.stage == "baseline")
+            #expect(stopped?.message.hasPrefix("tests fail with all mutants off (status ") == true, "\(stopped?.message ?? "")")
+            #expect(stopped?.message.contains("): aFails() (Swift Testing's result file is incomplete, and its failed test aFails() is not in it and matches no test by its name; log: /tmp/b.log)") == true, "\(stopped?.message ?? "")")
+        }
+    }
+
     /// The note of a SwiftPM baseline that passed only with `--parallel` is printed.
     @Test func aSwiftPMBaselineThatPassedOnlyInParallelSaysSo() throws {
         let recording = try Recording()

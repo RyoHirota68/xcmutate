@@ -227,8 +227,12 @@ enum SwiftPMResults {
         guard !records.runs.isEmpty, ran == tests else {
             return .noEvidence("Swift Testing's result file is incomplete, and its lines that the run ended count \(ran) tests, its headers \(tests)")
         }
-        guard records.failed.allSatisfy({ $0.issues != nil }), case let recorded = records.failed.compactMap(\.issues).reduce(0, +), recorded == issues else {
-            return .noEvidence("Swift Testing's result file is incomplete, and its lines of failed tests count \(records.failed.compactMap(\.issues).reduce(0, +)) issues, its headers \(issues)")
+        if let record = records.failed.first(where: { $0.issues == nil }) {
+            return .noEvidence("Swift Testing's result file is incomplete, and its line that \(record.name) failed has no count of issues")
+        }
+        let recorded = records.failed.compactMap(\.issues).reduce(0, +)
+        guard recorded == issues else {
+            return .noEvidence("Swift Testing's result file is incomplete, and its lines of failed tests count \(recorded) issues, its headers \(issues)")
         }
         // The failed records that the failed cases of the file account for, by name
         // (A record names a test by its function, or by a display name with the function in `(aka 'f()')`)
@@ -305,7 +309,9 @@ enum SwiftPMResults {
                     from = range.upperBound
                     if let run = rest.prefixMatch(of: runPattern) {
                         runs.append(Int(run.1) ?? 0)
-                    } else if mark == "\u{2718} Test ", !rest.hasPrefix("run "), !rest.hasPrefix("case "), let match = rest.prefixMatch(of: failedPattern) {
+                    } else if mark == "\u{2718} Test ", !rest.hasPrefix("run "), !rest.hasPrefix("case "), let match = rest.prefixMatch(of: failedPattern),
+                              // Not the message of an issue that holds such words (`✘ Test f() recorded an issue at …: … failed after 2 seconds`)
+                              !match.1.contains(" recorded ") {
                         failed.append((String(match.1), match.2.flatMap { Int($0) }.map { $0 - notCounted(match.3) }))
                     }
                 }

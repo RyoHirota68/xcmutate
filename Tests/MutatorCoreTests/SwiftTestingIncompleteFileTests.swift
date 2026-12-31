@@ -232,6 +232,9 @@ struct SwiftTestingIncompleteFileTests {
         let noRecord = Self.macLog.replacingOccurrences(of: "↳ out: c✘ Test param(x:) with 2 test cases failed after 0.001 seconds with 1 issue.",
                                                         with: "↳ out: c✘ Test aFails() failed after 0.001 seconds with 1 issue.")
         #expect(try Self.reason(Self.macFile, noRecord, known: Self.macKnown)?.contains("param(x:) has no line that it failed") == true)
+        // A record without a count of issues
+        let noCount = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after 0.001 seconds with 1 issue.", with: "✘ Test aFails() failed after 0.001 seconds.")
+        #expect(try Self.reason(Self.macFile, noCount, known: Self.macKnown)?.contains("its line that aFails() failed has no count of issues") == true)
     }
 
     @Test func aCrashOfSwiftTestingKeepsTheFileAsItReads() throws {
@@ -287,6 +290,9 @@ struct SwiftTestingIncompleteFileTests {
         // Not a suite, the run, a passed test, or an issue
         #expect(SwiftPMResults.swiftTestingRecords(inLog: "✘ Suite S failed after 0.001 seconds with 1 issue.\n✔ Test p() passed after 0.001 seconds.\n✘ Test f() recorded an issue at A.swift:1:1: failed after all").failed.isEmpty)
         #expect(SwiftPMResults.swiftTestingRecords(inLog: "✘ Test f() failed after 0.001 seconds with 2 issues.").failed.map(\.issues) == [2])
+        // The words in the message of an issue
+        #expect(SwiftPMResults.swiftTestingRecords(inLog: #"✘ Test f() recorded an issue at A.swift:1:1: Expectation failed: log.contains("failed after 3 seconds")"#).failed.isEmpty)
+        #expect(SwiftPMResults.swiftTestingRecords(inLog: "✘ Test f() recorded an issue at A.swift:1:1: request failed after 2 seconds with 1 issue").failed.isEmpty)
     }
 
     /// Lines of `swift test --parallel -v` (macOS, Xcode 27.2): a test case of a test with arguments has a record of
