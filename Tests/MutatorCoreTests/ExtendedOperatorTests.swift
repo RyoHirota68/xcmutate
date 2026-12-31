@@ -53,6 +53,46 @@ struct ExtendedOperatorTests {
         #expect(result.instrumented.contains("return try (__xcmutate.isOn(5) ? (0) : (k()))"))
     }
 
+    @Test func returnValueSkipsMemberTypesOfGenericCollections() {
+        // #632: a member type such as `Array<Int>.Index` is not a collection; `[]` there does not compile.
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<Int>.Index") == nil)
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Set<String>.Index") == nil)
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Dictionary<String, Int>.Keys") == nil)
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Optional<Int>.Wrapped") == nil)
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "[Int].Index") == nil)
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "(Int) -> [Int]") == nil)
+        // Brackets that do not close (source that does not parse) give no value.
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "[Int") == nil)
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<Int") == nil)
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "[Int]") == "[]")
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "[[Int]]") == "[]")
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "[String: [Int]]") == "[:]")
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<Int>") == "[]")
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<Set<Int>>") == "[]")
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<(Int) -> Int>") == "[]")
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Set<String>") == "[]")
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Dictionary<String, Array<Int>>") == "[:]")
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Optional<Int>") == "nil")
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<Int>.Index?") == "nil")
+
+        let source = """
+        func firstEven(_ slice: ArraySlice<Int>) -> Array<Int>.Index {
+            return slice.firstIndex(where: { $0 % 2 == 0 }) ?? slice.endIndex
+        }
+        func firstKey(_ set: Set<String>) -> Set<String>.Index {
+            return set.startIndex
+        }
+        func keys(_ d: [String: Int]) -> Dictionary<String, Int>.Keys {
+            return d.keys
+        }
+        func all(_ xs: [Int]) -> Array<Int> {
+            return xs
+        }
+
+        """
+        #expect(mutants(source, [.returnValue]).map { "\($0.originalExpression)->\($0.replacement)" } == ["xs->[]"])
+    }
+
     @Test func earlyReturnForFlagInLoop() throws {
         let source = """
         enum R { case has, no, unknown }
