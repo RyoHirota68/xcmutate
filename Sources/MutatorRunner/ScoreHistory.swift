@@ -252,8 +252,8 @@ public enum ScoreHistory {
         return (info.st_mode & S_IFMT) == S_IFREG
     }
 
-    /// Takes `flock` (`LOCK_SH` or `LOCK_EX`), waiting at most `timeout` seconds. False when the file system does not
-    /// support it: the caller goes on without the lock.
+    /// Takes `flock` (`LOCK_SH` or `LOCK_EX`), waiting at most `timeout` seconds while another process holds it. False
+    /// when `flock` fails otherwise (the file system does not support it): the caller goes on without the lock.
     static func lock(_ descriptor: Int32, _ operation: Int32, timeout: TimeInterval) throws -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while true {
@@ -267,8 +267,9 @@ public enum ScoreHistory {
                 usleep(10_000)
                 continue
             }
-            if error == ENOLCK || error == EOPNOTSUPP || error == ENOTSUP { return false }
-            throw FileError(description: "cannot lock it: \(String(cString: strerror(error)))")
+            // ENOLCK, ENOTSUP, EINVAL, ENOSYS, ...: a file system without flock (some network and FUSE mounts), where
+            // the file was appended to without a lock before
+            return false
         }
     }
 
