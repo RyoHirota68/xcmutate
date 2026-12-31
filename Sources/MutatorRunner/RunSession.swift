@@ -714,7 +714,8 @@ public final class RunSession {
         let confirmation = MutantPhaseSummary.confirmation(
             endTally, mode: config.confirmKills, recheckSurvivors: policy.recheckSurvivors,
             restore: restore.map { MutantPhaseSummary.RestoreNotes(differingPasteboards: $0.differingPasteboards, differingCalendars: $0.differingCalendars) },
-            shareHintAllowed: durations.sharedProcessChoice == nil, mutantPhaseSeconds: durations.mutantPhaseSeconds ?? 0, sharedProcess: sharedSetup != nil)
+            shareHintAllowed: durations.sharedProcessChoice == nil, mutantPhaseSeconds: durations.mutantPhaseSeconds ?? 0,
+            sharedProcess: .of(requested: policy.processSharing == .on, set: sharedSetup != nil, onMacOS: SharedProcessUse.onMacOS))
         durations.confirmation = confirmation.statistics
         for line in confirmation.lines { progress(line) }
         warnings += confirmation.warnings
@@ -1049,11 +1050,50 @@ public final class RunSession {
             + (byDefault ? " The verdicts are not affected; --shared-process off leaves shared processes out from the start." : "")
     }
 
+    /// Whether shared processes were used for the mutants, and if not, whether `--shared-process` could have been.
+    enum SharedProcessUse: Equatable {
+        /// Shared processes (or `--launch-directly`, which starts the hosts with the same driver) ran the mutants.
+        case used
+        /// Not used, and not asked for: `--shared-process` can be given on this machine.
+        case notUsed
+        /// Not used: off macOS there is no Xcode `xctest` agent to run them (`ExecutionPolicy.commandLine` turns them off).
+        case notOnThisPlatform
+        /// Asked for with `--shared-process`, but they could not be used (the warning `sharedProcessUnavailable`).
+        case unavailable
+
+        /// The use in a run: `requested` is the mode `on`, `set` whether a setup of the tool's driver was made.
+        static func of(requested: Bool, set: Bool, onMacOS: Bool) -> SharedProcessUse {
+            if set { return .used }
+            if !onMacOS { return .notOnThisPlatform }
+            return requested ? .unavailable : .notUsed
+        }
+
+        /// Whether the tool runs on macOS, where Xcode's `xctest` agent can run shared processes.
+        static var onMacOS: Bool {
+            #if os(macOS)
+            true
+            #else
+            false
+            #endif
+        }
+    }
+
     /// With one process per mutant, each detection is followed by a launch of the test host without mutants. When
-    /// those launches are a large part of the mutant phase, the line says so and names what makes them cheaper.
-    static func controlShareHint(controlSeconds: Double, mutantPhaseSeconds: Double, sharedProcess: Bool) -> String? {
-        guard !sharedProcess, mutantPhaseSeconds > 0, controlSeconds / mutantPhaseSeconds >= 0.3 else { return nil }
-        return String(format: "the runs without mutants took %.0f%% of the mutant phase: with one process per mutant, every run that does not pass is followed by one, so that state it left on the destination is not taken for a detection of the next mutant. With --shared-process these runs are made inside the test process (docs/speed.md).", controlSeconds / mutantPhaseSeconds * 100)
+    /// those launches are a large part of the mutant phase, the line says so and names what makes them cheaper, where
+    /// that can be used: `--shared-process` only when it was not given and the platform has it.
+    static func controlShareHint(controlSeconds: Double, mutantPhaseSeconds: Double, sharedProcess: SharedProcessUse) -> String? {
+        guard mutantPhaseSeconds > 0, controlSeconds / mutantPhaseSeconds >= 0.3 else { return nil }
+        let share = String(format: "the runs without mutants took %.0f%% of the mutant phase: with one process per mutant, every run that does not pass is followed by one, so that state it left on the destination is not taken for a detection of the next mutant.", controlSeconds / mutantPhaseSeconds * 100)
+        switch sharedProcess {
+        case .used:
+            return nil
+        case .notUsed:
+            return share + " With --shared-process these runs are made inside the test process (docs/speed.md)."
+        case .notOnThisPlatform:
+            return share + " Shared processes, which make these runs inside the test process, are not available off macOS: they need Xcode's xctest agent."
+        case .unavailable:
+            return share + " Shared processes, which make these runs inside the test process, could not be used in this run (the warning sharedProcessUnavailable says why)."
+        }
     }
 
     /// The failures of a stopped run's message, one line `    <test>: <message>` each. The further lines of a message
