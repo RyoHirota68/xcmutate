@@ -205,7 +205,10 @@ struct DefectRegressionTests {
     /// activation record.
     @Test func wordsOfACrashInATestsMessageDoNotWaiveTheCountOfTests() throws {
         for message in ["XCTAssertEqual failed - crash count", "XCTAssertEqual failed: (\"1\") is not equal to (\"2\") - exited with status 2",
-                        "Issue recorded: Test crashed with signal segv.", "failed - Crash: xctest"] {
+                        "Issue recorded: Test crashed with signal segv.", "failed - Crash: xctest",
+                        // A process that called `exit` did not crash: Xcode names the test, as for any other failure
+                        "The test runner exited with code 1 before finishing running tests.",
+                        "App (1234) encountered an error (The test runner exited with code 1 before finishing running tests.)"] {
             let fewer = Self.judged(Self.failures([.init(test: "T/a()", message: message)], total: 2))
             #expect(fewer.status == .runnerError, "\(message)")
             #expect(fewer.detail?.contains("2 tests ran, the baseline ran 3") == true, "\(message)")
@@ -216,7 +219,6 @@ struct DefectRegressionTests {
         // What the runners write for a crash
         for crash in [TestSummary.Failure(test: "T/a()", message: "Crash: xctest"),
                       .init(test: "T/a()", message: "Test crashed with signal segv."),
-                      .init(test: "T/a()", message: "The test runner exited with code 1 before finishing running tests."),
                       .init(test: "T/a()", message: "App (1234) encountered an error (Crash: App at f())"),
                       .init(test: "T/a()", message: "crashed: the test process exited with an unexpected signal", crashed: true)] {
             #expect(Self.judged(Self.failures([crash], total: 2)).status == .crash, "\(crash.message)")
@@ -237,10 +239,10 @@ struct DefectRegressionTests {
         #expect(!TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "App (12) encountered an error (no restart)"))
         #expect(TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "My-App (12) encountered an error (Early unexpected exit)"))
         #expect(TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "Shop - Dev (4321) encountered an error (Crash: Shop - Dev at f())"))
-        // A host that called exit(): how its process ended is the runner's record too
-        #expect(TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "App (1234) encountered an error (The test runner exited with code 1 before finishing running tests.)"))
+
         // An entry for the host whose text speaks of the process
-        #expect(TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: "The test runner exited with code 9"))
+        #expect(TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: "Early unexpected exit, operation never finished bootstrapping"))
+        #expect(!TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: "The test runner exited with code 1"))
         #expect(!TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: "the host ended unexpectedly"))
     }
 
@@ -265,7 +267,8 @@ struct DefectRegressionTests {
     }
 
     /// A result bundle of Xcode 27.2 for a package whose tests crash, call `exit(1)` and quote the words of a crash:
-    /// only the tests whose process crashed or exited are crashes.
+    /// only the test whose process crashed is a crash, not the one whose process exited. Xcode 26.2 writes
+    /// `Test crashed with signal abrt.` (or `trap.`) for the crash, and the same text for the exit.
     @Test func aResultBundleMarksOnlyTheRunnersRecordOfACrash() throws {
         let json = #"""
         {"result": "Failed", "totalTestCount": 7, "passedTests": 2, "failedTests": 5, "skippedTests": 0, "expectedFailures": 0, "testFailures": [
@@ -275,13 +278,14 @@ struct DefectRegressionTests {
           {"failureText": "Crash: xctest", "targetName": "KTests", "testIdentifierString": "BTests/testCrash()"},
           {"failureText": "failed - Crash: xctest", "targetName": "KTests", "testIdentifierString": "CTests/testFailQuote()"},
           {"failureText": "The test runner exited with code 1 before finishing running tests. This may be due to your code calling 'exit', consider adding a symbolic breakpoint on 'exit' to debug.", "targetName": "KTests", "testIdentifierString": "ETests/testExit()"},
-          {"failureText": "failed - The test runner exited with code 1", "targetName": "KTests", "testIdentifierString": "CTests/testExitQuote()"}]}
+          {"failureText": "failed - The test runner exited with code 1", "targetName": "KTests", "testIdentifierString": "CTests/testExitQuote()"},
+          {"failureText": "Test crashed with signal trap.", "targetName": "KTests", "testIdentifierString": "FTests/testIndex()"}]}
         """#
         let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         let summary = TestSummary.summary(resultBundle: object)
-        #expect(summary.failures.filter(\.isCrash).map(\.test) == ["BTests/testCrash()", "ETests/testExit()"])
+        #expect(summary.failures.filter(\.isCrash).map(\.test) == ["BTests/testCrash()", "FTests/testIndex()"])
         #expect(summary.failures.allSatisfy { $0.crashed != nil })
-        #expect(summary.detection.tests == ["BTests/testCrash()", "ETests/testExit()"])
+        #expect(summary.detection.tests == ["BTests/testCrash()", "FTests/testIndex()"])
     }
 
     /// The field goes through the journal, and a summary of an earlier version without it gives the same verdict

@@ -665,24 +665,23 @@ public struct TestSummary: Codable, Sendable, Equatable {
         /// `test`. Every text that a test writes there begins with words of its own (`XCTAssertEqual failed: …`,
         /// `failed - …` for `XCTFail`, `Issue recorded: …` for Swift Testing), so only the beginning of the text is
         /// read: `Crash: <process> …` (what Xcode writes for a test whose process crashed), `Test crashed with
-        /// signal …`, `The test runner exited with code …` (what Xcode 27.2 writes for a test whose process called
-        /// `exit`), `crashed: …` (`swift test`'s, in a summary of an earlier version), or `<host> (<pid>)
-        /// encountered an error (…)` that speaks of a crash or of how the process exited. An entry that stands for the host rather than a test
-        /// (`namesATest`) is a crash when its text speaks of one. The one reading of such texts: for a result
-        /// bundle, and for a summary without `crashed`.
+        /// signal …`, `crashed: …` (`swift test`'s, in a summary of an earlier version), or `<host> (<pid>)
+        /// encountered an error (…)` that speaks of a crash. An entry that stands for the host rather than a test
+        /// (`namesATest`) is a crash when its text speaks of one. A process that called `exit` did not crash: Xcode's
+        /// `The test runner exited with code 1 …` on a test is an ordinary failure of that test, which needs the
+        /// baseline's number of tests like any other (docs/limitations.md). The one reading of such texts: for a
+        /// result bundle, and for a summary without `crashed`.
         public static func runnerRecordsACrash(test: String, message: String) -> Bool {
-            if message.hasPrefix("Crash: ") || message.hasPrefix("Test crashed with signal") || message.hasPrefix("crashed: ")
-                || message.hasPrefix("The test runner exited with code") { return true }
+            if message.hasPrefix("Crash: ") || message.hasPrefix("Test crashed with signal") || message.hasPrefix("crashed: ") { return true }
             let words = message.lowercased()
-            let speaksOfTheProcess = words.contains("crash") || words.contains("unexpected exit") || words.contains("signal ")
-                || words.contains("exited with")
+            let speaksOfACrash = words.contains("crash") || words.contains("unexpected exit") || words.contains("signal ")
             // The host's name: no ":", not `failed` and no `failed - `, which every text of a test has before what it
             // quotes (`XCTAssertEqual failed: …`, `Issue recorded: …`, `failed - …`, `XCTAssertTrue failed - …`)
-            if speaksOfTheProcess,
+            if speaksOfACrash,
                message.range(of: #"^(?!failed\b)(?:(?!failed - )[^:\n])+ \(\d+\) encountered an error"#, options: .regularExpression) != nil {
                 return true
             }
-            return !Self.namesATest(test) && speaksOfTheProcess
+            return !Self.namesATest(test) && speaksOfACrash
         }
 
         /// False for an entry that stands for the process, not for a test: "<host> (<pid>) encountered an error".
