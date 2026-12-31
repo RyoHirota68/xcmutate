@@ -134,9 +134,8 @@ enum SwiftPMResults {
     /// The first line like SwiftPM's about a test process that died from a signal (`error: Process '…' exited with
     /// unexpected signal code <n>`), without what precedes it on its line.
     static func firstCrashLine(inLog log: String) -> String? {
-        for line in log.split(separator: "\n") where line.contains("error: Process '") && line.contains("signal") {
-            guard let start = line.range(of: "error: Process '") else { continue }
-            return String(line[start.lowerBound...])
+        for line in log.split(separator: "\n") where line.contains("signal") {
+            if let start = line.range(of: "error: Process '") { return String(line[start.lowerBound...]) }
         }
         return nil
     }

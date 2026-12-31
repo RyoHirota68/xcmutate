@@ -49,6 +49,8 @@ struct HostLoadTests {
     @Test func countsTheProcessorsOfTheMachine() {
         #expect(HostLoad.processors(stat: Self.stat) == 4)
         #expect(HostLoad.processors(stat: "cpu  1 2 3\nintr 1\n") == 0)
+        // A line with a digit after three letters is a processor's only when the letters are "cpu"
+        #expect(HostLoad.processors(stat: "cpu  1 2 3\nirq0 1\ncpu0 1 2 3\n") == 1)
         #expect(HostLoad.parse(loadavg: "1.0 1.0 1.0", meminfo: Self.meminfo, corePattern: nil, processors: 0) == nil)
     }
 
@@ -56,10 +58,13 @@ struct HostLoadTests {
         #expect(HostLoad.crashHandler(corePattern: Self.corePattern) == "/usr/lib/systemd/systemd-coredump")
         #expect(HostLoad.crashHandler(corePattern: "|/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -- %E") == "/usr/share/apport/apport")
         #expect(HostLoad.crashHandler(corePattern: "core\n") == nil)
+        // The file ends with a line break, which is not part of a program given without arguments
+        #expect(HostLoad.crashHandler(corePattern: "|/usr/bin/handler\n") == "/usr/bin/handler")
         #expect(HostLoad.crashHandler(corePattern: "/var/crash/core.%e.%p") == nil)
         // Unreadable or incomplete files give nothing
         #expect(HostLoad.parse(loadavg: "", meminfo: Self.meminfo, corePattern: nil, processors: 4) == nil)
         #expect(HostLoad.parse(loadavg: "1.0 1.0 1.0", meminfo: "MemTotal: 100 kB\n", corePattern: nil, processors: 4) == nil)
+        #expect(HostLoad.parse(loadavg: "1.0 1.0 1.0", meminfo: "MemTotal: 0 kB\nMemAvailable: 0 kB\n", corePattern: nil, processors: 4) == nil)
     }
 
     @Test func readsTheFilesOfProcOnLinuxOnly() throws {
@@ -119,6 +124,8 @@ struct HostLoadTests {
         #expect(SwiftPMResults.firstCrashLine(inLog: log) == Self.crashLine)
         #expect(SwiftPMResults.firstCrashLine(inLog: "printed: " + Self.crashLine) == Self.crashLine)
         #expect(SwiftPMResults.firstCrashLine(inLog: "[1/2] Testing A/b\n[2/2] Testing A/c\n") == nil)
+        // A test process that ended with an exit code, not from a signal, did not crash
+        #expect(SwiftPMResults.firstCrashLine(inLog: "error: Process '/w/x.xctest MarkdownTests.C/testD' exited with code 1\n") == nil)
     }
 
     static func timedOut(activated: Bool = true, line: String? = crashLine, handler: String? = nil) -> MutantObservation {

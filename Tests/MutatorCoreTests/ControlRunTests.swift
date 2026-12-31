@@ -1631,6 +1631,10 @@ struct ControlRunTests {
                 // Only a run without mutants before a mutant (`ensureClean`) that showed no failed test counts as a run
                 // without a result (for the warning hostCrashHandler): the one after mutant 0's second run
                 #expect(executor.runsWithoutResult == (evidence ? 0 : 1), "named \(named), xcodebuild \(xcodebuild)")
+                if !evidence {
+                    // The record of the run is named at the end ("none" only when there is none)
+                    #expect(executor.warnings.first { $0.kind == "possibleStateLeak" }?.message.hasSuffix(" Record: log") == true)
+                }
                 if evidence {
                     #expect(executor.warnings.first { $0.kind == "stateLeak" }?.message.contains("The tests failed once more without mutants after a run of this mutant") == true)
                 }
@@ -2038,6 +2042,8 @@ struct ControlRunTests {
             #expect((0..<2).map { resumed.results[$0]?.status } == [.killed, .survived])
             #expect(again.log == ["m0", "m0:all", "c", "m0:all"])
             #expect(resumed.resumedCount == 1)
+            // Mutant 1 was taken over, not run here (the warning hostCrashHandler counts only the mutants run here)
+            #expect(resumed.resumedIDs == [1])
             #expect(resumed.results[1]?.selectedTests == nil)
             #expect(resumed.results[1]?.narrowedOnly == nil)
 
@@ -2054,6 +2060,7 @@ struct ControlRunTests {
             half.behaviours = project.behaviours
             let completed = try run(half, mutants: 2, resuming: try #require(plain.journal), in: directory)
             #expect(completed.resumedCount == 0)
+            #expect(completed.resumedIDs.isEmpty)
             #expect((0..<2).map { completed.results[$0]?.status } == [.killed, .survived])
         }
     }
