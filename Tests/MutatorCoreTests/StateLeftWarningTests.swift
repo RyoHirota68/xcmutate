@@ -57,6 +57,51 @@ struct StateLeftWarningTests {
         }
     }
 
+    /// A run without mutants that ended in a crash of the test process (#629): the warning says so instead of "(?)",
+    /// names the test that was running when the runner knows it, and names a test that crashes now and then as a
+    /// cause as likely as state left behind.
+    @Test func aCrashWithoutMutantsIsSaidAndNamesATestThatCrashesNowAndThen() throws {
+        try withTemporaryDirectory { directory in
+            let (executor, workers) = try executor(workers: 1, in: directory)
+            let mutant = ConfigJournalAndReportTests.mutant(4)
+            failed(executor, after: mutant)
+            let running = TestSummary.Failure(test: "?", message: "crashed: the Swift Testing process exited with an unexpected signal while 2 of its tests were running (S/a(), S/b()); its output does not tell which of them crashed")
+            executor.warnStateLeft(workers[0], failed: ["?"], log: "/w/c1.log", crashes: [running])
+            let message = executor.warnings.first?.message ?? ""
+            #expect(message.hasPrefix("After the run of mutant #4 (App/Cart.swift:3, \(mutant.key)), the tests failed once without mutants (the test process crashed: the Swift Testing process exited with an unexpected signal while 2 of its tests were running (S/a(), S/b()); its output does not tell which of them crashed)."), "\(message)")
+            #expect(!message.contains("(?)") && !message.contains("Either that run left state behind"))
+            #expect(message.contains("A test that crashes now and then whatever the mutant (memory that it corrupts, a race, a fault in the runtime or a library) is as likely a cause as state that that run left behind"), "\(message)")
+            #expect(message.hasSuffix(" Log: /w/c1.log"))
+
+            // The test that crashed is known, and another test failed in the same run; the same mutant once more
+            let named = TestSummary.Failure(test: "S/c()", message: "crashed: the Swift Testing process exited with an unexpected signal")
+            executor.warnStateLeft(workers[0], failed: ["S/c()", "T/d()"], log: "/w/c2.log", crashes: [named])
+            #expect(executor.warnings.count == 1)
+            #expect(executor.warnings[0].message.contains(" The tests failed once more without mutants after a run of this mutant (the test process crashed in S/c(): the Swift Testing process exited with an unexpected signal; tests that failed as well: T/d()). Log: /w/c2.log"), "\(executor.warnings[0].message)")
+        }
+    }
+
+    /// The words for a run without mutants that did not pass: never "?" (#629).
+    @Test func theWordsForARunWithoutMutantsNeverSayAQuestionMark() {
+        typealias Failure = TestSummary.Failure
+        #expect(MutantExecutor.failureWords(failed: [], crashes: []) == "no result")
+        #expect(MutantExecutor.failureWords(failed: ["?"], crashes: []) == "a failure that names no test")
+        #expect(MutantExecutor.failureWords(failed: ["?", "T/a()", "T/a()"], crashes: []) == "T/a()")
+        #expect(MutantExecutor.failureWords(failed: ["T/a()", "T/b()", "T/c()", "T/d()"], crashes: []) == "T/a(), T/b(), T/c()")
+        #expect(MutantExecutor.failureWords(failed: ["?"], crashes: [Failure(test: "?", message: "crashed: a test process exited with an unexpected signal")])
+                == "the test process crashed: a test process exited with an unexpected signal")
+        // A crash that `xcodebuild` reports for the host: no test is named, the message is quoted as it is
+        #expect(MutantExecutor.failureWords(failed: ["App (123) encountered an error"], crashes: [Failure(test: "App (123) encountered an error", message: "Test crashed with signal segv.")])
+                == "the test process crashed: Test crashed with signal segv.")
+        let long = String(repeating: "x", count: 400)
+        #expect(MutantExecutor.failureWords(failed: ["?"], crashes: [Failure(test: "?", message: long)]) == "the test process crashed: " + String(long.prefix(300)) + "…")
+        // The run's description in the warning about a destination that is given up
+        let crashed: MutantExecutor.ControlResult = (false, ["?"], "/none.log", 12, [Failure(test: "?", message: "crashed: a test process exited with an unexpected signal")])
+        #expect(MutantExecutor.describe(failedControl: crashed) == "after 12 s, the test process crashed: a test process exited with an unexpected signal")
+        #expect(MutantExecutor.describe(failedControl: (false, ["?"], "/none.log", 12, [])) == "after 12 s, a failure that names no test")
+        #expect(MutantExecutor.describe(failedControl: (false, ["T/a()"], "/none.log", 12, [])) == "1 test failed after 12 s (T/a())")
+    }
+
     @Test func severalWorkersNameTheWorker() throws {
         try withTemporaryDirectory { directory in
             let (executor, workers) = try executor(workers: 2, in: directory)
