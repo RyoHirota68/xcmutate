@@ -9,7 +9,7 @@ Every mutant of a run gets one result. This page says, for each result, whether 
 | **NotReached** | **Yes.** No test runs this code at all | Write a test that calls it ([below](#notreached)) |
 | Accepted | No. You recorded it as equivalent | Nothing, unless the tool warns about it ([below](#accepted)) |
 | CompileError | No. The change did not compile and was left out | Nothing |
-| NotActivated, RunnerError | The tool could not judge the mutant | Look at the run, not at your tests ([below](#notactivated-and-runnererror)) |
+| NotActivated, RunnerError | The tool could not judge the mutant | Look at the run; for NotActivated, also at tests whose path can differ from the baseline's ([below](#notactivated-and-runnererror)) |
 
 Survived and NotReached are the *gaps*. The rest of this page is mostly about them.
 
@@ -105,12 +105,12 @@ The change did not compile, so the mutant was removed and the project was built 
 
 ## NotActivated and RunnerError
 
-The tool could not judge these mutants, so they are not in the score, and the run ends with exit code 7. They say something about the run, not about your tests:
+The tool could not judge these mutants, so they are not in the score, and the run ends with exit code 7:
 
-- **NotActivated**: the tests passed but there is no record that the mutant was switched on. This is a fault of the tool or of the test setup.
+- **NotActivated**: the tests passed, as many as in the baseline, but there is no record that the mutant was switched on. Only mutants whose code the baseline reached are run. Either the tests did not reach the code in this run, or the record was not written, a fault of the tool or of the test setup; the tool cannot tell which. A test does not reach the same code in every run when its path depends on something that differs from the baseline's run: random values or the time, or the tests that ran before it in the same process, which differ when the tests are narrowed (`--select-tests reach`) or the mutant runs in a shared process after other mutants (`--shared-process`).
 - **RunnerError**: the run could not be judged, even after one retry. For example, the test process ended without a result, or a different number of tests ran than without mutants.
 
-Run those mutants again (`--only <key>`). If they keep failing, the warnings of the run and the logs it names say what happened ([reports.md](reports.md#warnings)). A tool fault is worth an [issue](https://github.com/RyoHirota68/xcmutate/issues).
+Run those mutants again (`--only <key>`). A NotActivated mutant may then get a verdict or be NotActivated again; neither shows which cause applied. If they keep failing, the warnings of the run and the logs it names say what happened ([reports.md](reports.md#warnings)). A tool fault is worth an [issue](https://github.com/RyoHirota68/xcmutate/issues).
 
 ## What score to aim for
 

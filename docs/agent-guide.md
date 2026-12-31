@@ -148,7 +148,7 @@ Then read `complete`, `warnings`, `unevaluatedCount`, `interrupted` and `pending
 | Warning | What it means for you |
 |---|---|
 | `workerDropped`, `runnerError` | Mutants could not be run. Report what the message says (often a system dialog on the simulator) |
-| `stateLeak`, `dependentTests` | A test leaves state behind, or needs another suite to run first. Results are valid; name the test in your report |
+| `stateLeak`, `dependentTests` | A test leaves state behind or does not always pass (`stateLeak` cannot tell which), or needs another suite to run first. The failure named in the warning is not counted; name the test in your report. A test that does not always pass can also fail by chance in a mutant's run: run again with `--only <key>` the mutants whose `killedBy` (in `results` of the JSON report) contains a test that failed in that run without mutants (the message names up to three; the log it names has all), and report a mutant that is not detected again as not confirmed |
 | `testSelectionFallback`, `reachSelectionUnavailable`, `sharedProcessUnavailable`, `directLaunchUnavailable` | A faster mode was not used. The run was slower; the results are valid |
 | `sampled`, `timeLimit` | The report covers part of the mutants. Say how many were left out. After `timeLimit`, `--resume` can run the rest ("Other situations" below), unless every mutant had a result and the limit stopped the last check: then run again without `--resume` |
 | `checkNotRepeated` | The run continued one that was stopped in its check for state left by earlier runs, which `--resume` cannot repeat. The results stand without it and a gate is not confirmed. Run again without `--resume` |

@@ -94,6 +94,15 @@ public enum Judgement {
         name.contains("/") && name.hasSuffix("()") && !name.contains(" ") && !name.hasPrefix("\"")
     }
 
+    /// The detail of NotActivated: the tests passed, as many as in the baseline, and no activation record was written.
+    /// Every mutant that is run was reached in the baseline (the others are NotReached). What is observed is only the
+    /// missing record, so the detail names the possible causes without stating one: a test whose path depends on what
+    /// differs from the baseline's run (its inputs, or the tests run before it, which narrowed tests and shared
+    /// processes change), or a record that was not written (the tool or the test setup).
+    static let notActivatedDetail = "tests passed but the switch was never evaluated as active (no activation record), although the baseline reached this code. "
+        + "Either a test's path depends on something that differs from the baseline's run (random values, the time, which tests ran before it, as with narrowed tests or a shared process) and this run did not reach the code, "
+        + "or the record was not written (a fault of the tool or of the test setup)"
+
     public static func classify(exitStatus: Int32, timedOut: Bool, summary: TestSummary?, activated: Bool,
                                 timeout: Double, logText: String) -> Result {
         classify(exitStatus: exitStatus, timedOut: timedOut, summary: summary, activated: activated, timeout: timeout,
@@ -123,7 +132,7 @@ public enum Judgement {
             }
             return activated
                 ? Result(status: .survived, killedBy: [], detail: nil)
-                : Result(status: .notActivated, killedBy: [], detail: "tests passed but the switch was never evaluated as active")
+                : Result(status: .notActivated, killedBy: [], detail: Self.notActivatedDetail)
         }
         if let summary, summary.failedTests > 0 {
             guard activated else {
