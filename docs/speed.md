@@ -329,7 +329,7 @@ What the table says about choosing a number:
 - More than 3 workers were not measured. Memory per simulator was not measured either.
 - On a shared machine, pass simulators that you reserved with repeated `--destination` rather than letting the tool create some.
 - Count one simulator per four cores and eight GB of memory. With more workers than that, `run` gives the warning `workersAboveMachine`; the verdicts are the same, but the workers' runs slow each other down, and the run can take longer than with fewer. See [two workers on a small machine](#two-workers-on-a-small-machine) below.
-- A Timeout seen while several workers run is run again alone at the end, because a busy machine makes slow mutants look like hangs. Mutants that really loop forever therefore cost two timeouts.
+- A Timeout is run again alone at the end, with one worker as with several, because a busy machine makes slow mutants look like hangs. Mutants that really loop forever therefore cost two timeouts.
 
 #### Two workers on a small machine
 

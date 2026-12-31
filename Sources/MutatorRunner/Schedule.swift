@@ -17,7 +17,8 @@ import MutatorCore
 /// - `confirm`: mutants whose tests passed in a shared process, waiting for a new process started by the tool.
 /// - `alone`: mutants that wait for a run of their own, with the note that the report gives for it.
 /// - `recheck`: survivors of their narrowed tests that wait for the run against the whole selection.
-/// - `provisional`: results seen while workers ran side by side, decided by one more run alone at the end.
+/// - `provisional`: Timeouts, and detections seen while workers ran side by side, decided by one more run alone at the
+///   end.
 /// - `pending`: the keys that end without a verdict because the run was cut short.
 /// - `rechecking` / `confirmingAgainstAll`: mutants whose next run is against the whole selection (a recheck of a
 ///   survivor, `--confirm-kills full`). Kept after the run, since the result's detail depends on them.
