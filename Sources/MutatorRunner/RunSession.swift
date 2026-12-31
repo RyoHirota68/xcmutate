@@ -945,16 +945,12 @@ public final class RunSession {
         guard let ancestor = try? Subprocess.capture(["git", "-C", root, "merge-base", "--is-ancestor", map.commit, "HEAD"], timeout: 60, interruptedBy: stop), ancestor.status == 0 else {
             return (nil, map.commit, [], [], ["the map's commit \(map.commit.prefix(10)) is not an ancestor of HEAD in this clone (fetch the history, or make a new map)"], digest)
         }
-        var changed: Set<String> = []
-        for arguments in [["diff", "--name-only", "--no-renames", map.commit, "HEAD"], ["diff", "--name-only", "--no-renames", "HEAD"], ["ls-files", "--others", "--exclude-standard"]] {
-            guard let out = try? Subprocess.capture(["git", "-C", root, "-c", "core.quotepath=false"] + arguments, timeout: 120, interruptedBy: stop), out.status == 0 else {
-                return (nil, map.commit, [], [], ["git could not list the files changed since \(map.commit.prefix(10))"], digest)
-            }
-            changed.formUnion(out.output.split(whereSeparator: \.isNewline).map(String.init))
-        }
+        // The map, and what the run writes, may lie outside the root without being ignored by git. Not the config
+        // file: a change of it can change the build and the tests, as any other file outside the root
+        let (files, rootPrefix, problem) = ChangedPaths.forImpact(since: map.commit, root: root, ignoring: [url.path] + ownPaths, interruptedBy: stop)
+        if let problem { return (nil, map.commit, files, [], [problem], digest) }
         let targets = TestSelector.testTargets(xctestrun: xctestrun).filter { !$0.isUITest }.map(\.name)
-        let files = changed.sorted()
-        switch map.selection(changed: files, source: { try? String(contentsOf: self.config.root.appendingPathComponent($0), encoding: .utf8) }, testTargets: targets) {
+        switch map.selection(changed: files, source: { try? String(contentsOf: self.config.root.appendingPathComponent($0), encoding: .utf8) }, testTargets: targets, rootPrefix: rootPrefix) {
         case let .suites(suites, newSuites):
             if suites.isEmpty { return (nil, map.commit, files, [], ["none of the changed files is in the map or declares tests"], digest) }
             return (suites, map.commit, files, newSuites, [], digest)

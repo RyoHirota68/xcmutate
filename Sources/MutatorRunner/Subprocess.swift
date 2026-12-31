@@ -391,14 +391,19 @@ enum Subprocess {
     }
 
     /// - Parameter inheritsEnvironment: false: the process gets `environment` alone, not this process's environment as well.
+    /// - Parameter errorPath: where standard error goes; nil: into `logPath` with standard output.
     private static func start(_ arguments: [String], cwd: String?, environment: [String: String], logPath: String,
-                              inheritsEnvironment: Bool = true) throws -> pid_t {
+                              errorPath: String? = nil, inheritsEnvironment: Bool = true) throws -> pid_t {
         var fileActions = newSpawnFileActions()
         posix_spawn_file_actions_init(&fileActions)
         defer { posix_spawn_file_actions_destroy(&fileActions) }
         posix_spawn_file_actions_addopen(&fileActions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_addopen(&fileActions, 1, logPath, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
-        posix_spawn_file_actions_adddup2(&fileActions, 1, 2)
+        if let errorPath {
+            posix_spawn_file_actions_addopen(&fileActions, 2, errorPath, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+        } else {
+            posix_spawn_file_actions_adddup2(&fileActions, 1, 2)
+        }
         if let cwd { posix_spawn_file_actions_addchdir_np(&fileActions, cwd) }
 
         var env = inheritsEnvironment ? ProcessInfo.processInfo.environment : [:]
@@ -420,6 +425,7 @@ enum Subprocess {
 
     /// - Parameters:
     ///   - logPath: File to which standard output and standard error are written.
+    ///   - errorPath: File to which standard error is written instead (nil: `logPath`). The log watch reads `logPath` only.
     ///   - timeout: When exceeded, the process group is stopped as `stop` says.
     ///   - stop: How a child that timed out, or that an interrupt (Ctrl-C) reaches, is stopped.
     ///   - interruptedBy: The stop of the run that the command belongs to: when that run is cut short, the child is
@@ -427,10 +433,10 @@ enum Subprocess {
     ///     (deleting a worker simulator, stopping a test host): it runs although its run was cut short.
     static func run(
         _ arguments: [String], cwd: String? = nil, environment: [String: String] = [:],
-        logPath: String, timeout: TimeInterval? = nil, stop: Stop = .graceful(seconds: 5), interruptedBy runStop: RunStop?,
+        logPath: String, errorPath: String? = nil, timeout: TimeInterval? = nil, stop: Stop = .graceful(seconds: 5), interruptedBy runStop: RunStop?,
         watch: LogWatch? = nil
     ) throws -> ProcessOutcome {
-        let pid = try start(arguments, cwd: cwd, environment: environment, logPath: logPath)
+        let pid = try start(arguments, cwd: cwd, environment: environment, logPath: logPath, errorPath: errorPath)
         defer { ChildRegistry.shared.remove(pid) }
 
         let start = Date()
@@ -704,6 +710,23 @@ enum Subprocess {
                         interruptedBy runStop: RunStop?) throws -> (status: Int32, output: String) {
         let captured = try captureOutcome(arguments, cwd: cwd, environment: environment, timeout: timeout, interruptedBy: runStop)
         return (captured.outcome.status, captured.output)
+    }
+
+    /// `capture` with standard output as bytes and standard error apart, for output that must not have git's warnings
+    /// mixed into it (NUL-separated paths).
+    /// `directory`: where the two files are kept while the command runs (removed after).
+    static func captureSeparately(_ arguments: [String], cwd: String? = nil, timeout: TimeInterval? = 120,
+                                  directory: URL = FileManager.default.temporaryDirectory,
+                                  interruptedBy runStop: RunStop?) throws -> (status: Int32, output: Data, errors: String) {
+        let base = directory.appendingPathComponent("\(ToolInfo.name)-\(UUID().uuidString)").path
+        let log = base + ".out", errors = base + ".err"
+        defer {
+            try? FileManager.default.removeItem(atPath: log)
+            try? FileManager.default.removeItem(atPath: errors)
+        }
+        let outcome = try run(arguments, cwd: cwd, logPath: log, errorPath: errors, timeout: timeout, interruptedBy: runStop)
+        let said = FileManager.default.contents(atPath: errors).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        return (outcome.status, FileManager.default.contents(atPath: log) ?? Data(), said)
     }
 
     /// `capture` with the whole outcome, which also tells whether the command was stopped at its time limit.
