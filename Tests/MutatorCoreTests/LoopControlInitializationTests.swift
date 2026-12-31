@@ -1,0 +1,499 @@
+@testable import MutatorCore
+import Foundation
+import Testing
+
+/// `continue` → `break` inside a `switch` runs the statements after the `switch`. When a variable declared without a
+/// value before the `switch` is then read on a path that has not assigned it (or a `let` is assigned twice), the whole
+/// function does not compile and every mutant of it is lost as CompileError (#622): such a mutant is not made.
+/// Each `continue` of the program says whether its mutant is made (`// made`) or not (`// skipped`); each function
+/// differs from a made one in one thing only.
+@Suite("loop-control: a break that would leave a variable uninitialized")
+struct LoopControlInitializationTests {
+    static let program = """
+    @propertyWrapper struct Zero { var wrappedValue: Int = 0 }
+    enum Token { case number(Int), open, close }
+
+    // The shape of #622
+    func load(_ tokens: [Token]) -> [Int] {
+        var stack: [Int] = []
+        var result: [Int] = []
+        var index = 0
+        while index < tokens.count {
+            let value: Int
+            switch tokens[index] {
+            case .number(let n):
+                value = n * 2
+            case .open:
+                stack.append(0)
+                index += 1
+                continue // skipped
+            case .close:
+                value = stack.removeLast()
+            }
+            index += 1
+            if stack.isEmpty { result.append(value) } else { stack[stack.count - 1] += value }
+        }
+        return result
+    }
+    func declaredBeforeTheLoop(_ xs: [Int]) -> Int {
+        var last: Int
+        var n = 0
+        for x in xs {
+            switch x {
+            case 0: continue // skipped
+            default: last = x
+            }
+            n += last
+        }
+        return n
+    }
+    func assignedBeforeTheContinue(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0:
+                value = -1
+                continue // made
+            default: value = x
+            }
+            n += value
+        }
+        return n
+    }
+    func assignedAfterTheContinue(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            switch x % 3 {
+            case 0:
+                if x > 5 { continue } // skipped
+                value = 0
+            default: value = x
+            }
+            n += value
+        }
+        return n
+    }
+    func notReadAfterTheSwitch(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0: continue // made
+            default: value = x; n += value
+            }
+            n += 1
+        }
+        return n
+    }
+    func readThroughABase(_ xs: [Int]) -> Int {
+        struct Box { var value = 0 }
+        var box = Box()
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0: continue // made
+            default: value = x; box.value += value
+            }
+            box.value += 1
+        }
+        return box.value
+    }
+    func optionalVar(_ xs: [Int]) -> Int {
+        var last: Int?
+        var n = 0
+        for x in xs {
+            switch x {
+            case 0: continue // made
+            default: last = x
+            }
+            n += last ?? 0
+        }
+        return n
+    }
+    func unwrappedVar(_ xs: [Int]) -> Int {
+        var last: Int!
+        var n = 0
+        for x in xs {
+            switch x {
+            case 0: continue // made
+            default: last = x
+            }
+            n += last ?? 0
+        }
+        return n
+    }
+    // Only `T?` and `T!` start as nil
+    func optionalSpelledOut(_ xs: [Int]) -> Int {
+        var last: Optional<Int>
+        var n = 0
+        for x in xs {
+            switch x {
+            case 0: continue // skipped
+            default: last = x
+            }
+            n += last ?? 0
+        }
+        return n
+    }
+    func wrapped(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            @Zero var value: Int
+            switch x {
+            case 0: continue // made
+            default: value = x
+            }
+            n += value
+        }
+        return n
+    }
+    func assignedBeforeTheLoop(_ xs: [Int]) -> Int {
+        let base: Int
+        base = xs.count
+        var n = 0
+        for x in xs {
+            switch x {
+            case 0: continue // made
+            default: n += x
+            }
+            n += base
+        }
+        return n
+    }
+    func shadowedInTheCase(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0:
+                var value = 0
+                value = 5
+                n += value
+                continue // skipped
+            default: value = x
+            }
+            n += value
+        }
+        return n
+    }
+    func shadowedByThePattern(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0: value = 1
+            case var value:
+                value = 5
+                n += value
+                continue // skipped
+            }
+            n += value
+        }
+        return n
+    }
+    func letAssignedAgain(_ xs: [Int]) -> String {
+        var text = ""
+        for x in xs {
+            let label: String
+            switch x {
+            case 0:
+                label = "zero"
+                text += label
+                continue // skipped
+            default: break
+            }
+            label = "n"
+            text += label
+        }
+        return text
+    }
+    func letAssignedAgainInABranch(_ xs: [Int]) -> String {
+        var text = ""
+        for x in xs {
+            let label: String
+            switch x {
+            case 0:
+                label = "zero"
+                text += label
+                continue // skipped
+            default: break
+            }
+            if x > 5 { label = "big" } else { label = "small" }
+            text += label
+        }
+        return text
+    }
+    func varAssignedAgain(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            var value: Int
+            switch x {
+            case 0:
+                value = 1
+                continue // made
+            default: value = x
+            }
+            value = 2
+            n += value
+        }
+        return n
+    }
+    func readByShorthand(_ xs: [Int?]) -> Int {
+        var n = 0
+        for x in xs {
+            let cached: Int?
+            switch x {
+            case nil: continue // skipped
+            default: cached = x
+            }
+            guard let cached else { continue } // made
+            n += 1
+        }
+        return n
+    }
+    func readByACapture(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0: continue // skipped
+            default: value = x
+            }
+            let one = { [value] in 1 }
+            n += one()
+        }
+        return n
+    }
+    func readByALocalFunction(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            func show() { n += value }
+            func outer() { show() }
+            switch x {
+            case 0: continue // skipped
+            default: value = x
+            }
+            outer()
+        }
+        return n
+    }
+    func outerVariableAssigned(_ xs: [Int]) -> Int {
+        var value: Int
+        value = 0
+        var n = value
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0: continue // skipped
+            default: value = x
+            }
+            n += value
+        }
+        return n
+    }
+    func outerVar(_ xs: [Int]) -> String {
+        var label: String
+        var text = ""
+        for x in xs {
+            let label: String
+            switch x {
+            case 0:
+                label = "zero"
+                text += label
+                continue // skipped
+            default: break
+            }
+            label = "n"
+            text += label
+        }
+        label = text
+        return label
+    }
+    final class Holder {
+        var xs: [Int] = [0, 11]
+        var n = 0
+        deinit {
+            for x in xs {
+                let value: Int
+                switch x {
+                case 0: continue // skipped
+                default: value = x
+                }
+                n += value
+            }
+        }
+    }
+    func insideIfConfig(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            #if true
+            switch x {
+            case 0: continue // skipped
+            default: value = x
+            }
+            #endif
+            n += value
+        }
+        return n
+    }
+    // The continues of loops inside a switch are not inside that switch
+    func loopsInsideASwitch(_ xs: [Int], _ y: Int) -> Int {
+        var n = 0
+        for _ in 0..<2 {
+            let value: Int
+            switch y {
+            case 0:
+                for x in xs { if x == 0 { continue }; n += x } // made
+                var i = 0
+                while i < 2 { i += 1; if i == 1 { continue }; n += i } // made
+                var j = 0
+                repeat { j += 1; if j == 1 { continue }; n += j } while j < 2 // made
+                value = 1
+            default: value = 2
+            }
+            n += value
+        }
+        return n
+    }
+    // Names outside the closure, the nested function or the getter that holds the loop are other variables
+    func loopInAClosure(_ xs: [Int]) -> Int {
+        let total: Int
+        let sum = { (total: Int) -> Int in
+            var n = total
+            for x in xs {
+                switch x {
+                case 0: continue // made
+                default: n += x
+                }
+                n += total
+            }
+            return n
+        }
+        total = sum(1)
+        return total
+    }
+    func loopInANestedFunction(_ xs: [Int]) -> Int {
+        let total: Int
+        func sum(_ total: Int) -> Int {
+            var n = 0
+            for x in xs {
+                switch x {
+                case 0: continue // made
+                default: n += x
+                }
+                n += total
+            }
+            return n
+        }
+        total = sum(1)
+        return total
+    }
+    func loopInAGetter(_ xs: [Int]) -> Int {
+        let total: Int
+        var sum: Int {
+            var n = 0
+            for x in xs {
+                switch x {
+                case 0: continue // made
+                default: n += x
+                }
+                n += total
+            }
+            return n
+        }
+        total = 1
+        return sum
+    }
+    // A statement after the loop is not after the switch
+    func readAfterAFor(_ xs: [Int]) -> Int {
+        let total: Int
+        var n = 0
+        for x in xs {
+            switch x {
+            case 0: continue // made
+            default: n += x
+            }
+            n += 1
+        }
+        total = n
+        return total
+    }
+    func readAfterAWhile(_ xs: [Int]) -> Int {
+        let total: Int
+        var n = 0
+        var i = 0
+        while i < xs.count {
+            i += 1
+            switch xs[i - 1] {
+            case 0: continue // made
+            default: n += 1
+            }
+            n += 1
+        }
+        total = n
+        return total
+    }
+    func readAfterARepeat(_ xs: [Int]) -> Int {
+        let total: Int
+        var n = 0
+        var i = 0
+        repeat {
+            i += 1
+            switch i {
+            case 1: continue // made
+            default: n += 1
+            }
+            n += 1
+        } while i < xs.count
+        total = n
+        return total
+    }
+    _ = Holder()
+    print(load([.number(1), .open, .number(2), .close]), declaredBeforeTheLoop([0, 1]), assignedBeforeTheContinue([0, 2]),
+          assignedAfterTheContinue([0, 3]), notReadAfterTheSwitch([0, 4]), readThroughABase([0, 5]), optionalVar([0, 6]),
+          unwrappedVar([0, 7]), optionalSpelledOut([0, 8]), wrapped([0, 9]), assignedBeforeTheLoop([0, 10]),
+          shadowedInTheCase([0, 11]), shadowedByThePattern([0, 12]), letAssignedAgain([0, 13]),
+          letAssignedAgainInABranch([0, 14]), varAssignedAgain([0, 15]), readByShorthand([nil, 16]), readByACapture([0, 17]),
+          readByALocalFunction([0, 18]), outerVariableAssigned([0, 19]), outerVar([0, 20]), insideIfConfig([0, 21]),
+          loopsInsideASwitch([0, 22], 0), loopInAClosure([0, 23]), loopInANestedFunction([0, 24]), loopInAGetter([0, 25]),
+          readAfterAFor([0, 26]), readAfterAWhile([0, 27]), readAfterARepeat([0, 28]))
+
+    """
+
+    /// The lines of the program with a `continue`, by their mark.
+    static func marked(_ mark: String) -> [Int] {
+        program.split(separator: "\n", omittingEmptySubsequences: false).enumerated()
+            .filter { $0.element.contains("continue") && $0.element.hasSuffix("// \(mark)") }.map { $0.offset + 1 }
+    }
+
+    @Test func aContinueIsTurnedIntoBreakOnlyWhereTheFunctionStillCompiles() {
+        let made = generate(Self.program, options: GeneratorOptions(operators: [.loopControl])).mutants
+            .filter { $0.original == "continue" }.map(\.start.line)
+        #expect(Self.marked("made").count == 18 && Self.marked("skipped").count == 15)
+        #expect(made == Self.marked("made"))
+    }
+
+    /// The compiler is the judge of the marks: each skipped `continue`, written as `break`, does not compile, and the
+    /// mutants that are made compile, embedded together.
+    @Test(.enabled(if: swiftcAvailable), .timeLimit(.minutes(5)))
+    func theSkippedContinuesDoNotCompileAsBreakAndTheOthersDo() throws {
+        try withTemporaryDirectory { directory in
+            let original = try compileSwift(Self.program, in: directory, name: "original", arguments: ["-swift-version", "5"])
+            try #require(original.status == 0, "the original must compile:\n\(original.output)")
+            for line in Self.marked("skipped") {
+                var lines = Self.program.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                lines[line - 1] = lines[line - 1].replacingOccurrences(of: "continue", with: "break")
+                let mutated = try compileSwift(lines.joined(separator: "\n"), in: directory, name: "skipped\(line)", arguments: ["-swift-version", "5"])
+                #expect(mutated.status != 0 && mutated.output.contains("initialized"), "line \(line):\n\(mutated.output)")
+            }
+            let result = FileProcessor(options: GeneratorOptions(operators: [.loopControl])).process(source: Self.program, file: "main.swift", firstID: 0)
+            expectValidInstrumentation(result)
+            let instrumented = try compileSwift(result.instrumented, in: directory, name: "instrumented", arguments: ["-swift-version", "5"])
+            #expect(instrumented.status == 0, "\(instrumented.output)")
+        }
+    }
+}

@@ -292,14 +292,14 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
     /// (an assignment in a branch before the `switch` does not make it assigned), unless the `continue`'s case assigns
     /// it in a statement before the `continue` and nothing after the `switch` assigns it again.
     static func breakLeavesUninitialized(_ node: Syntax) -> Bool {
-        // The innermost switch that the break would leave, and the nodes from the continue up to it
+        // The innermost switch that the break would leave, and the nodes from the continue up to it. (The caller has
+        // checked that a loop comes before any closure or function, so the walk ends at a switch or at that loop.)
         var current = node.parent
         var switchNode: Syntax?
         var path: [Syntax] = [node]
         while let n = current {
             if n.is(SwitchExprSyntax.self) { switchNode = n; break }
-            if n.is(ForStmtSyntax.self) || n.is(WhileStmtSyntax.self) || n.is(RepeatStmtSyntax.self)
-                || n.is(ClosureExprSyntax.self) || n.is(FunctionDeclSyntax.self) { return false }
+            if n.is(ForStmtSyntax.self) || n.is(WhileStmtSyntax.self) || n.is(RepeatStmtSyntax.self) { return false }
             path.append(n)
             current = n.parent
         }
@@ -336,19 +336,19 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         var insideLoop = true
         var item = switchNode
         while let parent = item.parent {
-            if parent.is(ClosureExprSyntax.self) || parent.is(AccessorBlockSyntax.self) || parent.is(SourceFileSyntax.self)
-                || (parent.isProtocol(DeclSyntaxProtocol.self) && !parent.is(VariableDeclSyntax.self) && !parent.is(IfConfigDeclSyntax.self)) { break }
+            // A loop reaches a variable declaration only through a closure or an accessor block, where the walk stops
+            if parent.is(ClosureExprSyntax.self) || parent.is(AccessorBlockSyntax.self)
+                || (parent.isProtocol(DeclSyntaxProtocol.self) && !parent.is(IfConfigDeclSyntax.self)) { break }
             if let list = parent.as(CodeBlockItemListSyntax.self) {
                 let statements = Array(list)
                 let index = statements.firstIndex { $0.id == item.id } ?? statements.count
-                if insideLoop, index < statements.count { after += statements[(index + 1)...].map(Syntax.init) }
+                if insideLoop { after += statements.dropFirst(index + 1).map(Syntax.init) }
                 for statement in statements[..<index].reversed() {
                     if let variable = statement.item.as(VariableDeclSyntax.self) {
                         let uninitialized = Dictionary(uninitializedNames(variable), uniquingKeysWith: { first, _ in first })
                         for name in variable.bindings.flatMap({ boundNames(in: Syntax($0.pattern)) }) where !seen.contains(name) {
                             seen.insert(name)
                             if let isLet = uninitialized[name], !pendingAssigned.contains(name) { declared[name] = isLet }
-                            pendingAssigned.remove(name)
                         }
                     } else if let function = statement.item.as(FunctionDeclSyntax.self), let body = function.body {
                         localFunctions[function.name.text, default: []].formUnion(referencedNames(in: Syntax(body)))
@@ -360,7 +360,6 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             if parent.is(ForStmtSyntax.self) || parent.is(WhileStmtSyntax.self) || parent.is(RepeatStmtSyntax.self) { insideLoop = false }
             item = parent
         }
-        guard !declared.isEmpty else { return false }
         var read = after.reduce(into: Set<String>()) { $0.formUnion(referencedNames(in: $1)) }
         // A call of a local function uses what its body uses (and what the functions it calls use)
         while true {
@@ -378,16 +377,16 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         }
     }
 
-    /// The names of a declaration that it leaves without a value: no initializer, not an optional `var` (which starts
-    /// as `nil`), not computed (accessors), not wrapped (attributes).
+    /// The names of a declaration that it leaves without a value: no initializer, not a `var` of type `T?` or `T!` (which
+    /// starts as `nil`), not computed (accessors), not wrapped (attributes).
     private static func uninitializedNames(_ variable: VariableDeclSyntax) -> [(String, Bool)] {
         guard variable.attributes.isEmpty else { return [] }
         let isLet = variable.bindingSpecifier.tokenKind == .keyword(.let)
         return variable.bindings.flatMap { binding -> [(String, Bool)] in
             guard binding.initializer == nil, binding.accessorBlock == nil else { return [] }
+            // Only the sugared `T?` and `T!` start as nil (`Optional<T>` spelled out does not)
             if !isLet, let type = binding.typeAnnotation?.type,
-               type.is(OptionalTypeSyntax.self) || type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self)
-                || type.as(IdentifierTypeSyntax.self)?.name.text == "Optional" { return [] }
+               type.is(OptionalTypeSyntax.self) || type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) { return [] }
             return boundNames(in: Syntax(binding.pattern)).map { ($0, isLet) }
         }
     }
