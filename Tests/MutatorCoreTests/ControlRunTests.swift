@@ -2904,6 +2904,11 @@ struct ControlRunTests {
         let few = MutantExecutor.aloneWaiting((shared: 1, confirm: 0, alone: 0, recheck: 0), sharedGiven: true, directOnly: false, waitingAlone: [],
                                               shared: [], confirm: [], held: [m[2], m[3]], settled: { _ in false }, rechecking: { _ in false }, whole: whole)
         #expect(few.counts == (shared: 0, confirm: 0, alone: 1, recheck: 0))
+        // A mutant held by two workers (one of them set it back) counts once
+        let twice = MutantExecutor.aloneWaiting((shared: 3, confirm: 0, alone: 0, recheck: 0), sharedGiven: true, directOnly: false, waitingAlone: [],
+                                                shared: [], confirm: [], held: [m[2], m[2]], settled: { _ in false }, rechecking: { _ in false }, whole: whole)
+        #expect(twice.counts == (shared: 2, confirm: 0, alone: 1, recheck: 0))
+        #expect(twice.whole == 1)
         // Without shared processes, or given up for processes started by the tool: the counts stand, and the queues for a
         // shared process and a new process run alone too
         for (given, directOnly) in [(false, false), (true, true)] {

@@ -1605,7 +1605,7 @@ final class MutantExecutor: @unchecked Sendable {
     typealias WaitingCounts = (shared: Int, confirm: Int, alone: Int, recheck: Int)
 
     /// The counts of `waitingCounts` with the mutants that workers run alone now (`held`: those of them without a result
-    /// that are not queued again or rechecked), and how many of the runs alone are against the whole selection (`whole`):
+    /// that are not queued again or rechecked, each once), and how many of the runs alone are against the whole selection (`whole`):
     /// of the mutants queued for a run alone (and, while shared processes are not in use, of those that wait for a shared
     /// process or a new process, which run alone then) and of the held ones.
     static func aloneWaiting(_ counts: WaitingCounts, sharedGiven: Bool, directOnly: Bool, waitingAlone: [Mutant], shared: [Mutant],
@@ -1614,7 +1614,8 @@ final class MutantExecutor: @unchecked Sendable {
         let sharing = sharedGiven && !directOnly
         let queued = waitingAlone + (sharing ? [] : shared + confirm)
         let queuedIDs = Set(queued.map(\.id))
-        let running = held.filter { !settled($0.id) && !rechecking($0.id) && !queuedIDs.contains($0.id) }
+        var seen = queuedIDs
+        let running = held.filter { !settled($0.id) && !rechecking($0.id) && seen.insert($0.id).inserted }
         var counts = counts
         // With shared processes, `waitingCounts` counts a held mutant with those that wait for a shared process
         if sharing {
@@ -3264,10 +3265,8 @@ final class MutantExecutor: @unchecked Sendable {
 
     private func runAlone(_ mutant: Mutant, note: String?, worker: Worker, provisional: Bool, paused: Bool) throws {
         let aloneStart = Date()
-        // An entry left from an earlier run alone of this worker is not counted: that mutant has a result, or is queued again
         locked { aloneHeld[worker.index] = mutant }
-        // The kind of run for the estimate: every test, or the suites run first of a mutant that would run them all
-        let wholeRun = runsAgainstWhole(mutant)
+        defer { locked { aloneHeld[worker.index] = nil } }
         // A mutant that is to run against all selected tests runs first the suites that detected other mutants of its
         // declaration, by themselves, when that is likely to save time (`plan` then gives those suites)
         if plan(mutant).selected == nil {
@@ -3286,6 +3285,9 @@ final class MutantExecutor: @unchecked Sendable {
             }
             planned = plan(mutant)
         }
+        // The kind of run for the estimate, now that its tests are chosen: every test, or the suites run first of a
+        // mutant that would run them all
+        let wholeRun = runsAgainstWhole(mutant)
         let scope = ControlScope(selected: planned.selected)
         // The mutant's tests must have passed without mutants on this destination before it is judged there
         guard ensureClean(worker, scope: scope) else {
