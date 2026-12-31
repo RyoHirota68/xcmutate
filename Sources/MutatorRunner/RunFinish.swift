@@ -49,9 +49,13 @@ extension RunSession {
         guard !stop.isStopped else { result.check = .stopped; return result }
         let place = Self.finalBaselinePlace(worker: index, description: xcode.placeDescription)
         if finalOutcome.status != 0 || finalOutcome.timedOut || (finalSummary?.failedTests ?? 1) > 0 {
-            let failures = finalSummary?.failures.prefix(3).map(\.test).joined(separator: ", ") ?? "unknown"
+            let crashes = finalSummary?.failures.filter(MutantExecutor.isCrashOfTheProcess) ?? []
+            let failures = finalSummary.map { MutantExecutor.failureWords(failed: $0.failures.map(\.test), crashes: crashes) } ?? "unknown"
+            // A crash names a test that crashes now and then as a cause as likely as state left behind
+            let causes = crashes.isEmpty ? "State left by earlier runs (UserDefaults, files, databases) or flaky tests may have affected the results."
+                : "A test that crashes now and then whatever the mutant is as likely a cause as state left by earlier runs (UserDefaults, files, databases); either may have affected the results."
             result.check = .stateLeak
-            result.warning = RunWarning(kind: "stateLeak", message: "The baseline failed when run again after all mutants\(place) (\(failures)). State left by earlier runs (UserDefaults, files, databases) or flaky tests may have affected the results. Log: \(finalLog.path)")
+            result.warning = RunWarning(kind: "stateLeak", message: "The baseline failed when run again after all mutants\(place) (\(failures)). \(causes) Log: \(finalLog.path)")
         } else if let finalSummary, finalSummary.totalTestCount != expectedTests {
             result.check = .stateLeak
             result.warning = RunWarning(kind: "stateLeak", message: "The baseline ran \(finalSummary.totalTestCount) tests when run again after all mutants\(place); the first baseline ran \(expectedTests). The set of tests is not stable, so the results may not be comparable. Log: \(finalLog.path)")

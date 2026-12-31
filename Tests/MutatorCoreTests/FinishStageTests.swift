@@ -43,6 +43,12 @@ extension PreparationStageTests {
             #expect(final.check == .stateLeak)
             #expect(final.warning?.kind == "stateLeak")
             #expect(final.warning?.message == "The baseline failed when run again after all mutants (T/testA()). State left by earlier runs (UserDefaults, files, databases) or flaky tests may have affected the results. Log: \(log)")
+            // A crash that names no test (#629): said in words, with a test that crashes now and then as a cause
+            fake.summary = TestSummary(result: "Failed", totalTestCount: 3, passedTests: 2, failedTests: 1, skippedTests: 0, expectedFailures: 0,
+                                       failures: [.init(test: "?", message: "crashed: a test process exited with an unexpected signal")])
+            final = try check()
+            #expect(final.check == .stateLeak)
+            #expect(final.warning?.message == "The baseline failed when run again after all mutants (the test process crashed: a test process exited with an unexpected signal). A test that crashes now and then whatever the mutant is as likely a cause as state left by earlier runs (UserDefaults, files, databases); either may have affected the results. Log: \(log)")
             fake.summary = nil
             final = try check()
             #expect(final.check == .stateLeak && final.warning?.message.contains("after all mutants (unknown)") == true)

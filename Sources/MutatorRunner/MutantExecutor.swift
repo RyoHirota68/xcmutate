@@ -1247,7 +1247,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// was dropped).
     private func standsAlone(_ selected: [String], worker: Worker) -> Standing? {
         let scope = ControlScope(selected: selected)
-        func run() -> (passed: Bool, failed: [String], log: String)? {
+        func run() -> (passed: Bool, failed: [String], log: String, crashes: [TestSummary.Failure])? {
             let number = locked { () -> Int in controlRuns += 1; return controlRuns }
             let result = control(worker, number: number, scope: scope)
             if runStop.isStopped { return nil }
@@ -1255,7 +1255,7 @@ final class MutantExecutor: @unchecked Sendable {
                 controlSeconds += result.seconds
                 if result.passed { ledgers[worker.index, default: .unknown].controlPassed(scope) } else { ledgers[worker.index, default: .unknown].runDidNotPass() }
             }
-            return (result.passed, result.failed, result.log)
+            return (result.passed, result.failed, result.log, result.crashes)
         }
         guard let first = run() else { return nil }
         if first.passed {
@@ -1268,7 +1268,7 @@ final class MutantExecutor: @unchecked Sendable {
         guard let again = run() else { return nil }
         if again.passed {
             // (A first run without a result is not evidence of state left behind: see `ensureClean`.)
-            locked { if Self.standsAloneWarns(first: controlFailure(failed: first.failed), warnedSince: false) { warnStateLeft(worker, failed: first.failed, log: first.log, removed: removed) } }
+            locked { if Self.standsAloneWarns(first: controlFailure(failed: first.failed), warnedSince: false) { warnStateLeft(worker, failed: first.failed, log: first.log, removed: removed, crashes: first.crashes) } }
             noteStanding(selected, true)
             return .aloneAfterCleaning
         }
@@ -1276,13 +1276,13 @@ final class MutantExecutor: @unchecked Sendable {
         guard ensureClean(worker, scope: .all) else { return nil }
         guard let second = run() else { return nil }
         if second.passed {
-            locked { if Self.standsAloneWarns(first: controlFailure(failed: first.failed), warnedSince: stateLeakEvents != leaksBefore) { warnStateLeft(worker, failed: first.failed, log: first.log, removed: removed) } }
+            locked { if Self.standsAloneWarns(first: controlFailure(failed: first.failed), warnedSince: stateLeakEvents != leaksBefore) { warnStateLeft(worker, failed: first.failed, log: first.log, removed: removed, crashes: first.crashes) } }
             noteStanding(selected, true)
             return .aloneAfterCleaning
         }
         noteStanding(selected, false)
         locked {
-            let tests = second.failed.isEmpty ? "no result" : second.failed.prefix(3).joined(separator: ", ")
+            let tests = Self.failureWords(failed: second.failed, crashes: second.crashes)
             let message = "The tests of \(scope.identifiers?.joined(separator: ", ") ?? "") do not pass when they are run by themselves without mutants (\(tests)), although they pass in a run of the whole selection: they need what other tests leave in the process. Mutants that these suites reach are therefore run against the whole selection; no failure of these suites alone was counted as a detection. Log: \(second.log)"
             progress("tests that need other tests: " + message)
             warnings.append(RunWarning(kind: "dependentTests", message: message))
@@ -1997,8 +1997,11 @@ final class MutantExecutor: @unchecked Sendable {
     /// One run without mutants that did not pass, for the warning that gives a destination up: the tests that
     /// failed, or, for a run without a result, the test that was running when it ended (from the log of xcodebuild,
     /// or from `tests.log` of a process started by the tool).
-    static func describe(failedControl result: (passed: Bool, failed: [String], log: String, seconds: Double)) -> String {
+    static func describe(failedControl result: ControlResult) -> String {
         let time = String(format: "%.0f s", result.seconds)
+        if !result.crashes.isEmpty || result.failed.contains("?") {
+            return "after \(time), " + failureWords(failed: result.failed, crashes: result.crashes)
+        }
         if !result.failed.isEmpty {
             return "\(result.failed.count) test\(result.failed.count == 1 ? "" : "s") failed after \(time) (\(result.failed.prefix(3).joined(separator: ", "))\(result.failed.count > 3 ? ", …" : ""))"
         }
@@ -2014,6 +2017,43 @@ final class MutantExecutor: @unchecked Sendable {
         }
         let where_ = running.isEmpty ? "" : "; running when it ended: " + running.prefix(3).joined(separator: ", ")
         return "no result after \(time) (the tests did not finish, or the test process ended)\(where_)"
+    }
+
+    /// A failure that a runner wrote for a crash of the test process, for the words of the warnings: `swift test`'s
+    /// (`crashed: …`, `SwiftPMResults`), a result bundle's (`Crash: …`, `Test crashed with signal …`), or an entry for the host rather than a test
+    /// whose message speaks of a crash. Not `TestSummary.Failure.isCrash` alone: an assertion's message may hold the
+    /// word "crash" ("… - crash count") without anything having crashed.
+    static func isCrashOfTheProcess(_ failure: TestSummary.Failure) -> Bool {
+        let message = failure.message
+        return message.hasPrefix("crashed: ") || message.hasPrefix("Crash: ") || message.hasPrefix("Test crashed with signal")
+            || (!failure.namesATest && failure.isCrash)
+    }
+
+    /// A run without mutants that did not pass, in words for a warning: the tests that failed, or that the test
+    /// process crashed, with the test that was running when that is known. A failure that names no test (`"?"`) is
+    /// said in words.
+    static func failureWords(failed: [String], crashes: [TestSummary.Failure]) -> String {
+        var seen = Set<String>()
+        let named = failed.filter { $0 != "?" && seen.insert($0).inserted }
+        if crashes.isEmpty {
+            if !named.isEmpty { return named.prefix(3).joined(separator: ", ") }
+            return failed.isEmpty ? "no result" : "a failure that names no test"
+        }
+        let crashed = Array(Set(crashes.filter(\.namesATest).map(\.test))).sorted()
+        var words = "the test process crashed"
+        if !crashed.isEmpty { words += " in " + crashed.prefix(3).joined(separator: ", ") + (crashed.count > 3 ? ", …" : "") }
+        // What the runner read about the crash (the tests that were running, the signal), without its "crashed: "
+        // Its first line: a result bundle's text of a crash goes on with stack frames
+        if let first = crashes.first?.message.split(whereSeparator: \.isNewline).first.map(String.init), !first.isEmpty {
+            var detail = first.hasPrefix("crashed: ") ? String(first.dropFirst("crashed: ".count)) : first
+            if detail.count > 300 { detail = String(detail.prefix(300)) + "…" }
+            words += ": " + detail
+        }
+        // The tests that failed besides the crash (an entry of the crash itself, such as the host's, is not one)
+        let ofTheCrash = Set(crashes.map(\.test))
+        let others = named.filter { !ofTheCrash.contains($0) }
+        if !others.isEmpty { words += "; tests that failed as well: " + others.prefix(3).joined(separator: ", ") + (others.count > 3 ? ", …" : "") }
+        return words
     }
 
     /// A picture of the simulator's screen, taken when its destination is given up: a system dialog over the app (a
@@ -2139,11 +2179,19 @@ final class MutantExecutor: @unchecked Sendable {
     }
 
     /// One run without mutants on `worker`'s destination, of the whole selection or of some suites.
-    private func control(_ worker: Worker, number: Int, scope: ControlScope) -> (passed: Bool, failed: [String], log: String, seconds: Double) {
+    /// A run without mutants: whether it passed, the tests that failed (`"?"` for a failure that names no test), its
+    /// log, how long it took, and the failures that were crashes of the test process (`TestSummary.Failure.isCrash`),
+    /// for the words of the warnings.
+    typealias ControlResult = (passed: Bool, failed: [String], log: String, seconds: Double, crashes: [TestSummary.Failure])
+
+    private func control(_ worker: Worker, number: Int, scope: ControlScope) -> ControlResult {
         let only = scope.identifiers
         locked { runningControls[worker.index] = .some(nil) }
         defer { locked { runningControls[worker.index] = nil } }
-        if let runner = inputs.runner { return runner.control(worker: worker.index, only: only) }
+        if let runner = inputs.runner {
+            let result = runner.control(worker: worker.index, only: only)
+            return (result.passed, result.failed, result.log, result.seconds, [])
+        }
         let session = inputs.session
         let limit = timeout(for: only)
         // In a process that the tool starts itself, where that is known to work on this destination (much faster)
@@ -2182,7 +2230,7 @@ final class MutantExecutor: @unchecked Sendable {
             }
             let known = locked { unitTests }
             let countsFit = only != nil ? !counts.isEmpty : setup.countsAgree(counts) && (known.count != counts.count || known == counts)
-            return (complete && failed.isEmpty && countsFit, failed, log, Date().timeIntervalSince(start))
+            return (complete && failed.isEmpty && countsFit, failed, log, Date().timeIntervalSince(start), [])
         }
         let log = session.logsDirectory.appendingPathComponent("between-w\(worker.index)-\(number).log")
         let bundle = session.resultsDirectory.appendingPathComponent("between-w\(worker.index).xcresult")
@@ -2194,12 +2242,12 @@ final class MutantExecutor: @unchecked Sendable {
             expected = tests
         }
         guard let outcome = try? xcode.testWithoutBuilding(xctestrun: inputs.xctestrun, environment: [:], resultBundle: bundle, log: log,
-                                                           timeout: limit) else { return (false, [], log.path, 0) }
+                                                           timeout: limit) else { return (false, [], log.path, 0, []) }
         let summary = outcome.timedOut ? nil : TestSummary.load(bundle, interruptedBy: runStop)
         try? FileManager.default.removeItem(at: bundle)
         let passed = outcome.status == 0 && !outcome.timedOut && summary?.failedTests == 0 && summary?.totalTestCount == expected
         if passed { try? FileManager.default.removeItem(at: log) }
-        return (passed, summary?.failures.map(\.test) ?? [], log.path, outcome.duration)
+        return (passed, summary?.failures.map(\.test) ?? [], log.path, outcome.duration, passed ? [] : summary?.failures.filter(Self.isCrashOfTheProcess) ?? [])
     }
 
     /// The run without mutants that is due on `worker`'s destination before a run of `wanted`; nil if none is.
@@ -2291,11 +2339,11 @@ final class MutantExecutor: @unchecked Sendable {
     /// Call with the lock held. The tests failed without mutants after a run that did not pass: a `stateLeak` warning
     /// that names the mutant of that run, or, when that mutant's run is still the last one on this destination and a
     /// warning names it already, one more sentence in that warning. (Internal for its tests.)
-    func warnStateLeft(_ worker: Worker, failed: [String], log: String, removed: [String] = []) {
+    func warnStateLeft(_ worker: Worker, failed: [String], log: String, removed: [String] = [], crashes: [TestSummary.Failure] = []) {
         let result = (failed: failed, log: log)
         let culprit = lastNotPassed[worker.index]
         let place = Self.workerPlace(worker, of: workers.count)
-        let tests = result.failed.isEmpty ? "no result" : result.failed.prefix(3).joined(separator: ", ")
+        let tests = Self.failureWords(failed: failed, crashes: crashes)
         // A mutant that a warning names already, whose run is the last one on this destination (its run was made
         // again, as for a crash): that warning gets this failure too, rather than a second one like it. A failure after
         // other runs is a warning of its own
@@ -2309,7 +2357,14 @@ final class MutantExecutor: @unchecked Sendable {
             cleanupProgress("state left behind, again:" + again)
             return
         }
-        var message = "After the run of \(culprit.map { "mutant #\($0.id) (\($0.file):\($0.start.line), \($0.key))" } ?? "a mutant"), the tests failed once without mutants\(place) (\(tests)). Either that run left state behind (a file, UserDefaults, a database) that fails a test by itself, or a test named here does not always pass (random inputs, the time, the order of tests); the tool cannot tell which. The tests were run again without mutants until they passed before the next mutant, so that this failure is not counted as a detection. If the test creates state, make it remove what it creates, also when it fails; if it passes and fails without a change, make its result the same in every run."
+        var message = "After the run of \(culprit.map { "mutant #\($0.id) (\($0.file):\($0.start.line), \($0.key))" } ?? "a mutant"), the tests failed once without mutants\(place) (\(tests))."
+        if crashes.isEmpty {
+            message += " Either that run left state behind (a file, UserDefaults, a database) that fails a test by itself, or a test named here does not always pass (random inputs, the time, the order of tests); the tool cannot tell which. The tests were run again without mutants until they passed before the next mutant, so that this failure is not counted as a detection. If the test creates state, make it remove what it creates, also when it fails; if it passes and fails without a change, make its result the same in every run."
+        } else {
+            // A crash without mutants says little about the run before it: a test that crashes now and then (memory
+            // that it corrupts, a race, a fault in the runtime) gives the same picture as state that makes a test crash
+            message += " A test that crashes now and then whatever the mutant (memory that it corrupts, a race, a fault in the runtime or a library) is as likely a cause as state that that run left behind (a file, UserDefaults, a database) and that makes a test crash; the tool cannot tell which. The tests were run again without mutants until they passed before the next mutant, so that this failure is not counted as a detection. To find a test that crashes now and then, run the tests without mutants several times and read the logs of the crashes; if a test creates state, make it remove what it creates, also when it fails."
+        }
         if !removed.isEmpty {
             message += " Files that had appeared in the work copy since the baseline were removed before the next run: \(WorkCopyLeftovers.describe(removed))."
         } else if let left = leftoversStillThere(), !left.isEmpty {
@@ -2464,7 +2519,7 @@ final class MutantExecutor: @unchecked Sendable {
                 }
                 // That warning names the last mutant as one possible cause; `stateLeak` would state it as the cause
                 switch afterPutBack ? .none : Self.leakWarning(controlFailure(failed: result.failed), attempt: attempt, healthCheck: healthCheck, controlsApply: controlsApply) {
-                case .stateLeak: warnStateLeft(worker, failed: result.failed, log: result.log, removed: removed)
+                case .stateLeak: warnStateLeft(worker, failed: result.failed, log: result.log, removed: removed, crashes: result.crashes)
                 case .possibleStateLeak: warnPossibleStateLeft(worker, what: "a run of the tests without mutants", log: result.log)
                 case .none: break
                 }
