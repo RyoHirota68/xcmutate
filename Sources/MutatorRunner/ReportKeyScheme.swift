@@ -82,8 +82,8 @@ package enum ReportKeyScheme {
     /// A number is a scheme when its value is an integer (`2` and `2.0` alike: JSON does not tell them apart, and
     /// the two readers of JSON do not agree on them).
     static func integer(_ number: Double) -> Value {
-        guard number.isFinite, number.rounded() == number, abs(number) < 9_007_199_254_740_992 else { return .other("a number that is not an integer") }
-        return .integer(Int(number))
+        guard let integer = Int(exactly: number) else { return .other("a number that is not an integer") }
+        return .integer(integer)
     }
 
     /// Checks the scheme of a JSON report, then decodes the whole report: the one path of the commands that need the
