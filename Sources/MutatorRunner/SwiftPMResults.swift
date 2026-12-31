@@ -57,7 +57,11 @@ enum SwiftPMResults {
     static func testsOfCompleteFile(_ file: URL) -> [String: Set<String>] {
         guard let data = FileManager.default.contents(atPath: file.path),
               String(decoding: data, as: UTF8.self).contains("</testsuites>") else { return [:] }
-        return Dictionary(grouping: cases(data) ?? [], by: \.module).mapValues { Set($0.map(\.swiftTestingSpecifier)) }
+        // A file that SwiftPM merged from a target's file that was cut (#621) is closed, and holds fewer cases than its `tests`
+        let read = readSwiftTesting(data)
+        guard !read.incomplete else { return [:] }
+        // (The last case of a `<testsuite>` with fewer cases than its `tests` + `skipped` is uncertain, and ran)
+        return Dictionary(grouping: read.cases + read.uncertain, by: \.module).mapValues { Set($0.map(\.swiftTestingSpecifier)) }
     }
 
     /// The module of the Swift Testing process that SwiftPM's line names by its result file (Swift 6.4 on Linux):
@@ -101,6 +105,254 @@ enum SwiftPMResults {
         // A file cut off by a crash does not parse to its end: the cases read so far are what ran
         _ = parser.parse()
         return reader.cases
+    }
+
+    /// A Swift Testing result file as read, with what its headers count (#621).
+    struct SwiftTestingFile: Equatable {
+        /// The cases that are whole.
+        var cases: [Case] = []
+        /// The case being read when the parse stopped, or the last case of a `<testsuite>` that holds fewer cases than its `tests`, when
+        /// no `<failure` of it was read: the test is known, its result is not.
+        var uncertain: [Case] = []
+        /// Over the `<testsuite>` headers: `tests` + `skipped` (Swift Testing's `tests` leaves the skipped ones out),
+        /// `skipped`, and `failures` (the issues, not the failed tests). Nil when a header lacks one of them.
+        var tests: Int?
+        var skipped: Int?
+        var issues: Int?
+        /// The parse stopped before the end, or a `<testsuite>` holds fewer cases than its `tests`.
+        var incomplete = false
+        /// A closed `<testsuite>` holds fewer cases than its `tests` + `skipped` (a cut on Linux can lose only as many
+        /// cases as it has skipped tests). Incomplete when Swift Testing's lines count more tests than the file holds
+        /// ([swiftTesting(_:log:knownTests:)]): a toolchain whose `tests` counted the skipped tests as well would make
+        /// this true for a whole file.
+        var belowCounts = false
+        /// The `<testsuite>` elements: one for each Swift Testing process (one on macOS, one for each test target with
+        /// Swift 6.4 on Linux).
+        var suites = 0
+    }
+
+    /// Reads a Swift Testing result file with its headers. Swift Testing ends the file at a NUL character in a
+    /// failure's message (macOS writes the file up to it; on Linux SwiftPM merges the file of each target, and the one
+    /// that was cut keeps its header and the cases before the cut, closed): such a file is incomplete.
+    static func readSwiftTesting(_ data: Data) -> SwiftTestingFile {
+        let reader = SwiftTestingReader()
+        let parser = XMLParser(data: data)
+        parser.delegate = reader
+        return reader.finish(parsed: parser.parse())
+    }
+
+    /// Reads a Swift Testing result file from the events of an `XMLParser` ([readSwiftTesting(_:)]). Linux's
+    /// XMLParser gives a cut file different events from macOS's: tests give those events to it on any platform.
+    final class SwiftTestingReader: NSObject, XMLParserDelegate {
+        var file = SwiftTestingFile()
+        var all: [Case] = []
+        var uncertainIndices: Set<Int> = []
+        var suiteStart: Int?
+        var suiteCount: (tests: Int, skipped: Int)?
+        var countsKnown = true
+        /// A `<testcase>` was started and not ended.
+        var caseOpen = false
+        /// `<testsuites>` was started and not ended.
+        var rootOpen = false
+        var tests = 0, skipped = 0, issues = 0
+        func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
+            switch element {
+            case "testsuites": rootOpen = true
+            case "testsuite":
+                file.suites += 1
+                suiteStart = all.count
+                if let t = attributes["tests"].flatMap(Int.init), let s = attributes["skipped"].flatMap(Int.init), let f = attributes["failures"].flatMap(Int.init) {
+                    tests += t + s; skipped += s; issues += f; suiteCount = (t, s)
+                } else {
+                    countsKnown = false; suiteCount = nil
+                }
+            case "testcase":
+                caseOpen = true
+                all.append(Case(classname: attributes["classname"] ?? "", name: attributes["name"] ?? "?", failure: nil, skipped: false,
+                                             seconds: attributes["time"].flatMap(Double.init)))
+            case "failure", "error": if !all.isEmpty { all[all.count - 1].failure = attributes["message"] ?? element }
+            case "skipped": if !all.isEmpty { all[all.count - 1].skipped = true }
+            default: break
+            }
+        }
+        func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
+            if element == "testcase" { caseOpen = false }
+            if element == "testsuites" { rootOpen = false }
+            if element == "testsuite" { endSuite() }
+        }
+        /// A `<testsuite>` that ends: its count against its cases.
+        func endSuite() {
+            guard let start = suiteStart else { return }
+            // Fewer cases than it counts: cut (more is not something a cut does, and stays as it reads). Its `tests`
+            // leaves the skipped tests out (measured with Xcode 26.2 to 27.2 and Swift 6.3 and 6.4 on Linux); fewer
+            // than `tests` alone is incomplete whichever way a toolchain counts
+            if let count = suiteCount, all.count - start < count.tests + count.skipped {
+                if all.count - start < count.tests { file.incomplete = true } else { file.belowCounts = true }
+                if all.count > start, all[all.count - 1].failure == nil { uncertainIndices.insert(all.count - 1) }
+            }
+            suiteStart = nil
+        }
+        /// The file as read, given whether the parser reported success. A parse that stopped: an error (macOS), or
+        /// the end of the data with an element still open (Linux's XMLParser ends a cut file without an error, and
+        /// gives the `<failure` that the cut ended with its message so far)
+        func finish(parsed parserSucceeded: Bool) -> SwiftTestingFile {
+            if !(parserSucceeded && !rootOpen && suiteStart == nil && !caseOpen) {
+                file.incomplete = true
+                // The case that was being read when the parse stopped (inside its failure's message, before `<failure` was read)
+                if caseOpen, all[all.count - 1].failure == nil { uncertainIndices.insert(all.count - 1) }
+            }
+            // (A `<testsuite>` that the parse left open needs no count against its cases: the file is incomplete,
+            // and the cases that it closed are whole)
+            var result = file
+            for (index, c) in all.enumerated() {
+                if uncertainIndices.contains(index) { result.uncertain.append(c) } else { result.cases.append(c) }
+            }
+            if countsKnown {
+                result.tests = tests; result.skipped = skipped; result.issues = issues
+            }
+            return result
+        }
+    }
+
+    /// The Swift Testing results of a run, from its result file and its log (#621).
+    enum SwiftTestingReading: Equatable {
+        /// The file as it reads (nil when it is missing or cannot be read): a file that is complete, or one that a
+        /// crash of Swift Testing's process cut off.
+        case asRead([Case]?)
+        /// An incomplete file without a crash, rebuilt: the cases to count, with every failed test named, and the
+        /// passed and skipped tests that are not in the file.
+        case rebuilt(cases: [Case], passedOutside: Int, skippedOutside: Int)
+        /// An incomplete file without a crash that cannot be rebuilt, and why: the run gives no evidence.
+        case noEvidence(String)
+    }
+
+    /// The Swift Testing results of a run. A result file that is incomplete ([readSwiftTesting]) while SwiftPM's log
+    /// has no line that Swift Testing's process died is rebuilt from its headers and the log, only when:
+    ///
+    /// 1. every Swift Testing process ran to its end: the sum of `N` over its `Test run with N tests … after` lines is
+    ///    the headers' `tests` + `skipped`;
+    /// 2. every failed test is found: the sum of `k` over the `✘ Test <name> failed after … with k issue(s)` records
+    ///    (read anywhere in a line: the console loses the rest of a line after a NUL with its newline) is the headers'
+    ///    `failures`;
+    /// 3. every failed test is named: a failed case of the file has a record of its name, and each other record matches
+    ///    by name exactly one test of `knownTests` (the Swift Testing tests that runs without mutants listed in
+    ///    complete files, as `swift test --filter` names them) or of the uncertain cases, other than the whole cases of
+    ///    the file. A display name without `(aka 'f()')` matches none.
+    ///
+    /// All failed tests are named or the run gives no evidence: a partial list would read as the only tests that
+    /// detected the mutant.
+    ///
+    /// `crashLog`: the lines in which SwiftPM's lines about a process that died are read, if not all of `log`
+    /// ([withoutCrashLinesOfPassedTests]).
+    static func swiftTesting(_ file: URL, log: String, crashLog: String? = nil, knownTests: [String: Set<String>] = [:]) -> SwiftTestingReading {
+        guard let data = FileManager.default.contents(atPath: file.path) else { return .asRead(nil) }
+        let read = readSwiftTesting(data)
+        let records = swiftTestingRecords(inLog: log)
+        let ran = records.runs.reduce(0, +)
+        guard read.incomplete || (read.belowCounts && ran > read.cases.count + read.uncertain.count) else { return .asRead(cases(data)) }
+        // A crash of Swift Testing's process: the cases read so far are what ran, as before. So too a process that
+        // ended without a line that its run ended (`exit(1)` in a test; fewer such lines than processes): its run did
+        // not end, which the file as it reads tells with the test that did not end
+        if swiftTestingProcessDied(inLog: crashLog ?? log) || records.runs.isEmpty || records.runs.count < read.suites {
+            return .asRead(cases(data))
+        }
+        guard let tests = read.tests, let skipped = read.skipped, let issues = read.issues else {
+            return .noEvidence("Swift Testing's result file is incomplete, and its headers give no counts")
+        }
+        guard ran == tests else {
+            return .noEvidence("Swift Testing's result file is incomplete, and its lines that the run ended count \(ran) tests, its headers \(tests)")
+        }
+        if let record = records.failed.first(where: { $0.issues == nil }) {
+            return .noEvidence("Swift Testing's result file is incomplete, and its line that \(record.name) failed has no count of issues")
+        }
+        let recorded = records.failed.compactMap(\.issues).reduce(0, +)
+        guard recorded == issues else {
+            return .noEvidence("Swift Testing's result file is incomplete, and its lines of failed tests count \(recorded) issues, its headers \(issues)")
+        }
+        // The failed records that the failed cases of the file account for, by name
+        // (A record names a test by its function, or by a display name with the function in `(aka 'f()')`)
+        var unaccounted = records.failed.map(\.name)
+        for c in read.cases where c.failure != nil {
+            guard let index = unaccounted.firstIndex(where: { swiftTestingFunction($0) == c.name }) else {
+                return .noEvidence("Swift Testing's result file is incomplete, and its failed test \(c.identifier) has no line that it failed under its function's name")
+            }
+            unaccounted.remove(at: index)
+        }
+        let whole = Set(read.cases.map { "\($0.classname)/\($0.name)" })
+        // The tests that a name can stand for: the tests that runs without mutants listed, and the uncertain cases
+        var candidates: [String: Set<String>] = [:]
+        for specifier in knownTests.values.flatMap({ $0 }) {
+            let classname: Substring, name: Substring
+            if let slash = specifier.firstIndex(of: "/") {
+                classname = specifier[..<slash]; name = specifier[specifier.index(after: slash)...]
+            } else if let dot = specifier.firstIndex(of: ".") {
+                classname = specifier[..<dot]; name = specifier[specifier.index(after: dot)...]
+            } else { continue }
+            candidates[String(name), default: []].insert("\(classname)/\(name)")
+        }
+        for c in read.uncertain { candidates[c.name, default: []].insert("\(c.classname)/\(c.name)") }
+        var named: [Case] = []
+        var used: Set<String> = []
+        for record in unaccounted {
+            let found = swiftTestingFunction(record).map { (candidates[$0] ?? []).subtracting(whole).subtracting(used) } ?? []
+            guard found.count == 1, let key = found.first, let slash = key.lastIndex(of: "/") else {
+                let inFile = swiftTestingFunction(record).map { f in read.cases.contains { $0.name == f && $0.failure == nil } } ?? false
+                let why = found.isEmpty ? (inFile ? "has its name only in tests that it holds as passed or skipped" : "matches no test by its name")
+                    : "has a name that \(found.count) tests have"
+                return .noEvidence("Swift Testing's result file is incomplete, and its failed test \(record) is not in it and \(why)")
+            }
+            used.insert(key)
+            named.append(Case(classname: String(key[..<slash]), name: String(key[key.index(after: slash)...]), failure: "failed", skipped: false))
+        }
+        let all = read.cases + named
+        let skippedOutside = skipped - read.cases.filter(\.skipped).count
+        let passedOutside = tests - all.count - skippedOutside
+        guard skippedOutside >= 0, passedOutside >= 0 else {
+            return .noEvidence("Swift Testing's result file is incomplete, and it holds more tests than its headers count")
+        }
+        return .rebuilt(cases: all, passedOutside: passedOutside, skippedOutside: skippedOutside)
+    }
+
+    /// Whether SwiftPM's log has a line that Swift Testing's process died from a signal.
+    static func swiftTestingProcessDied(inLog log: String) -> Bool {
+        log.split(separator: "\n").contains { line in
+            line.contains("error: Process '") && line.contains("signal") && line.contains("--testing-library swift-testing")
+        }
+    }
+
+    /// Swift Testing's records in a log, read anywhere in a line (the console loses the rest of a line after a NUL
+    /// with its newline, and the next record follows on the same line): `N` of each `Test run with N tests … after`
+    /// (one per process), and each failed test, `✘ Test <name> failed after … with k issue(s)` (or
+    /// `✘ Test <name> with n test cases failed after …`), with `k` (nil when the record has none). The known issues
+    /// and warnings among them (`with 2 issues (including 1 warning and 1 known issue)`) are left out of `k`, as the
+    /// result file's `failures` leaves them out. A test case of a test with arguments (`✘ Test case passing 1 argument
+    /// … to f(x:) failed …`, with `-v`) is not a test.
+    static func swiftTestingRecords(inLog log: String) -> (runs: [Int], failed: [(name: String, issues: Int?)]) {
+        let runPattern = #/^run with (\d+) tests? in \d+ suites? (?:passed|failed) after /#
+        let failedPattern = #/^(.+?) (?:with \d+ test cases? )?failed after [0-9.]+ seconds?(?: with (\d+) issues?(?: \(including ([^)]*)\))?)?/#
+        func notCounted(_ text: Substring?) -> Int {
+            guard let text else { return 0 }
+            return text.matches(of: #/(\d+) (?:known issues?|warnings?)/#).reduce(0) { $0 + (Int($1.1) ?? 0) }
+        }
+        var runs: [Int] = []
+        var failed: [(name: String, issues: Int?)] = []
+        // A record starts at a mark; the console can put one after the text that a NUL cut. The rest of a line after
+        // an issue's record (`✘ Test f() recorded an issue at …: <message>`) is its message, which can quote records:
+        // it is not read (a record that a NUL in that message joined to it is then missing, and the counts differ)
+        let marks = #/(?:\u{2714}|\u{2718}|\u{279C}|\u{2501}|\u{26A0}\u{FE0E}?) Test /#
+        let issuePattern = #/^[^\u{2714}\u{2718}]+? recorded (?:an issue|a known issue|a warning)/#
+        for line in log.split(separator: "\n") {
+            for found in line.matches(of: marks) {
+                let rest = line[found.range.upperBound...]
+                if rest.prefixMatch(of: issuePattern) != nil { break }
+                if let run = rest.prefixMatch(of: runPattern) {
+                    if found.output.hasPrefix("\u{2714}") || found.output.hasPrefix("\u{2718}") { runs.append(Int(run.1) ?? 0) }
+                } else if found.output.hasPrefix("\u{2718}"), !rest.hasPrefix("run "), !rest.hasPrefix("case "), let match = rest.prefixMatch(of: failedPattern) {
+                    failed.append((String(match.1), match.2.flatMap { Int($0) }.map { $0 - notCounted(match.3) }))
+                }
+            }
+        }
+        return (runs, failed)
     }
 
     /// Tests named by SwiftPM's lines for a test process that died, and whether there was such a line.
@@ -920,10 +1172,16 @@ enum SwiftPMResults {
     ///
     /// `testingModules`: the test targets whose Swift Testing tests this run selects and that ran in a run without
     /// mutants ([withoutCrashLinesOfPassedTests]).
+    /// The lines in which [parallelSummary] reads SwiftPM's lines about a process that died, nil without XCTest's result file.
+    static func parallelCrashLog(xctest xctestFile: URL, testing: URL, log: String, testingModules: Set<String> = []) -> String? {
+        guard let cases = FileManager.default.contents(atPath: xctestFile.path).flatMap(cases) else { return nil }
+        return withoutCrashLinesOfPassedTests(log, cases: cases, testing: testing, testingModules: testingModules)
+    }
+
     static func parallelSummary(xctest xctestFile: URL, testing: URL, log: String, record: String? = nil,
-                                testingModules: Set<String> = []) -> (summary: TestSummary?, noEvidence: (reason: String, printed: String?)?) {
+                                testingModules: Set<String> = [], knownTests: [String: Set<String>] = [:]) -> (summary: TestSummary?, noEvidence: (reason: String, printed: String?)?) {
         guard var cases = FileManager.default.contents(atPath: xctestFile.path).flatMap(cases) else {
-            return (summary(xctest: xctestFile, testing: testing, log: log), nil)
+            return (summary(xctest: xctestFile, testing: testing, log: log, knownTests: knownTests), nil)
         }
         // SwiftPM's lines about a process that died, not a line like them that a test printed
         let crashLog = withoutCrashLinesOfPassedTests(log, cases: cases, testing: testing, testingModules: testingModules)
@@ -954,7 +1212,7 @@ enum SwiftPMResults {
             cases[i].failure = nil
             withoutEvidence.append(test)
         }
-        let result = summary(xctest: cases, crashedXCTests: crashed, testing: testing, log: log, crashLog: crashLog)
+        let result = summary(xctest: cases, crashedXCTests: crashed, testing: testing, log: log, crashLog: crashLog, knownTests: knownTests)
         if let result, result.failedTests > 0 { return (result, nil) }
         let unfinished = ends.unfinished.filter { !crashed.contains($0.identifier) }
         if let first = unfinished.first {
@@ -1020,17 +1278,17 @@ enum SwiftPMResults {
         return order.compactMap { byKey[$0] }
     }
 
-    static func summary(xctest xctestFile: URL, testing testingFile: URL, log: String) -> TestSummary? {
+    static func summary(xctest xctestFile: URL, testing testingFile: URL, log: String, knownTests: [String: Set<String>] = [:]) -> TestSummary? {
         summary(xctest: FileManager.default.contents(atPath: xctestFile.path).flatMap(cases), crashedXCTests: crashes(inLog: log).xctests,
-                testing: testingFile, log: log)
+                testing: testingFile, log: log, knownTests: knownTests)
     }
 
     /// The summary of a run without `--parallel`, from XCTest's lines in its log and the result file of Swift Testing.
     /// Nil when XCTest's lines cannot be read: that run gives no evidence.
-    static func summary(console: ConsoleReading, testing testingFile: URL, log: String) -> TestSummary? {
+    static func summary(console: ConsoleReading, testing testingFile: URL, log: String, knownTests: [String: Set<String>] = [:]) -> TestSummary? {
         switch console {
         case .complete(let cases, let outside):
-            guard var summary = summary(xctest: cases, crashedXCTests: [], testing: testingFile, log: log) else { return nil }
+            guard var summary = summary(xctest: cases, crashedXCTests: [], testing: testingFile, log: log, knownTests: knownTests) else { return nil }
             guard !outside.isEmpty else { return summary }
             // XCTest's line for such a failure: `<file>:<line>: error: <Suite> : <message>`
             for suite in outside {
@@ -1046,7 +1304,7 @@ enum SwiftPMResults {
         case .crashed(let cases, let open):
             // The test that was running when the process died; the tests after it did not run
             return summary(xctest: cases, crashedXCTests: open.map { [$0.identifier] } ?? [], testing: testingFile, log: log,
-                           crashedTargets: open.flatMap { test in test.target.map { [test.identifier: $0] } } ?? [:])
+                           crashedTargets: open.flatMap { test in test.target.map { [test.identifier: $0] } } ?? [:], knownTests: knownTests)
         case .unreadable: return nil
         }
     }
@@ -1056,9 +1314,22 @@ enum SwiftPMResults {
     ///
     /// `crashedTargets`: the module of a crashed XCTest test, when the caller knows it (the test that started and did
     /// not end, with its class name); otherwise it is read from SwiftPM's line about the process (`Module.Suite/test`).
+    ///
+    /// `knownTests`: the Swift Testing tests that runs without mutants listed, which name a failed test that an
+    /// incomplete result file lost ([swiftTesting(_:log:knownTests:)]). Nil when that file gives no evidence, unless an
+    /// XCTest test crashed.
     static func summary(xctest: [Case]?, crashedXCTests: [String], testing testingFile: URL, log: String, crashLog: String? = nil,
-                        crashedTargets: [String: String] = [:]) -> TestSummary? {
-        let testing = FileManager.default.contents(atPath: testingFile.path).flatMap(cases)
+                        crashedTargets: [String: String] = [:], knownTests: [String: Set<String>] = [:]) -> TestSummary? {
+        let testing: [Case]?
+        var passedOutside = 0, skippedOutside = 0
+        switch swiftTesting(testingFile, log: log, crashLog: crashLog, knownTests: knownTests) {
+        case .asRead(let cases): testing = cases
+        case .rebuilt(let cases, let passed, let skipped): testing = cases; passedOutside = passed; skippedOutside = skipped
+        case .noEvidence:
+            // A crash of an XCTest test decides without the count of tests (Crash), as before: the file as it reads
+            guard !crashedXCTests.isEmpty || xctestCrashed(inLog: crashLog ?? log) else { return nil }
+            testing = FileManager.default.contents(atPath: testingFile.path).flatMap(cases)
+        }
         let crash = crashes(inLog: crashLog ?? log)
         // The listing of the XCTest tests died from a signal: no XCTest test ran, and SwiftPM wrote no result file for
         // them, so the line cannot be one that a test printed while the tests ran
@@ -1107,9 +1378,10 @@ enum SwiftPMResults {
                                            target: outside ? c.module : c.target, targetInTest: outside ? true : nil, crashed: false)
             }
         }
-        let skipped = all.filter(\.skipped).count
+        // The tests of an incomplete Swift Testing file that are counted by its headers only (#621)
+        let skipped = all.filter(\.skipped).count + skippedOutside
         let failed = Set(failures.map(\.test)).count
-        let total = all.count + crashedXCTests.count
+        let total = all.count + crashedXCTests.count + passedOutside + skippedOutside
         return TestSummary(result: failures.isEmpty ? "Passed" : "Failed", totalTestCount: total,
                            passedTests: max(total - failed - skipped, 0), failedTests: failed, skippedTests: skipped,
                            expectedFailures: 0, failures: failures, runningAtCrash: runningAtCrash)

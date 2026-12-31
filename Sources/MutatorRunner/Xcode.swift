@@ -282,6 +282,29 @@ struct Xcode {
     /// The start of the line that a log gets when XCTest's lines in a run with a mutant could not be read: RunnerError,
     /// with this line (without `xcmutate: `) as its detail.
     static let unreadableNote = "xcmutate: XCTest's lines do not tell what ran"
+    /// The start of the line that a log gets when Swift Testing's result file is incomplete without a crash and cannot
+    /// be rebuilt from its headers and the log (`SwiftPMResults.swiftTesting`, #621): RunnerError, with this line
+    /// (without `xcmutate: `) as its detail.
+    static let swiftTestingIncompleteNote = "xcmutate: Swift Testing's result file is incomplete"
+    /// The lines that say why a run of `--runner swiftpm` gives no evidence.
+    static let noEvidenceNotes = [unreadableNote, swiftTestingIncompleteNote]
+
+    /// Appends to the log the line that says that Swift Testing's result file gives no evidence, when it does not.
+    /// For a run that got no summary. True when it was appended.
+    @discardableResult
+    private func noteSwiftTestingWithoutEvidence(testing: URL, log: URL, text: String, crashLog: String? = nil, knownTests: [String: Set<String>]) -> Bool {
+        guard case .noEvidence(let why) = SwiftPMResults.swiftTesting(testing, log: text, crashLog: crashLog, knownTests: knownTests) else { return false }
+        let note = (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + "xcmutate: \(why); no verdict without it; log: \(log.path)\n"
+        // Appended: the log stays as the run wrote it
+        if let handle = try? FileHandle(forWritingTo: log) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(note.utf8))
+            try? handle.close()
+        } else {
+            try? (text + note).write(to: log, atomically: true, encoding: .utf8)
+        }
+        return true
+    }
     private static let unreadableReasonPrefix = "XCTest's lines do not tell what ran: "
 
     /// The `swift test` command that runs XCTest with `--parallel`, one process per test, so that SwiftPM writes its
@@ -360,8 +383,10 @@ struct Xcode {
         // Bytes that are not UTF-8 (a test that writes binary data) do not make the log unreadable
         let text = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         let recordText = record.flatMap { try? String(decoding: Data(contentsOf: $0), as: UTF8.self) }
+        let modules = testingModules(testing: testing, withoutMutants: withoutMutants)
+        let knownTests = SwiftPMLineState.of(derivedData).testingTests
         let result = SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: text, record: recordText,
-                                                    testingModules: testingModules(testing: testing, withoutMutants: withoutMutants))
+                                                    testingModules: modules, knownTests: knownTests)
         if let (why, last) = result.noEvidence {
             let printed = last.map { "; it printed last: \"\($0)\"" } ?? ""
             let note = (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + "\(Self.unreadableNote) (\(why)); no verdict without them\(printed); log: \(log.path)\n"
@@ -377,6 +402,11 @@ struct Xcode {
         }
         if let summary = result.summary {
             try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+        } else {
+            // No summary because Swift Testing's result file gives no evidence (#621): that is the reason, read in the
+            // lines that parallelSummary read
+            let crashLog = SwiftPMResults.parallelCrashLog(xctest: xctest, testing: testing, log: text, testingModules: modules)
+            noteSwiftTestingWithoutEvidence(testing: testing, log: log, text: text, crashLog: crashLog, knownTests: knownTests)
         }
     }
 
@@ -478,7 +508,10 @@ struct Xcode {
                                                          timeoutOfRun: timeoutOfRun, isBaseline: isBaseline, variables: variables, state: state, run: runParts)
             }
             let logText = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-            let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText)
+            // The Swift Testing tests of the runs without mutants name a failed test that an incomplete result file lost (#621)
+            if !withMutant { state.addTestingTests(SwiftPMResults.testsOfCompleteFile(testing)) }
+            let knownTests = state.testingTests
+            let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText, knownTests: knownTests)
             // Tests that pass with a process of their own and fail in one (state that one test leaves for another):
             // the run without mutants is made again with --parallel, as before XCTest's lines were read
             let xctestFailed: Bool = {
@@ -495,6 +528,9 @@ struct Xcode {
             }
             if let summary {
                 try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+            } else {
+                // Not before the run without mutants is made again with --parallel above: the log keeps this run's text
+                noteSwiftTestingWithoutEvidence(testing: testing, log: log, text: logText, knownTests: knownTests)
             }
             // (Only with the module in XCTest's names, as macOS writes them: -[Module.Suite test])
             if case .complete(let cases, _) = reading, cases.allSatisfy({ $0.classname.contains(".") }) {
@@ -790,8 +826,8 @@ enum RunnerErrorPatterns {
     ]
 
     static func match(in log: String) -> String? {
-        // A run of --runner swiftpm whose XCTest lines could not be read (Xcode.unreadableNote)
-        if let line = log.split(separator: "\n").last(where: { $0.hasPrefix(Xcode.unreadableNote) }) {
+        // A run of --runner swiftpm whose results give no evidence (Xcode.noEvidenceNotes)
+        if let line = log.split(separator: "\n").last(where: { line in Xcode.noEvidenceNotes.contains { line.hasPrefix($0) } }) {
             return String(line.dropFirst("xcmutate: ".count))
         }
         return all.first { log.contains($0) }

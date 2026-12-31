@@ -1115,6 +1115,36 @@ import Testing
         }
     }
 
+    /// A baseline whose Swift Testing result file a NUL in a failure's message cut off (#621): its tests fail, and the
+    /// console names them.
+    @Test func aBaselineWithAnIncompleteSwiftTestingFileSaysThatTestsFail() throws {
+        try withSession { session, selection in
+            let fake = Fake(session: session)
+            fake.summary = nil
+            fake.testLog = "✘ Test aFails() failed after 0.001 seconds with 1 issue.\n\(Xcode.swiftTestingIncompleteNote), and its failed test aFails() is not in it and matches no test by its name; no verdict without it; log: /tmp/b.log\n"
+            let stopped = refusal { _ = try baseline(session, selection, fake) }
+            #expect(stopped?.stage == "baseline")
+            #expect(stopped?.message.hasPrefix("tests fail with all mutants off (status ") == true, "\(stopped?.message ?? "")")
+            #expect(stopped?.message.contains("): aFails() (Swift Testing's result file is incomplete, and its failed test aFails() is not in it and matches no test by its name; log: /tmp/b.log)") == true, "\(stopped?.message ?? "")")
+            // Five failed tests are named all
+            fake.testLog = (1...5).map { "✘ Test a\($0)() failed after 0.001 seconds with 1 issue.\n" }.joined() + "\(Xcode.swiftTestingIncompleteNote), and its lines that the run ended count 6 tests, its headers 8; no verdict without it; log: /tmp/b.log\n"
+            let five = refusal { _ = try baseline(session, selection, fake) }
+            #expect(five?.message.contains("): a1(), a2(), a3(), a4(), a5() (Swift Testing's") == true, "\(five?.message ?? "")")
+            // In the lines of the run with --parallel that wrote the note, each once
+            fake.testLog = "✘ Test a1() failed after 0.001 seconds with 1 issue.\n\(Xcode.parallelRerunNote) (a1()): it runs again with --parallel\n" + String(repeating: "✘ Test a2() failed after 0.001 seconds with 1 issue.\n", count: 2) + "\(Xcode.swiftTestingIncompleteNote), and its lines that the run ended count 6 tests, its headers 8; no verdict without it; log: /tmp/b.log\n"
+            let rerun = refusal { _ = try baseline(session, selection, fake) }
+            #expect(rerun?.message.contains("): a2() (Swift Testing's") == true, "\(rerun?.message ?? "")")
+            // Without a failed test in the console: no result
+            fake.testLog = "\(Xcode.swiftTestingIncompleteNote), and its lines that the run ended count 6 tests, its headers 8; no verdict without it; log: /tmp/b.log\n"
+            let unended = refusal { _ = try baseline(session, selection, fake) }
+            #expect(unended?.message == "the run without mutants gives no result: Swift Testing's result file is incomplete, and its lines that the run ended count 6 tests, its headers 8; log: /tmp/b.log")
+            // The last note decides: the run with --parallel that followed gave no evidence for another reason
+            fake.testLog += "\(Xcode.unreadableNote) (the process of A/b() ended before the test did); no verdict without them\n"
+            let later = refusal { _ = try baseline(session, selection, fake) }
+            #expect(later?.message == "the run without mutants gives no result: XCTest's lines do not tell what ran (the process of A/b() ended before the test did)")
+        }
+    }
+
     /// The note of a SwiftPM baseline that passed only with `--parallel` is printed.
     @Test func aSwiftPMBaselineThatPassedOnlyInParallelSaysSo() throws {
         let recording = try Recording()
