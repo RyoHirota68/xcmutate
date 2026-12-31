@@ -305,24 +305,18 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         }
         guard let switchNode else { return false }
         // Names that the continue's case assigns (`name = …`) in a statement before the continue. A name that the case
-        // declares itself (in its pattern or in a statement before the continue) is another variable
+        // binds anywhere (its pattern, a declaration, `if var`, `guard let`, inside `#if` too) may be another variable,
+        // so it does not count
         var assignedInCase: Set<String> = []
         var declaredInCase: Set<String> = []
         for item in path {
             if let switchCase = item.as(SwitchCaseSyntax.self) {
-                declaredInCase.formUnion(boundNames(in: Syntax(switchCase.label)))
+                declaredInCase.formUnion(boundNames(in: Syntax(switchCase)))
             }
             guard let list = item.parent?.as(CodeBlockItemListSyntax.self) else { continue }
             for statement in list {
                 if statement.id == item.id { break }
-                if statement.item.is(VariableDeclSyntax.self) || statement.item.is(IfConfigDeclSyntax.self) {
-                    // A declaration inside `#if` stays in scope after `#endif` (every clause counts)
-                    for variable in statementsOpeningIfConfig(statement).compactMap({ $0.item.as(VariableDeclSyntax.self) }) {
-                        declaredInCase.formUnion(variable.bindings.flatMap { boundNames(in: Syntax($0.pattern)) })
-                    }
-                } else if let name = assignedName(statement) {
-                    assignedInCase.insert(name)
-                }
+                if let name = assignedName(statement) { assignedInCase.insert(name) }
             }
         }
         assignedInCase.subtract(declaredInCase)
@@ -370,12 +364,23 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
                             if let isLet = uninitialized[name], !pendingAssigned.contains(name) { declared[name] = (declared[name] ?? false) || isLet }
                         }
                         for function in inner.compactMap({ $0.item.as(FunctionDeclSyntax.self) }) { record(function) }
+                        // A computed variable reads what its accessors read, as a local function does
+                        for binding in variables.flatMap(\.bindings) {
+                            guard let accessors = binding.accessorBlock else { continue }
+                            for name in boundNames(in: Syntax(binding.pattern)) {
+                                localFunctions[name, default: []].formUnion(referencedNames(in: Syntax(accessors)))
+                            }
+                        }
                     } else if let function = statement.item.as(FunctionDeclSyntax.self) {
                         record(function)
                     } else if let name = assignedName(statement) {
                         pendingAssigned.insert(name)
                     }
                 }
+            }
+            // A `catch` of a `do` whose body holds the switch runs after it too (when a later statement throws)
+            if insideLoop, let doStatement = parent.as(DoStmtSyntax.self), doStatement.body.id == item.id {
+                after += doStatement.catchClauses.map(Syntax.init)
             }
             if parent.is(ForStmtSyntax.self) || parent.is(WhileStmtSyntax.self) || parent.is(RepeatStmtSyntax.self) { insideLoop = false }
             item = parent
@@ -436,20 +441,34 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         return infix.leftOperand.as(DeclReferenceExprSyntax.self).map { name(of: $0.baseName) }
     }
 
-    /// The names assigned (`name = …`) anywhere in a statement.
+    /// The names that may be assigned anywhere in a statement: every name on the left of an `=` (`name = …`,
+    /// `(name, other) = …`, `name.member = …`, and the left of an `=` that an unknown operator left unfolded).
     private static func assignedNames(in node: Syntax) -> Set<String> {
         var names: Set<String> = []
         for token in node.tokens(viewMode: .sourceAccurate) {
-            guard let reference = token.parent?.as(DeclReferenceExprSyntax.self), reference.baseName.id == token.id,
-                  let infix = reference.parent?.as(InfixOperatorExprSyntax.self), infix.leftOperand.id == reference.id,
-                  infix.operator.is(AssignmentExprSyntax.self) else { continue }
-            names.insert(name(of: token))
+            guard let reference = token.parent?.as(DeclReferenceExprSyntax.self), reference.baseName.id == token.id else { continue }
+            var child = Syntax(reference)
+            while let parent = child.parent, !parent.is(CodeBlockItemSyntax.self) {
+                if let infix = parent.as(InfixOperatorExprSyntax.self), infix.operator.is(AssignmentExprSyntax.self),
+                   infix.leftOperand.id == child.id {
+                    names.insert(name(of: token)); break
+                }
+                if let sequence = parent.as(SequenceExprSyntax.self) {
+                    let elements = Array(sequence.elements)
+                    if let assignment = elements.firstIndex(where: { $0.is(AssignmentExprSyntax.self) }),
+                       let position = elements.firstIndex(where: { $0.id == child.id }), position < assignment {
+                        names.insert(name(of: token)); break
+                    }
+                }
+                child = parent
+            }
         }
         return names
     }
 
     /// The names that a statement uses without a base (`value`, not `x.value`), the shorthand `if let value` and
-    /// `guard let value` and the capture `[value]` included.
+    /// `guard let value` and the capture `[value]` included. `$value` and `_value` (a wrapper's projection and storage)
+    /// count as `value` as well.
     private static func referencedNames(in node: Syntax) -> Set<String> {
         var names: Set<String> = []
         for token in node.tokens(viewMode: .sourceAccurate) {
@@ -463,6 +482,7 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
                 names.insert(name(of: token))
             }
         }
+        for name in names where name.count > 1 && (name.hasPrefix("$") || name.hasPrefix("_")) { names.insert(String(name.dropFirst())) }
         return names
     }
 

@@ -13,6 +13,13 @@ struct LoopControlInitializationTests {
     static let program = """
     @propertyWrapper struct Zero { var wrappedValue: Int = 0 }
     @propertyWrapper struct Given { var wrappedValue: Int; init(wrappedValue: Int) { self.wrappedValue = wrappedValue } }
+    @propertyWrapper struct Projected {
+        var wrappedValue: Int
+        var projectedValue: Int { wrappedValue * 2 }
+        init(wrappedValue: Int) { self.wrappedValue = wrappedValue }
+    }
+    struct Failure: Error {}
+    func check(_ x: Int) throws { if x > 100 { throw Failure() } }
     enum Token { case number(Int), open, close }
 
     // The shape of #622
@@ -406,6 +413,82 @@ struct LoopControlInitializationTests {
         }
         return text
     }
+    func shadowedByAnIfVar(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0:
+                if var value = Int("5") {
+                    value = 6
+                    n += value
+                    continue // skipped
+                }
+                value = 0
+            default: value = x
+            }
+            n += value
+        }
+        return n
+    }
+    func readByAComputedVariable(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            var doubled: Int { value * 2 }
+            switch x {
+            case 0: continue // skipped
+            default: value = x
+            }
+            n += doubled
+        }
+        return n
+    }
+    func letAssignedAgainInATuple(_ xs: [Int]) -> String {
+        var text = ""
+        var k = 0
+        for x in xs {
+            let label: String
+            switch x {
+            case 0:
+                label = "zero"
+                text += label
+                continue // skipped-once
+            default: break
+            }
+            (label, k) = ("n", k + 1)
+            text += label
+        }
+        return text
+    }
+    func readByAProjection(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            @Projected var value: Int
+            switch x {
+            case 0: continue // skipped
+            default: value = x
+            }
+            n += $value
+        }
+        return n
+    }
+    func readInACatch(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            do {
+                switch x {
+                case 0: continue // skipped
+                default: value = x
+                }
+                try check(x)
+            } catch {
+                n += value
+            }
+        }
+        return n
+    }
     func backticked(_ xs: [Int]) -> Int {
         var n = 0
         for x in xs {
@@ -537,7 +620,8 @@ struct LoopControlInitializationTests {
           letAssignedAgainInABranch([0, 14]), varAssignedAgain([0, 15]), readByShorthand([nil, 16]), readByACapture([0, 17]),
           readByALocalFunction([0, 18]), outerVariableAssigned([0, 19]), outerVar([0, 20]), insideIfConfig([0, 21]),
           declaredInsideIfConfig([0, 29]), backticked([0, 30]), wrappedWithoutADefault([0, 31]),
-          hiddenOnlyInAnInactiveClause([0, 32]), letInOneClause([0, 33]),
+          hiddenOnlyInAnInactiveClause([0, 32]), letInOneClause([0, 33]), shadowedByAnIfVar([0, 34]),
+          readByAComputedVariable([0, 35]), letAssignedAgainInATuple([0, 36]), readByAProjection([0, 37]), readInACatch([0, 38]),
           loopsInsideASwitch([0, 22], 0), loopInAClosure([0, 23]), loopInANestedFunction([0, 24]), loopInAGetter([0, 25]),
           readAfterAFor([0, 26]), readAfterAWhile([0, 27]), readAfterARepeat([0, 28]))
 
@@ -552,7 +636,7 @@ struct LoopControlInitializationTests {
     @Test func aContinueIsTurnedIntoBreakOnlyWhereTheFunctionStillCompiles() {
         let made = generate(Self.program, options: GeneratorOptions(operators: [.loopControl])).mutants
             .filter { $0.original == "continue" }.map(\.start.line)
-        #expect(Self.marked("made").count == 17 && Self.marked("skipped").count == 16 && Self.marked("skipped-once").count == 4
+        #expect(Self.marked("made").count == 17 && Self.marked("skipped").count == 20 && Self.marked("skipped-once").count == 5
             && Self.marked("cautious").count == 1)
         #expect(made == Self.marked("made"))
     }
