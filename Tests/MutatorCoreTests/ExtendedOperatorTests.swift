@@ -10,10 +10,16 @@ struct ExtendedOperatorTests {
     }
 
     /// The value that return-value takes for the type written as `text` in a type annotation.
-    private func defaultValue(_ text: String) -> String? {
+    /// The type must parse as the annotation, so that nil comes from `defaultValue(for:)` and not from a parse that
+    /// went elsewhere.
+    private func defaultValue(_ text: String, sourceLocation: Testing.SourceLocation = #_sourceLocation) -> String? {
         let file = Parser.parse(source: "let x: \(text)")
         let binding = file.statements.first?.item.as(VariableDeclSyntax.self)?.bindings.first
-        return binding?.typeAnnotation.flatMap { ExtendedOperatorCollector.defaultValue(for: $0.type) }
+        guard let type = binding?.typeAnnotation?.type else {
+            Issue.record("`\(text)` does not parse as a type annotation", sourceLocation: sourceLocation)
+            return "no type annotation"
+        }
+        return ExtendedOperatorCollector.defaultValue(for: type)
     }
 
     @Test func returnValueEnumAlternatives() {
