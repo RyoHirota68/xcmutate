@@ -385,10 +385,10 @@ import LogicKit
 import XCTest
 
 final class CheckTests: XCTestCase {
-    let value = Check.checked(1)
+    let value = Check.checked(0)
 
     func testValue() {
-        XCTAssertEqual(value, 1)
+        XCTAssertEqual(value, 0)
     }
 }
 SWIFT
@@ -396,8 +396,8 @@ git -C "$OUT/listing" add -A
 git -C "$OUT/listing" -c user.name=check -c user.email=check@example.invalid commit -q -m check
 (cd "$OUT/listing" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-listing" \
   --reporter json --json-output "$OUT/listing.json" Sources/LogicKit/Check.swift >"$OUT/listing.log" 2>&1)
-CHECK="a trap in a stored property of a test class: Crash (condition-negation of checked), and no RunnerError"
-check bash -c "\"\$1\" pairs \"\$2\" | grep -q \$'^Crash\\tSources/LogicKit/Check.swift::Check.checked(_:)::condition-negation::' && ! grep -q '\"RunnerError\"' \"\$2\"" _ "$COMPARE" "$OUT/listing.json"
+CHECK="a trap in a stored property of a test class: Crash (boundary of checked: 0 <= 0 traps), and no RunnerError"
+check bash -c "\"\$1\" pairs \"\$2\" | grep -q \$'^Crash\\tSources/LogicKit/Check.swift::Check.checked(_:)::boundary::' && ! grep -q '\"RunnerError\"' \"\$2\"" _ "$COMPARE" "$OUT/listing.json"
 "$COMPARE" pairs "$OUT/listing.json" | sed 's/^/    /'
 if [[ -n "${LINUX:-}" ]]; then
   CHECK="on Linux the detail says that the listing died and quotes the trap"
