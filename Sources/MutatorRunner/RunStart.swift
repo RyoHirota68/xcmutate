@@ -56,13 +56,9 @@ extension RunSession {
             if case .damagedLine(let line, let offset) = journal.loadOutcome {
                 throw RunError.stage("resume", Self.damagedJournal(journal.url, line: line, offset: offset), log: nil)
             }
-            // The one damage that is repaired: the earlier run stopped while writing its last line (the mutant of that
-            // line is run again)
-            do {
-                try journal.repairTail()
-            } catch {
-                throw RunError.stage("resume", "the last line of the journal \(journal.url.path) was not written to its end, and it could not be cut off (\(error.localizedDescription)); nothing was added to the journal. Run without --resume to start anew", log: nil)
-            }
+            // The one damage that is repaired: a last line that the earlier run did not finish writing (its mutant runs
+            // again). It is cut off by the first record that this run appends, so that a refusal after the build (the
+            // selection, the baseline's test count) leaves the file as it is too
             progress("resuming the run started at \(header.startedAt): \(journal.settled.count) mutants already observed, \(journal.compileErrors.count) known compile errors")
             // What the journal recorded about the checks of the earlier runs, before this run adds its own
             let earlierChecks = journal.stoppedChecks

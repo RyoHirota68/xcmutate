@@ -215,9 +215,11 @@ import Testing
             resuming.resume = true
             let (second, _) = try session(resuming)
             _ = try second.startJournal(selected: selected)
-            #expect(try Data(contentsOf: url) == whole)
+            // Not cut off before the run writes: a later refusal (after the build) would leave the file as it is
+            #expect(try Data(contentsOf: url) != whole)
             #expect(Set(second.journal.settled.keys) == ["done"])
             try second.journal.record(checksStarted: [0])
+            #expect(try Data(contentsOf: url).prefix(whole.count) == whole)
             second.journal.close()
             let again = Journal(url: url)
             #expect(again.load() && again.loadOutcome == .complete && again.stoppedChecks.count == 1)
@@ -275,7 +277,7 @@ import Testing
         }
     }
 
-    /// The half line cannot be cut off: the resume stops, and nothing is added to the journal.
+    /// The half line cannot be cut off: the first record of the resumed run fails, and nothing is added to the journal.
     @Test func aResumeWhoseRepairFailsWritesNothing() throws {
         try withRepository { _, config in
             let (first, selected) = try session(config)
@@ -289,14 +291,14 @@ import Testing
             let (second, _) = try session(resuming)
             struct Refused: Error {}
             second.journal.truncate = { _, _ in throw Refused() }
+            _ = try second.startJournal(selected: selected)
             do {
-                _ = try second.startJournal(selected: selected)
-                Issue.record("the resume did not stop")
-            } catch let RunError.stage(stage, message, _) {
-                #expect(stage == "resume")
-                #expect(message.contains("could not be cut off") && message.contains("nothing was added to the journal"))
+                try second.journal.record(checksStarted: [0])
+                Issue.record("the record was written")
+            } catch let refused as JournalWriteRefused {
+                #expect(refused.reason.contains("could not be cut off") && refused.reason.contains("nothing was added to the journal"))
             }
-            #expect(throws: (any Error).self) { try second.journal.record(checksStarted: [0]) }
+            #expect(throws: JournalWriteRefused.self) { try second.journal.record(checksStarted: [0]) }
             second.journal.close()
             #expect(try Data(contentsOf: url) == before)
         }

@@ -640,15 +640,13 @@ struct ConfigJournalAndReportTests {
         let torn = try Data(contentsOf: url)
         let reloaded = Journal(url: url)
         #expect(reloaded.load())
-        // Reading leaves the file as it is; the half line is known, and nothing is appended before it is cut off
+        // Reading leaves the file as it is; the half line is known
         #expect(try Data(contentsOf: url) == torn)
         guard case .unfinishedLastLine(let validEnd) = reloaded.loadOutcome else {
             Issue.record("not an unfinished last line: \(reloaded.loadOutcome)")
             return
         }
         #expect(torn[validEnd...] == Data(#"{"settled":{"key":"k3","id":3,"obs"#.utf8))
-        #expect(throws: (any Error).self) { try reloaded.record(Self.settled(Self.observation("k3", id: 3))) }
-        #expect(try Data(contentsOf: url) == torn)
         #expect(reloaded.header?.fingerprint == "abc")
         #expect(reloaded.header?.toolVersion == ToolInfo.version)
         #expect(reloaded.baseline == BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0))
@@ -658,11 +656,10 @@ struct ConfigJournalAndReportTests {
         #expect(!reloaded.hasOlderObservations)
         // The mutant of the half line has no result, so it is run again
         #expect(reloaded.settled["k3"] == nil)
-        // The damaged tail is cut off, so appending continues with whole lines.
-        try reloaded.repairTail()
-        #expect(reloaded.loadOutcome == .complete)
-        #expect(try Data(contentsOf: url) == torn[..<validEnd])
+        // The first record cuts the damaged tail off, so appending continues with whole lines.
         try reloaded.record(Self.settled(Self.observation("k3", id: 3)))
+        #expect(reloaded.loadOutcome == .complete)
+        #expect(try Data(contentsOf: url).prefix(validEnd) == torn[..<validEnd])
         reloaded.close()
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(text.hasSuffix("\n"))
@@ -705,7 +702,7 @@ struct ConfigJournalAndReportTests {
         #expect(Set(reloaded.settled.keys) == ["k1"])
         #expect(reloaded.stoppedChecks.isEmpty)
         try reloaded.repairTail()
-        #expect(throws: (any Error).self) { try reloaded.record(Self.settled(Self.observation("k4", id: 4))) }
+        #expect(throws: JournalWriteRefused.self) { try reloaded.record(Self.settled(Self.observation("k4", id: 4))) }
         #expect(try Data(contentsOf: url) == damaged)
         // A second reading starts from nothing again
         #expect(reloaded.load())
@@ -738,8 +735,9 @@ struct ConfigJournalAndReportTests {
         reloaded.truncate = { _, _ in throw Refused() }
         #expect(reloaded.load())
         #expect(throws: Refused.self) { try reloaded.repairTail() }
-        #expect(throws: (any Error).self) { try reloaded.record(Self.settled(Self.observation("k1", id: 1))) }
-        #expect(throws: (any Error).self) { try reloaded.recordFinished() }
+        #expect(throws: JournalWriteRefused.self) { try reloaded.record(Self.settled(Self.observation("k1", id: 1))) }
+        #expect(throws: JournalWriteRefused.self) { try reloaded.recordFinished() }
+        #expect(reloaded.loadOutcome != .complete)
         reloaded.close()
         #expect(try Data(contentsOf: url) == torn)
     }

@@ -373,8 +373,6 @@ struct ControlRunTests {
         if earlier != nil {
             config.resume = true
             journal.load()
-            // As `startJournal` does for --resume: a last line that was not written to its end is cut off
-            try journal.repairTail()
         } else {
             try journal.start(fingerprint: "test")
         }

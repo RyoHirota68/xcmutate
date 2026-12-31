@@ -243,9 +243,9 @@ struct JournalLine: Codable {
 ///
 /// - Each record is one JSON line, appended and fsync'ed. A mutant's result is one record (`SettledMutant`), however
 ///   many runs it took.
-/// - Loading only reads (`load`). A truncated last line (the process died while writing it) is cut off by `repairTail`,
-///   which `--resume` calls once the journal is known to be the one it continues; a complete line that cannot be read
-///   is not skipped and not cut off: the journal is not continued, and the file stays as it is.
+/// - Loading only reads (`load`). A truncated last line (the process died while writing it) is cut off just before the
+///   first record that a resumed run appends (`repairTail`), so a resume that is refused at any stage before leaves the
+///   file as it is; a complete line that cannot be read is not skipped and not cut off: nothing is appended after it.
 /// - `--resume` continues from the journal only if its fingerprint (tool version, repository state, options and
 ///   the list of mutants) equals that of the new run.
 final class Journal {
@@ -373,9 +373,8 @@ final class Journal {
         return .complete
     }
 
-    /// Before a resumed run appends: cuts off the last line that the earlier run did not finish writing
-    /// (`unfinishedLastLine`), so that the next record starts on a line of its own. Nothing to do after a complete
-    /// reading.
+    /// Cuts off the last line that the earlier run did not finish writing (`unfinishedLastLine`), so that the next record
+    /// starts on a line of its own; the first append of a resumed run does this. Nothing to do after a complete reading.
     /// - Throws: when the file cannot be cut; nothing may be appended then, since a record would join the half line.
     func repairTail() throws {
         guard case .unfinishedLastLine(let validEnd) = loadOutcome else { return }
@@ -462,11 +461,18 @@ final class Journal {
     }
 
     private func append(_ line: JournalLine) throws {
-        // A record after a half line or a damaged one would join it or hide behind it (`repairTail`, `start`)
+        // A record after a half line would join it, and one after a damaged line would hide behind it (`start` replaces
+        // such a journal)
         switch loadOutcome {
         case .complete, .missing: break
-        case .unfinishedLastLine, .damagedLine, .unreadable:
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path, NSLocalizedDescriptionKey: "the journal \(url.path) was not repaired: nothing is appended to it"])
+        case .unfinishedLastLine:
+            do {
+                try repairTail()
+            } catch {
+                throw JournalWriteRefused(reason: "the last line of the journal \(url.path) was not written to its end, and it could not be cut off (\(error.localizedDescription)); nothing was added to the journal. Run without --resume to start anew")
+            }
+        case .damagedLine, .unreadable:
+            throw JournalWriteRefused(reason: "the journal \(url.path) has a line that cannot be read; nothing is added to it")
         }
         if handle == nil {
             handle = try FileHandle(forWritingTo: url)
@@ -484,6 +490,13 @@ final class Journal {
         try? handle?.close()
         handle = nil
     }
+}
+
+/// Why nothing was appended to a journal (`Journal.append`).
+struct JournalWriteRefused: Error, LocalizedError, CustomStringConvertible {
+    let reason: String
+    var errorDescription: String? { reason }
+    var description: String { reason }
 }
 
 /// Identifies "the same run": tool version, state of the repository, options and the list of mutants.
