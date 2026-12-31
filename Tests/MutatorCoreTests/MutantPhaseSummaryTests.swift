@@ -194,7 +194,7 @@ import Testing
         t.detectionsRunAgainstAll = 3
         t.restoredStates = 4
         let summary = MutantPhaseSummary.confirmation(t, mode: .auto, recheckSurvivors: false, restore: nil, shareHintAllowed: true,
-                                                      mutantPhaseSeconds: 100, sharedProcess: false)
+                                                      mutantPhaseSeconds: 100, sharedProcess: .notUsed)
         let s = summary.statistics
         #expect(s.mode == "auto")
         #expect([s.controlRuns, s.repeatedRuns, s.notConfirmed, s.runAgainAlone] as [Int] == [0, 0, 0, 0])
@@ -217,7 +217,7 @@ import Testing
         t.detectionsRunAgainstAll = 3
         t.detectionsNotConfirmedByAll = 1
         let summary = MutantPhaseSummary.confirmation(t, mode: .full, recheckSurvivors: true, restore: nil, shareHintAllowed: true,
-                                                      mutantPhaseSeconds: 100, sharedProcess: true)
+                                                      mutantPhaseSeconds: 100, sharedProcess: .used)
         let s = summary.statistics
         #expect(s.mode == "full")
         #expect([s.controlRuns, s.repeatedRuns, s.notConfirmed, s.runAgainAlone] as [Int] == [2, 1, 1, 3])
@@ -234,7 +234,7 @@ import Testing
         t.detectionsRunAgainstAll = 0
         t.detectionsNotConfirmedByAll = 0
         let none = MutantPhaseSummary.confirmation(t, mode: .full, recheckSurvivors: true, restore: nil, shareHintAllowed: true,
-                                                   mutantPhaseSeconds: 100, sharedProcess: true)
+                                                   mutantPhaseSeconds: 100, sharedProcess: .used)
         #expect(none.statistics.detectionsRunAgainstAll == 0)
         #expect(none.lines == [
             "confirmation of detections (--confirm-kills full): 2 runs without mutants between mutants (30s), 1 mutants run a second time (1 passed then), 3 detections seen in parallel run again alone",
@@ -247,7 +247,7 @@ import Testing
         t.restoreFallbacks = ["a": 1, "b": 6, "c": 2, "d": 3, "e": 5, "f": 4]
         let notes = MutantPhaseSummary.RestoreNotes(differingPasteboards: ["text"], differingCalendars: ["week starts Monday"])
         let summary = MutantPhaseSummary.confirmation(t, mode: .restore, recheckSurvivors: false, restore: notes, shareHintAllowed: true,
-                                                      mutantPhaseSeconds: 100, sharedProcess: false)
+                                                      mutantPhaseSeconds: 100, sharedProcess: .notUsed)
         #expect(summary.statistics.restoredStates == 9)
         #expect(summary.statistics.restoreFallbacks == 21)
         #expect(summary.lines == ["--confirm-kills restore: 9 runs without mutants replaced by putting the snapshot back; 21 run as with auto because it could not be done"])
@@ -256,7 +256,7 @@ import Testing
         // Every run without mutants replaced: no warning
         t.restoreFallbacks = [:]
         let clean = MutantPhaseSummary.confirmation(t, mode: .restore, recheckSurvivors: false, restore: .init(), shareHintAllowed: true,
-                                                    mutantPhaseSeconds: 100, sharedProcess: false)
+                                                    mutantPhaseSeconds: 100, sharedProcess: .notUsed)
         #expect(clean.statistics.restoreFallbacks == 0)
         #expect(clean.lines == ["--confirm-kills restore: 9 runs without mutants replaced by putting the snapshot back; 0 run as with auto because it could not be done"])
         #expect(clean.warnings.isEmpty)
@@ -268,15 +268,15 @@ import Testing
         var t = MutantPhaseTally()
         t.controlRuns = 5
         t.controlSeconds = 40
-        func lines(_ t: MutantPhaseTally, allowed: Bool = true, shared: Bool = false) -> [String] {
+        func lines(_ t: MutantPhaseTally, allowed: Bool = true, shared: RunSession.SharedProcessUse = .notUsed) -> [String] {
             MutantPhaseSummary.confirmation(t, mode: .auto, recheckSurvivors: false, restore: nil, shareHintAllowed: allowed,
                                             mutantPhaseSeconds: 100, sharedProcess: shared).lines
         }
-        let hint = RunSession.controlShareHint(controlSeconds: 40, mutantPhaseSeconds: 100, sharedProcess: false)
+        let hint = RunSession.controlShareHint(controlSeconds: 40, mutantPhaseSeconds: 100, sharedProcess: .notUsed)
         #expect(hint != nil)
         #expect(lines(t) == ["confirmation of detections (--confirm-kills auto): 5 runs without mutants between mutants (40s), 0 mutants run a second time (0 passed then), 0 detections seen in parallel run again alone", hint!])
         #expect(lines(t, allowed: false).count == 1)
-        #expect(lines(t, shared: true).count == 1)
+        #expect(lines(t, shared: .used).count == 1)
         var fewer = t
         fewer.controlRuns = 4
         #expect(lines(fewer).count == 1)
@@ -287,6 +287,36 @@ import Testing
         var serial = MutantPhaseTally()
         serial.serialConfirmations = 1
         #expect(lines(serial).count == 1)
+    }
+
+    /// The hint names `--shared-process` only where it can be used: not off macOS, which has no `xctest` agent, and not
+    /// after `--shared-process` was given and could not be used. The share of the phase is said in every case.
+    @Test func theHintNamesSharedProcessesOnlyWhereTheyCanBeUsed() {
+        let share = "the runs without mutants took 39% of the mutant phase: with one process per mutant, every run that does not pass is followed by one, so that state it left on the destination is not taken for a detection of the next mutant."
+        func hint(_ use: RunSession.SharedProcessUse) -> String? {
+            RunSession.controlShareHint(controlSeconds: 39, mutantPhaseSeconds: 100, sharedProcess: use)
+        }
+        #expect(hint(.notUsed) == share + " With --shared-process these runs are made inside the test process (docs/speed.md).")
+        #expect(hint(.notOnThisPlatform) == share + " Shared processes, which make these runs inside the test process, are not available off macOS: they need Xcode's xctest agent.")
+        #expect(hint(.unavailable) == share + " Shared processes, which make these runs inside the test process, could not be used in this run (the warning sharedProcessUnavailable says why).")
+        #expect(hint(.used) == nil)
+        for use in [RunSession.SharedProcessUse.notUsed, .notOnThisPlatform, .unavailable] {
+            #expect(RunSession.controlShareHint(controlSeconds: 29, mutantPhaseSeconds: 100, sharedProcess: use) == nil)
+            #expect(RunSession.controlShareHint(controlSeconds: 30, mutantPhaseSeconds: 100, sharedProcess: use) != nil)
+            #expect(RunSession.controlShareHint(controlSeconds: 1, mutantPhaseSeconds: 0, sharedProcess: use) == nil)
+        }
+        // How a run arrives at each: a setup of the driver wins; off macOS nothing else is asked; on macOS the mode on
+        #expect(RunSession.SharedProcessUse.of(requested: false, set: true, onMacOS: true) == .used)
+        #expect(RunSession.SharedProcessUse.of(requested: true, set: true, onMacOS: false) == .used)
+        #expect(RunSession.SharedProcessUse.of(requested: false, set: false, onMacOS: false) == .notOnThisPlatform)
+        #expect(RunSession.SharedProcessUse.of(requested: true, set: false, onMacOS: false) == .notOnThisPlatform)
+        #expect(RunSession.SharedProcessUse.of(requested: false, set: false, onMacOS: true) == .notUsed)
+        #expect(RunSession.SharedProcessUse.of(requested: true, set: false, onMacOS: true) == .unavailable)
+        #if os(macOS)
+        #expect(RunSession.SharedProcessUse.onMacOS)
+        #else
+        #expect(!RunSession.SharedProcessUse.onMacOS)
+        #endif
     }
 
     // MARK: - Where the time went

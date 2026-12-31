@@ -161,7 +161,7 @@ enum MutantPhaseSummary {
     ///   - restore: with `--confirm-kills restore`, what the snapshot could not put back; nil without it.
     ///   - shareHintAllowed: false when `--shared-process auto` has weighed the runs without mutants already.
     static func confirmation(_ t: MutantPhaseTally, mode: KillConfirmation, recheckSurvivors: Bool, restore: RestoreNotes?,
-                             shareHintAllowed: Bool, mutantPhaseSeconds: Double, sharedProcess: Bool)
+                             shareHintAllowed: Bool, mutantPhaseSeconds: Double, sharedProcess: RunSession.SharedProcessUse)
         -> (statistics: RunDurations.ConfirmationStatistics, lines: [String], warnings: [RunWarning]) {
         let fallbacks = t.restoreFallbacks.values.reduce(0, +)
         let statistics = RunDurations.ConfirmationStatistics(
