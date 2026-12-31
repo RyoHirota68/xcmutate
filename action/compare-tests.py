@@ -185,13 +185,18 @@ def short_code(text, limit=120):
     return code(text if len(text) <= limit else text[:limit - 3] + "...")
 
 
-def detected(status, names, reused):
+def detected(status, names, reused, incomplete=False):
     """How a run detected a mutant, from its status and the tests its report names: a Killed names tests that failed,
-    a Crash the test during which the test process crashed (a Timeout names none)."""
+    a Crash the test during which the test process crashed (a Timeout names none). `incomplete`: the run did not name
+    every failed test (killedByIncomplete)."""
     if not names:
         text = f"the run detected it ({markdown(status or '-')}) without naming a failing test"
+        if incomplete:
+            text += " (it did not name every failed test)"
     elif status == "Killed":
         text = f"{witnesses(names)} failed on this mutation"
+        if incomplete:
+            text += ", and failed tests that are not named"
     elif status == "Crash":
         text = f"the test process crashed in {witnesses(names)} (Crash)"
     else:
@@ -225,10 +230,10 @@ def evidence(entry):
     else:
         lines.append(code(where))
     if entry["outcome"] == "lost" and entry.get("beforeKilledBy") is not None:
-        lines.append(f"Before, {detected(entry.get('before'), entry['beforeKilledBy'], entry.get('beforeReused'))}. "
+        lines.append(f"Before, {detected(entry.get('before'), entry['beforeKilledBy'], entry.get('beforeReused'), entry.get('beforeKilledByIncomplete'))}. "
                      f"After, {undetected(entry.get('after'))}.")
     elif entry["outcome"] == "added":
-        lines.append(f"Now {detected(entry.get('after'), entry.get('killedBy') or [], entry.get('reused'))}.")
+        lines.append(f"Now {detected(entry.get('after'), entry.get('killedBy') or [], entry.get('reused'), entry.get('killedByIncomplete'))}.")
     if entry["outcome"] == "lost" and entry.get("hint"):
         lines.append(markdown(entry["hint"]))
     return lines

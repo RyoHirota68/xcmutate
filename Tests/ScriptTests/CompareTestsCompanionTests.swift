@@ -386,6 +386,14 @@ import Testing
                                        "after": "NotReached", "beforeKilledBy": ["T/t()"]})[1])
                 """, in: directory)
             #expect(notReached.output == "Before, `T/t()` failed on this mutation. After, no test that ran reached it (NotReached), so it was not run.\n", "\(notReached.output)")
+            // A run that did not name every failed test says so (#633)
+            let incomplete = try Self.python("""
+                print(module.evidence({"key": "k", "file": "a.swift", "line": 1, "outcome": "added", "before": "Survived",
+                                       "after": "Killed", "killedBy": ["T/t()"], "killedByIncomplete": True})[1])
+                print(module.evidence({"key": "k", "file": "a.swift", "line": 1, "outcome": "lost", "before": "Killed",
+                                       "after": "Survived", "beforeKilledBy": [], "beforeKilledByIncomplete": True})[1])
+                """, in: directory)
+            #expect(incomplete.output == "Now `T/t()` failed on this mutation, and failed tests that are not named.\nBefore, the run detected it (Killed) without naming a failing test (it did not name every failed test). After, the tests that ran passed with it (Survived).\n", "\(incomplete.output)")
             let markdown = try Self.python("print(module.markdown('a*b_c [d](e) <f> | `x*y` odd ` tick'))", in: directory)
             #expect(markdown.output.trimmingCharacters(in: .newlines) == #"a\*b\_c \[d\](e) \<f\> \| 'x\*y' odd ' tick"#, "\(markdown.output)")
         }
