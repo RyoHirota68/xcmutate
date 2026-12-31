@@ -131,6 +131,16 @@ enum SwiftPMResults {
         return modules.compactMapValues { $0.count == 1 ? $0.first : nil }
     }
 
+    /// The first line like SwiftPM's about a test process that died from a signal (`error: Process '…' exited with
+    /// unexpected signal code <n>`), without what precedes it on its line.
+    static func firstCrashLine(inLog log: String) -> String? {
+        for line in log.split(separator: "\n") where line.contains("error: Process '") && line.contains("signal") {
+            guard let start = line.range(of: "error: Process '") else { continue }
+            return String(line[start.lowerBound...])
+        }
+        return nil
+    }
+
     static func crashes(inLog log: String) -> (crashed: Bool, xctests: [String], swiftTesting: [String], swiftTestingRunning: [String]) {
         var crashed = false
         var crashLines = 0

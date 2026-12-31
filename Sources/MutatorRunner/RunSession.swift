@@ -745,6 +745,17 @@ public final class RunSession {
         warnings += accepted.warnings
         acceptance = accepted.acceptance
 
+        // swift test on Linux, where the kernel hands crashing processes to a program of the host
+        if config.xcode.runner == .swiftpm {
+            let statuses = selected.compactMap { results[$0.id]?.status }
+            if let warning = HostLoad.crashHandlerWarning(handler: HostLoad.crashHandler(),
+                                                          crashes: statuses.filter { $0 == .crash }.count,
+                                                          timeouts: statuses.filter { $0 == .timeout }.count,
+                                                          runsWithoutResult: warnings.contains { $0.kind == "possibleStateLeak" || $0.kind == "workerDropped" }) {
+                warnings.append(warning)
+            }
+        }
+
         return finalize(baseline: baseline)
     }
 
@@ -1895,6 +1906,12 @@ public final class RunSession {
                 let open = SwiftPMResults.unfinishedSwiftTestingBeforeSummary(inLog: logText)
                 if !open.isEmpty { observation.unfinishedSwiftTesting = open }
             }
+        }
+        // A run of swift test stopped at the limit after a test process had died: the line is said in the detail of the
+        // Timeout, which stays a Timeout (`MutantObservation.crashLineBeforeLimit`)
+        if outcome.timedOut, xcode.options.runner == .swiftpm, let line = SwiftPMResults.firstCrashLine(inLog: logText) {
+            observation.crashLineBeforeLimit = line
+            observation.crashHandler = HostLoad.crashHandler()
         }
         let running = outcome.runningAtStop.isEmpty ? "" : "; running then: " + outcome.runningAtStop.prefix(5).joined(separator: ", ")
         func seconds(_ value: Double?) -> String { value.map { String(format: "%.0f s", $0) } ?? "the limit" }

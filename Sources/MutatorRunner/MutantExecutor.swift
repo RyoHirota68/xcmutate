@@ -2490,7 +2490,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// The warning for a destination that is given up. The mutants are not the cause here (the tests fail without
     /// them, three times in a row), so the text says what the runs showed and where to look.
     static func droppedMessage(who: String, destination: String, attempts: Int, notPassed: [String], logs: [String], screenshot: String?, isSimulator: Bool,
-                               leftovers: (removed: [String], still: [String]) = ([], [])) -> String {
+                               leftovers: (removed: [String], still: [String]) = ([], []), machine: String? = nil) -> String {
         var message = "\(who) (\(destination)) was not used any further: the tests did not pass without mutants in \(attempts) runs in a row after a mutant's run"
         if !notPassed.isEmpty { message += " (" + notPassed.joined(separator: "; ") + ")" }
         message += ". The mutants that were left were not run (RunnerError) and are not in the score."
@@ -2498,6 +2498,7 @@ final class MutantExecutor: @unchecked Sendable {
         if !leftovers.still.isEmpty { message += " Files that appeared in the work copy since the baseline and are still there: \(WorkCopyLeftovers.describe(leftovers.still)); a test that finds them may be what fails." }
         message += logs.isEmpty ? " No log of these runs was kept." : " Logs: " + logs.joined(separator: ", ") + "."
         if let screenshot { message += " The simulator's screen at that moment: \(screenshot)." }
+        if let machine { message += " " + machine }
         if isSimulator {
             message += " What to check: whether a system dialog is on the simulator's screen (a permission request for the camera, notifications, the location or the like stops the tests whatever the mutant; grant it beforehand with `xcrun simctl privacy <UDID> grant <service> <bundle id>`), whether the simulator is still booted, and whether the tests pass there when run by hand."
         } else {
@@ -2511,10 +2512,11 @@ final class MutantExecutor: @unchecked Sendable {
     /// disk: a new process does not clear the app's data (files, a database, settings), and a test that reads them
     /// can end the next process. Not known which, so the
     /// warning says it as a possibility, once per mutant; nothing is blamed and no verdict rests on it.
-    private func warnPossibleStateLeft(_ worker: Worker, what: String, log: String) {
+    private func warnPossibleStateLeft(_ worker: Worker, what: String, log: String, machine: String? = HostLoad.read()?.sentence) {
         guard !resultsTakenAsTheyAre, let culprit = justNotPassed[worker.index], namedAsPossibleLeak.insert(culprit.id).inserted else { return }
         let place = Self.workerPlace(worker, of: workers.count)
-        let message = "Directly after the run of mutant #\(culprit.id) (\(culprit.file):\(culprit.start.line), \(culprit.key)), in which the tests did not pass, \(what) ended without a result\(place). The mutant's run may have left state behind that a new process does not clear: data of the app on disk (files, a database, settings), which a test of the next process then trips over. It may also be the destination (a host that had not gone down yet). The run was made again, so no verdict depends on it; if this warning comes often, make the tests set up and remove the data they use. Record: \(log.isEmpty ? "none" : log)"
+        let message = "Directly after the run of mutant #\(culprit.id) (\(culprit.file):\(culprit.start.line), \(culprit.key)), in which the tests did not pass, \(what) ended without a result\(place). The mutant's run may have left state behind that a new process does not clear: data of the app on disk (files, a database, settings), which a test of the next process then trips over. It may also be the destination (a host that had not gone down yet). The run was made again, so no verdict depends on it; if this warning comes often, make the tests set up and remove the data they use."
+            + (machine.map { " " + $0 } ?? "") + " Record: \(log.isEmpty ? "none" : log)"
         cleanupProgress("possibly state left behind: " + message)
         warnings.append(RunWarning(kind: "possibleStateLeak", message: message, key: culprit.key))
     }
@@ -2641,6 +2643,8 @@ final class MutantExecutor: @unchecked Sendable {
         _ = lastLog
         let picture = screenshot(worker)
         let still = leftoversStillThere() ?? []
+        // On Linux: the load and the memory of the machine (a crash handler of the host can take both)
+        let machine = HostLoad.read()?.sentence
         locked {
             let othersLeft = workers.contains { $0.index != worker.index && !schedule.isDropped($0.index) }
             let handedBack = schedule.drop(worker: worker.index, othersLeft: othersLeft)
@@ -2650,7 +2654,7 @@ final class MutantExecutor: @unchecked Sendable {
                                               destination: worker.xcode.placeDescription,
                                               attempts: attempts, notPassed: notPassed, logs: logs, screenshot: picture,
                                               isSimulator: worker.xcode.options.destination.contains("Simulator") || picture != nil,
-                                              leftovers: (removedBetween, still))
+                                              leftovers: (removedBetween, still), machine: machine)
             progress(message)
             warnings.append(RunWarning(kind: "workerDropped", message: message))
             // A RunnerError that this destination produced just before says nothing about the mutant: another worker runs it

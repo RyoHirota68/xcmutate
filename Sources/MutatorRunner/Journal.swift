@@ -77,6 +77,15 @@ public struct MutantObservation: Codable, Sendable, Equatable {
     /// A test that calls `exit` ends the process this way, and so did a stack overflow on Linux, so this is no
     /// evidence of a crash: only said in the detail.
     public var unfinishedSwiftTesting: [String]?
+    /// A run of `swift test` that a limit stopped, whose log already had a line like SwiftPM's about a test process
+    /// that died from a signal: the first such line. Only said in the detail of the Timeout. It is not taken as a
+    /// Crash: the run wrote no result file, and without one such a line cannot be told from one that a test printed
+    /// (`SwiftPMResults.withoutCrashLinesOfPassedTests`). On Linux a crash handler of the host keeps a crashing process
+    /// from ending until it has read it, which can hold a crash past the limit ([HostLoad]).
+    public var crashLineBeforeLimit: String?
+    /// With `crashLineBeforeLimit`: the program that the kernel hands a crashing process to (`kernel.core_pattern`
+    /// that starts with `|`, Linux), when there is one.
+    public var crashHandler: String?
 }
 
 /// What the baseline run (all mutants off) showed. Mutant runs are compared against it.
