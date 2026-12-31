@@ -388,7 +388,7 @@ and the slot-minutes left idle at the end. Both scripts describe the details.
 | The order of runs, the runs without mutants, timeouts (anything whose cost grows with the length of the tests) | Also `scripts/measure-load.sh` before and after, with and without `--shared-process`, and `scripts/compare-reports.py` on each pair |
 | `--reuse` | `scripts/verify-reuse.sh <SIMULATOR-UDID>` |
 | `--remove-crash-reports`, `Sources/MutatorRunner/CrashReportCleanup.swift` | `scripts/verify-crash-cleanup.sh <checkout of xcmutate-action-test>` (the workflow `verify-crash-cleanup.yml` runs it on GitHub), and the full fixture check with `--shared-process --remove-crash-reports` |
-| `--runner swiftpm`, `Sources/MutatorRunner/SwiftPMResults.swift` | `scripts/verify-swiftpm-runner.sh` |
+| `--runner swiftpm`, `Sources/MutatorRunner/SwiftPMResults.swift`, `Sources/MutatorRunner/SwiftPMAttempt.swift` | `scripts/verify-swiftpm-runner.sh` |
 | The agent report (`--reporter agent`), unknown `--only` keys, `incompleteReasons` | `scripts/verify-agent-report.sh` |
 | Interrupting, `--time-limit`, `--resume`, `--max-mutants` | `scripts/verify-time-limit.sh` |
 | `--select-tests impact`, `--write-impact-map` | `scripts/verify-impact.sh` |
