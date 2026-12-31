@@ -228,11 +228,16 @@ struct DefectRegressionTests {
         #expect(failures.map(\.crashed) == [false])
         #expect(swiftPM?.hasCrash == false)
         #expect(Self.judged(Self.failures(failures, total: 2)).status == .runnerError)
-        // A host's message is read only from its beginning: a name with ":" or " - " is the words of a test
+        // A host's message is read only from its beginning: what a test writes before a quote is never a host's name
         #expect(!TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "failed - App (12) encountered an error (Crash: App)"))
+        #expect(!TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "XCTAssertTrue failed - App (12) encountered an error (Crash: App)"))
         #expect(!TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "XCTAssertTrue failed: App (12) encountered an error, crash"))
+        #expect(!TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "Issue recorded: App (12) encountered an error (Crash: App)"))
         #expect(!TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "App (12) encountered an error (no restart)"))
         #expect(TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "My-App (12) encountered an error (Early unexpected exit)"))
+        #expect(TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "Shop - Dev (4321) encountered an error (Crash: Shop - Dev at f())"))
+        // A host that called exit(): how its process ended is the runner's record too
+        #expect(TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "App (1234) encountered an error (The test runner exited with code 1 before finishing running tests.)"))
         // An entry for the host whose text speaks of the process
         #expect(TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: "The test runner exited with code 9"))
         #expect(!TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: "the host ended unexpectedly"))
