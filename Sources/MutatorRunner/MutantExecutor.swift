@@ -1751,9 +1751,7 @@ final class MutantExecutor: @unchecked Sendable {
                     // Nothing is known about what the parallel runs left behind on a destination that they shared
                     locked { ledgers[worker.index, default: .unknown].runDidNotPass() }
                 }
-                guard let assignment = takeNext(worker: worker.index) else { break }
-                defer { locked { schedule.finish(worker: worker.index) } }
-                try perform(assignment, worker: worker, provisional: false)
+                guard try performNext(worker, provisional: false) else { break }
             }
         }
         // Whatever was handed back when the last worker was dropped is in the queues. Under the lock: the heartbeat
@@ -1791,11 +1789,7 @@ final class MutantExecutor: @unchecked Sendable {
         #endif
         while true {
             if runStop.isStopped || locked({ failure != nil || schedule.isDropped(worker.index) }) { return }
-            if let assignment = takeNext(worker: worker.index) {
-                defer { locked { schedule.finish(worker: worker.index) } }
-                try perform(assignment, worker: worker, provisional: workers.count > 1)
-                continue
-            }
+            if try performNext(worker, provisional: workers.count > 1) { continue }
             // Another worker may still hand over mutants that its shared process could not settle
             if locked({ schedule.othersMayHandBack }) {
                 usleep(100_000)
@@ -1935,6 +1929,15 @@ final class MutantExecutor: @unchecked Sendable {
     }
 
     /// The next work for a worker (`Schedule.next` keeps the order), with what taking it changes outside the queues.
+    /// Takes the next run for the worker and performs it; false when there is nothing to take. The schedule counts
+    /// what the worker took as running until it is finished (`Schedule.heldAlone`).
+    private func performNext(_ worker: Worker, provisional: Bool) throws -> Bool {
+        guard let assignment = takeNext(worker: worker.index) else { return false }
+        defer { locked { schedule.finish(worker: worker.index) } }
+        try perform(assignment, worker: worker, provisional: provisional)
+        return true
+    }
+
     private func takeNext(worker: Int) -> Schedule.Assignment? {
         locked {
             let everywhere = sharingPausedEverywhere
