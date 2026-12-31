@@ -83,9 +83,10 @@ struct SwiftPMLineStateTests {
         #expect(!worker.lineState.firstRunWithoutMutants())
         #expect(worker.lineState.testingTests["OldTests"] == ["OldTests.Suite/t()"])
 
+        // The states of the two copies (Sendable, unlike the session and the `Xcode` values)
+        let states = [worker.lineState, a.xcode.lineState]
         DispatchQueue.concurrentPerform(iterations: 64) { index in
-            let copy = index.isMultiple(of: 2) ? worker : a.xcode
-            copy.lineState.addTestingTests(["T\(index % 8)": ["T\(index % 8).S/t\(index)()"]])
+            states[index % 2].addTestingTests(["T\(index % 8)": ["T\(index % 8).S/t\(index)()"]])
         }
         let tests = a.xcode.lineState.testingTests
         #expect(tests.values.reduce(0) { $0 + $1.count } == 65)
