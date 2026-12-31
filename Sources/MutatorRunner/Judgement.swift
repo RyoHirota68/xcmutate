@@ -81,6 +81,11 @@ public enum Judgement {
         }
         // Which limit stopped the run, when it was not the limit of the whole run
         if result.status == .timeout, let note = o.limitNote { result.detail = note }
+        if result.status == .timeout, let line = o.crashLineBeforeLimit {
+            result.detail = (result.detail ?? "") + "; before the run was stopped, its log had a line like SwiftPM's about a test process that died: \"\(line)\". "
+                + "That is not taken as a Crash: the run wrote no result file, and without one such a line cannot be told from one that a test printed"
+                + (o.crashHandler.map { ". The kernel hands a crashing process to \($0) (kernel.core_pattern), and the process does not end before that program has read it" } ?? "")
+        }
         return result
     }
 

@@ -152,6 +152,8 @@ final class MutantExecutor: @unchecked Sendable {
     /// (Settable for the tests of `warnStateLeft`, which add a warning of another kind for a mutant.)
     var warnings: [RunWarning] = []
     private(set) var resumedCount = 0
+    /// The mutants whose results were taken over from the journal of the earlier run (`--resume`), not run here.
+    private(set) var resumedIDs: Set<Int> = []
     /// The detections of the earlier run that this run runs again (#491).
     private var rerunIDs: Set<Int> = []
     private(set) var narrowedCount = 0
@@ -318,6 +320,9 @@ final class MutantExecutor: @unchecked Sendable {
     var lastNotPassed: [Int: Mutant] = [:]
     /// How often `warnStateLeft` reported a failure (as a new warning or added to one).
     private var stateLeakEvents = 0
+    /// Runs without mutants that ended without a result (no failed test named, not a model's result that is taken as
+    /// it is): the destination, or here the machine, may not have been able to run them (`HostLoad`).
+    private(set) var runsWithoutResult = 0
     /// Per worker: the mutant whose run did not pass, when that was the last run on the destination (cleared by the
     /// next run that passes, with or without a mutant). (Internal for the tests of `warnStateLeft`.)
     var justNotPassed: [Int: Mutant] = [:]
@@ -1693,6 +1698,7 @@ final class MutantExecutor: @unchecked Sendable {
                 // The warnings that the earlier run gave about the mutant's runs (they are in its report, not in its result)
                 warnings.append(contentsOf: earlier.warnings ?? [])
                 resumedCount += 1
+                resumedIDs.insert(mutant.id)
                 continue
             }
             toRun.append(mutant)
@@ -2490,7 +2496,7 @@ final class MutantExecutor: @unchecked Sendable {
     /// The warning for a destination that is given up. The mutants are not the cause here (the tests fail without
     /// them, three times in a row), so the text says what the runs showed and where to look.
     static func droppedMessage(who: String, destination: String, attempts: Int, notPassed: [String], logs: [String], screenshot: String?, isSimulator: Bool,
-                               leftovers: (removed: [String], still: [String]) = ([], [])) -> String {
+                               leftovers: (removed: [String], still: [String]) = ([], []), machine: String? = nil) -> String {
         var message = "\(who) (\(destination)) was not used any further: the tests did not pass without mutants in \(attempts) runs in a row after a mutant's run"
         if !notPassed.isEmpty { message += " (" + notPassed.joined(separator: "; ") + ")" }
         message += ". The mutants that were left were not run (RunnerError) and are not in the score."
@@ -2498,6 +2504,7 @@ final class MutantExecutor: @unchecked Sendable {
         if !leftovers.still.isEmpty { message += " Files that appeared in the work copy since the baseline and are still there: \(WorkCopyLeftovers.describe(leftovers.still)); a test that finds them may be what fails." }
         message += logs.isEmpty ? " No log of these runs was kept." : " Logs: " + logs.joined(separator: ", ") + "."
         if let screenshot { message += " The simulator's screen at that moment: \(screenshot)." }
+        if let machine { message += " " + machine }
         if isSimulator {
             message += " What to check: whether a system dialog is on the simulator's screen (a permission request for the camera, notifications, the location or the like stops the tests whatever the mutant; grant it beforehand with `xcrun simctl privacy <UDID> grant <service> <bundle id>`), whether the simulator is still booted, and whether the tests pass there when run by hand."
         } else {
@@ -2511,10 +2518,11 @@ final class MutantExecutor: @unchecked Sendable {
     /// disk: a new process does not clear the app's data (files, a database, settings), and a test that reads them
     /// can end the next process. Not known which, so the
     /// warning says it as a possibility, once per mutant; nothing is blamed and no verdict rests on it.
-    private func warnPossibleStateLeft(_ worker: Worker, what: String, log: String) {
+    private func warnPossibleStateLeft(_ worker: Worker, what: String, log: String, machine: String? = HostLoad.read()?.sentence) {
         guard !resultsTakenAsTheyAre, let culprit = justNotPassed[worker.index], namedAsPossibleLeak.insert(culprit.id).inserted else { return }
         let place = Self.workerPlace(worker, of: workers.count)
-        let message = "Directly after the run of mutant #\(culprit.id) (\(culprit.file):\(culprit.start.line), \(culprit.key)), in which the tests did not pass, \(what) ended without a result\(place). The mutant's run may have left state behind that a new process does not clear: data of the app on disk (files, a database, settings), which a test of the next process then trips over. It may also be the destination (a host that had not gone down yet). The run was made again, so no verdict depends on it; if this warning comes often, make the tests set up and remove the data they use. Record: \(log.isEmpty ? "none" : log)"
+        let message = "Directly after the run of mutant #\(culprit.id) (\(culprit.file):\(culprit.start.line), \(culprit.key)), in which the tests did not pass, \(what) ended without a result\(place). The mutant's run may have left state behind that a new process does not clear: data of the app on disk (files, a database, settings), which a test of the next process then trips over. It may also be the destination (a host that had not gone down yet). The run was made again, so no verdict depends on it; if this warning comes often, make the tests set up and remove the data they use."
+            + (machine.map { " " + $0 } ?? "") + " Record: \(log.isEmpty ? "none" : log)"
         cleanupProgress("possibly state left behind: " + message)
         warnings.append(RunWarning(kind: "possibleStateLeak", message: message, key: culprit.key))
     }
@@ -2599,6 +2607,7 @@ final class MutantExecutor: @unchecked Sendable {
                     return true
                 }
                 ledgers[worker.index, default: .unknown].runDidNotPass()
+                if !controlFailure(failed: result.failed).showsAFailedTest { runsWithoutResult += 1 }
                 // A run without a result (no test is known to have failed) is not evidence of state left behind: the
                 // destination was not ready (a host that was stopped a moment ago is still going down). It is run
                 // again like any other; the warning is for a test that failed (`leakWarning`)
@@ -2641,6 +2650,8 @@ final class MutantExecutor: @unchecked Sendable {
         _ = lastLog
         let picture = screenshot(worker)
         let still = leftoversStillThere() ?? []
+        // On Linux: the load and the memory of the machine (a crash handler of the host can take both)
+        let machine = HostLoad.read()?.sentence
         locked {
             let othersLeft = workers.contains { $0.index != worker.index && !schedule.isDropped($0.index) }
             let handedBack = schedule.drop(worker: worker.index, othersLeft: othersLeft)
@@ -2650,7 +2661,7 @@ final class MutantExecutor: @unchecked Sendable {
                                               destination: worker.xcode.placeDescription,
                                               attempts: attempts, notPassed: notPassed, logs: logs, screenshot: picture,
                                               isSimulator: worker.xcode.options.destination.contains("Simulator") || picture != nil,
-                                              leftovers: (removedBetween, still))
+                                              leftovers: (removedBetween, still), machine: machine)
             progress(message)
             warnings.append(RunWarning(kind: "workerDropped", message: message))
             // A RunnerError that this destination produced just before says nothing about the mutant: another worker runs it
