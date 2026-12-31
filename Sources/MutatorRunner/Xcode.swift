@@ -60,6 +60,11 @@ struct Xcode {
     /// The stop of the run that the commands belong to: when that run is cut short, its builds and test runs are
     /// stopped. nil outside a run (the tool's tests).
     var stop: RunStop? = nil
+
+    /// `--runner swiftpm`: what the runs of this run have learnt (the first run without mutants, the switch to
+    /// `--parallel`, the Swift Testing tests of the runs without mutants). One per `RunSession`: copies of this value (the
+    /// chosen tests, the workers) share it, and another session, even one of the same work directory, starts with its own.
+    var lineState = SwiftPMLineState()
     /// The run that the commands belong to has been cut short.
     var isStopped: Bool { stop?.isStopped == true }
 
@@ -326,7 +331,7 @@ struct Xcode {
     /// that the log gets names the reason, and the result is RunnerError. Running it again with `--parallel` would need
     /// a limit and a run without mutants of that mode of its own. A run without mutants shows that the project's tests
     /// print such lines: it is made again with `--parallel` in the time it has left, whose result files decide, and
-    /// every later run of this work directory uses `--parallel` at once, as before XCTest's lines were read.
+    /// every later run of this session uses `--parallel` at once, as before XCTest's lines were read.
     private func swiftTestAfterUnreadableLines(resultBundle: URL, log: URL, first: ProcessOutcome, reason: String, timeoutOfRun: TimeInterval?,
                                                isBaseline: Bool, variables: [String: String], state: SwiftPMLineState,
                                                run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
@@ -384,7 +389,7 @@ struct Xcode {
         let text = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         let recordText = record.flatMap { try? String(decoding: Data(contentsOf: $0), as: UTF8.self) }
         let modules = testingModules(testing: testing, withoutMutants: withoutMutants)
-        let knownTests = SwiftPMLineState.of(derivedData).testingTests
+        let knownTests = lineState.testingTests
         let result = SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: text, record: recordText,
                                                     testingModules: modules, knownTests: knownTests)
         if let (why, last) = result.noEvidence {
@@ -410,13 +415,13 @@ struct Xcode {
         }
     }
 
-    /// The test targets of which this run selects a Swift Testing test that ran in a run without mutants of this work
-    /// directory (the complete result files of such runs; a process that died leaves its target out). SwiftPM's line
+    /// The test targets of which this run selects a Swift Testing test that ran in a run without mutants of this
+    /// session (the complete result files of such runs; a process that died leaves its target out). SwiftPM's line
     /// about the Swift Testing process of one of them is evidence of a crash when the result file holds none of its
     /// tests ([SwiftPMResults.withoutCrashLinesOfPassedTests]); a target without such a test would be missing from the
     /// file anyway.
-    private func testingModules(testing: URL, withoutMutants: Bool) -> Set<String> {
-        let state = SwiftPMLineState.of(derivedData)
+    func testingModules(testing: URL, withoutMutants: Bool) -> Set<String> {
+        let state = lineState
         if withoutMutants { state.addTestingTests(SwiftPMResults.testsOfCompleteFile(testing)) }
         return Self.selectedModules(state.testingTests, only: options.onlyTesting, skip: options.skipTesting)
     }
@@ -464,9 +469,9 @@ struct Xcode {
         let traced = variables.keys.contains(where: { $0.hasPrefix(Instrumenter.testTraceEnvironmentVariable) })
         let commands = swiftTestArguments(resultBundle: resultBundle, traced: traced)
         // With --select-tests reach the run without mutants is traced and runs XCTest with --parallel, so it cannot show
-        // whether XCTest's lines can be read: every run of the work directory keeps --parallel
+        // whether XCTest's lines can be read: every run of the session keeps --parallel
         if traced, readsXCTestLines {
-            let state = SwiftPMLineState.of(derivedData)
+            let state = lineState
             if state.firstRunWithoutMutants() { state.parallelOnly = true }
         }
         if traced, let second = commands.second {
@@ -495,7 +500,7 @@ struct Xcode {
             // whose result files then decide
             xctest = resultBundle.appendingPathComponent("tests.xml")
             testing = SwiftPMResults.swiftTestingFile(for: xctest)
-            let state = SwiftPMLineState.of(derivedData)
+            let state = lineState
             let runParts: ([String], URL, TimeInterval??) throws -> ProcessOutcome = { try run($0, log: $1, timeout: $2) }
             let withMutant = variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) }
             if state.parallelOnly { return try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: nil, withoutMutants: !withMutant, run: runParts) }
@@ -834,26 +839,17 @@ enum RunnerErrorPatterns {
     }
 }
 
-/// What the runs of one work directory have learnt about XCTest's lines (`--runner swiftpm` on macOS): whether the
+/// What the runs of one `RunSession` have learnt about XCTest's lines (`--runner swiftpm` on macOS): whether the
 /// first run without mutants (the baseline) printed lines that could not be read. Then every later run uses
-/// `--parallel` at once.
+/// `--parallel` at once. It also holds the Swift Testing tests of the runs without mutants. The session's `Xcode` holds
+/// it ([Xcode.lineState]), and its workers share it; nothing outlives the session (#641).
 final class SwiftPMLineState: @unchecked Sendable {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var states: [String: SwiftPMLineState] = [:]
     private let lock = NSLock()
     private var _parallelOnly = false
     private var _withoutMutantsSeen = false
     private var _testingTests: [String: Set<String>] = [:]
 
-    static func of(_ derivedData: URL) -> SwiftPMLineState {
-        lock.lock(); defer { lock.unlock() }
-        if let state = states[derivedData.standardizedFileURL.path] { return state }
-        let state = SwiftPMLineState()
-        states[derivedData.standardizedFileURL.path] = state
-        return state
-    }
-
-    /// True for the first run without mutants of the work directory, false after it.
+    /// True for the first run without mutants of the session, false after it.
     func firstRunWithoutMutants() -> Bool {
         lock.lock(); defer { lock.unlock() }
         defer { _withoutMutantsSeen = true }
@@ -865,8 +861,8 @@ final class SwiftPMLineState: @unchecked Sendable {
         set { lock.lock(); _parallelOnly = newValue; lock.unlock() }
     }
 
-    /// The Swift Testing tests that ran in a run without mutants of the work directory, by module
-    /// (`Xcode.testingModules`).
+    /// The Swift Testing tests that ran in a run without mutants of the session, by module (`Xcode.testingModules`). A
+    /// copy: what workers add later does not change it.
     var testingTests: [String: Set<String>] {
         lock.lock(); defer { lock.unlock() }
         return _testingTests
