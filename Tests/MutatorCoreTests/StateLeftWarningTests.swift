@@ -100,7 +100,11 @@ struct StateLeftWarningTests {
         #expect(MutantExecutor.isCrashOfTheProcess(Failure(test: "T/a()", message: "Crash: xctest at f()")))
         #expect(MutantExecutor.isCrashOfTheProcess(Failure(test: "App (123) encountered an error", message: "App (123) encountered an error (Crash: App at f())")))
         #expect(!MutantExecutor.isCrashOfTheProcess(Failure(test: "T/testReporter()", message: "XCTAssertEqual failed: (\"0\") is not equal to (\"1\") - crash count")))
+        #expect(MutantExecutor.isCrashOfTheProcess(Failure(test: "T/a()", message: "Test crashed with signal segv.")))
         #expect(!MutantExecutor.isCrashOfTheProcess(Failure(test: "T/a()", message: "the signal was lost")))
+        // Only the first line of a crash's text: the stack frames after it stay in the log
+        #expect(MutantExecutor.failureWords(failed: ["T/a()"], crashes: [Failure(test: "T/a()", message: "Crash: App (123) at f()\n0 libswiftCore\n1 App")])
+                == "the test process crashed in T/a(): Crash: App (123) at f()")
         // The run's description in the warning about a destination that is given up
         let crashed: MutantExecutor.ControlResult = (false, ["?"], "/none.log", 12, [Failure(test: "?", message: "crashed: a test process exited with an unexpected signal")])
         #expect(MutantExecutor.describe(failedControl: crashed) == "after 12 s, the test process crashed: a test process exited with an unexpected signal")

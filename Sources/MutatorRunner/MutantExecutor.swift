@@ -2020,11 +2020,13 @@ final class MutantExecutor: @unchecked Sendable {
     }
 
     /// A failure that a runner wrote for a crash of the test process, for the words of the warnings: `swift test`'s
-    /// (`crashed: …`, `SwiftPMResults`), a result bundle's (`Crash: …`), or an entry for the host rather than a test
+    /// (`crashed: …`, `SwiftPMResults`), a result bundle's (`Crash: …`, `Test crashed with signal …`), or an entry for the host rather than a test
     /// whose message speaks of a crash. Not `TestSummary.Failure.isCrash` alone: an assertion's message may hold the
     /// word "crash" ("… - crash count") without anything having crashed.
     static func isCrashOfTheProcess(_ failure: TestSummary.Failure) -> Bool {
-        failure.message.hasPrefix("crashed: ") || failure.message.hasPrefix("Crash: ") || (!failure.namesATest && failure.isCrash)
+        let message = failure.message
+        return message.hasPrefix("crashed: ") || message.hasPrefix("Crash: ") || message.hasPrefix("Test crashed with signal")
+            || (!failure.namesATest && failure.isCrash)
     }
 
     /// A run without mutants that did not pass, in words for a warning: the tests that failed, or that the test
@@ -2041,7 +2043,8 @@ final class MutantExecutor: @unchecked Sendable {
         var words = "the test process crashed"
         if !crashed.isEmpty { words += " in " + crashed.prefix(3).joined(separator: ", ") + (crashed.count > 3 ? ", …" : "") }
         // What the runner read about the crash (the tests that were running, the signal), without its "crashed: "
-        if let first = crashes.first?.message, !first.isEmpty {
+        // Its first line: a result bundle's text of a crash goes on with stack frames
+        if let first = crashes.first?.message.split(whereSeparator: \.isNewline).first.map(String.init), !first.isEmpty {
             var detail = first.hasPrefix("crashed: ") ? String(first.dropFirst("crashed: ".count)) : first
             if detail.count > 300 { detail = String(detail.prefix(300)) + "…" }
             words += ": " + detail
