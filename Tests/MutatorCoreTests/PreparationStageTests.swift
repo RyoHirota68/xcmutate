@@ -1130,6 +1130,10 @@ import Testing
             fake.testLog = (1...5).map { "✘ Test a\($0)() failed after 0.001 seconds with 1 issue.\n" }.joined() + "\(Xcode.swiftTestingIncompleteNote), and its lines that the run ended count 6 tests, its headers 8; no verdict without it; log: /tmp/b.log\n"
             let five = refusal { _ = try baseline(session, selection, fake) }
             #expect(five?.message.contains("): a1(), a2(), a3(), a4(), a5() (Swift Testing's") == true, "\(five?.message ?? "")")
+            // In the lines of the run with --parallel that wrote the note, each once
+            fake.testLog = "✘ Test a1() failed after 0.001 seconds with 1 issue.\n\(Xcode.parallelRerunNote) (a1()): it runs again with --parallel\n" + String(repeating: "✘ Test a2() failed after 0.001 seconds with 1 issue.\n", count: 2) + "\(Xcode.swiftTestingIncompleteNote), and its lines that the run ended count 6 tests, its headers 8; no verdict without it; log: /tmp/b.log\n"
+            let rerun = refusal { _ = try baseline(session, selection, fake) }
+            #expect(rerun?.message.contains("): a2() (Swift Testing's") == true, "\(rerun?.message ?? "")")
             // Without a failed test in the console: no result
             fake.testLog = "\(Xcode.swiftTestingIncompleteNote), and its lines that the run ended count 6 tests, its headers 8; no verdict without it; log: /tmp/b.log\n"
             let unended = refusal { _ = try baseline(session, selection, fake) }

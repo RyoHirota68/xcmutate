@@ -222,9 +222,6 @@ struct SwiftTestingIncompleteFileTests {
         // A failed test whose record was lost: its issue is in the header and not in the records
         let lost = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after 0.001 seconds with 1 issue.\n", with: "")
         #expect(try Self.reason(Self.macFile, lost, known: Self.macKnown)?.contains("count 4 issues, its headers 5") == true)
-        // On Linux, a target whose process did not end
-        let target = Self.linuxLog.replacingOccurrences(of: "✘ Test run with 2 tests in 0 suites failed after 0.001 seconds with 1 issue.\n", with: "")
-        #expect(try Self.reason(Self.linuxFile, target, known: Self.linuxKnown)?.contains("count 6 tests, its headers 8") == true)
         // A failed case of the file without a record
         let noRecord = Self.macLog.replacingOccurrences(of: "↳ out: c✘ Test param(x:) with 2 test cases failed after 0.001 seconds with 1 issue.",
                                                         with: "↳ out: c✘ Test aFails() failed after 0.001 seconds with 1 issue.")
@@ -389,6 +386,24 @@ struct SwiftTestingIncompleteFileTests {
             Issue.record("not read as it is"); return
         }
         #expect(cases != nil)
+        // Cut before its first `<testsuite>`
+        guard case .asRead = SwiftPMResults.swiftTesting(try Self.file("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n"), log: log, knownTests: [:]) else {
+            Issue.record("not read as it is"); return
+        }
+        // On Linux, one target's process that did not end: fewer such lines than processes
+        let target = Self.linuxLog.replacingOccurrences(of: "✘ Test run with 2 tests in 0 suites failed after 0.001 seconds with 1 issue.\n", with: "")
+        guard case .asRead = SwiftPMResults.swiftTesting(try Self.file(Self.linuxFile), log: target, knownTests: Self.linuxKnown) else {
+            Issue.record("not read as it is"); return
+        }
+    }
+
+    /// A closed file whose `<testsuite>` holds as many cases as its `tests` and fewer than its `tests` + `skipped`:
+    /// its last case ran, and is a test of a run without mutants.
+    @Test func theTestsOfACompleteFileHoldItsUncertainCase() throws {
+        let file = #"<testsuites><testsuite name="T" tests="1" skipped="1" failures="0"><testcase classname="EscTests" name="a()"/></testsuite></testsuites>"#
+        let read = SwiftPMResults.readSwiftTesting(Data(file.utf8))
+        #expect(read.belowCounts && !read.incomplete && read.uncertain.count == 1 && read.suites == 1)
+        #expect(SwiftPMResults.testsOfCompleteFile(try Self.file(file)) == ["EscTests": ["EscTests.a()"]])
     }
 
     static func suites(_ body: String) -> Data { Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n\(body)".utf8) }

@@ -643,7 +643,12 @@ extension RunSession {
                let line = text.split(separator: "\n").last(where: { line in Xcode.noEvidenceNotes.contains { line.hasPrefix($0) } }) {
                 let reason = line.dropFirst("xcmutate: ".count).replacingOccurrences(of: "; no verdict without them", with: "").replacingOccurrences(of: "; no verdict without it", with: "")
                 // Swift Testing's result file cut at a NUL in a failure's message (#621): tests failed, when the console names them
-                let failed = line.hasPrefix(Xcode.swiftTestingIncompleteNote) ? SwiftPMResults.swiftTestingRecords(inLog: text).failed.map(\.name) : []
+                // (In the lines of the run that wrote it: after the last note that the run was made again with --parallel)
+                let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+                let start = lines.lastIndex { $0.hasPrefix(Xcode.parallelRerunNote) }.map { lines.index(after: $0) } ?? lines.startIndex
+                var seen: Set<String> = []
+                let failed = line.hasPrefix(Xcode.swiftTestingIncompleteNote)
+                    ? SwiftPMResults.swiftTestingRecords(inLog: lines[start...].joined(separator: "\n")).failed.map(\.name).filter { seen.insert($0).inserted } : []
                 if !failed.isEmpty {
                     let named = failed.prefix(5).joined(separator: ", ") + (failed.count > 5 ? " and \(failed.count - 5) more" : "")
                     throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)): \(named) (\(reason))" + filterNote, log: baselineLog.path)

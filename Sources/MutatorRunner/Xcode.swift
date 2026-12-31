@@ -292,8 +292,8 @@ struct Xcode {
     /// Appends to the log the line that says that Swift Testing's result file gives no evidence, when it does not.
     /// For a run that got no summary. True when it was appended.
     @discardableResult
-    private func noteSwiftTestingWithoutEvidence(testing: URL, log: URL, text: String, knownTests: [String: Set<String>]) -> Bool {
-        guard case .noEvidence(let why) = SwiftPMResults.swiftTesting(testing, log: text, knownTests: knownTests) else { return false }
+    private func noteSwiftTestingWithoutEvidence(testing: URL, log: URL, text: String, crashLog: String? = nil, knownTests: [String: Set<String>]) -> Bool {
+        guard case .noEvidence(let why) = SwiftPMResults.swiftTesting(testing, log: text, crashLog: crashLog, knownTests: knownTests) else { return false }
         let note = (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + "xcmutate: \(why); no verdict without it; log: \(log.path)\n"
         // Appended: the log stays as the run wrote it
         if let handle = try? FileHandle(forWritingTo: log) {
@@ -387,8 +387,6 @@ struct Xcode {
         let knownTests = SwiftPMLineState.of(derivedData).testingTests
         let result = SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: text, record: recordText,
                                                     testingModules: modules, knownTests: knownTests)
-        // No summary because Swift Testing's result file gives no evidence (#621): that is the reason
-        if result.summary == nil, noteSwiftTestingWithoutEvidence(testing: testing, log: log, text: text, knownTests: knownTests) { return }
         if let (why, last) = result.noEvidence {
             let printed = last.map { "; it printed last: \"\($0)\"" } ?? ""
             let note = (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + "\(Self.unreadableNote) (\(why)); no verdict without them\(printed); log: \(log.path)\n"
@@ -404,6 +402,11 @@ struct Xcode {
         }
         if let summary = result.summary {
             try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+        } else {
+            // No summary because Swift Testing's result file gives no evidence (#621): that is the reason, read in the
+            // lines that parallelSummary read
+            let crashLog = SwiftPMResults.parallelCrashLog(xctest: xctest, testing: testing, log: text, testingModules: modules)
+            noteSwiftTestingWithoutEvidence(testing: testing, log: log, text: text, crashLog: crashLog, knownTests: knownTests)
         }
     }
 

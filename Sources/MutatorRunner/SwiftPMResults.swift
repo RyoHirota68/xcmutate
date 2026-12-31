@@ -60,7 +60,8 @@ enum SwiftPMResults {
         // A file that SwiftPM merged from a target's file that was cut (#621) is closed, and holds fewer cases than its `tests`
         let read = readSwiftTesting(data)
         guard !read.incomplete else { return [:] }
-        return Dictionary(grouping: read.cases, by: \.module).mapValues { Set($0.map(\.swiftTestingSpecifier)) }
+        // (The last case of a `<testsuite>` with fewer cases than its `tests` + `skipped` is uncertain, and ran)
+        return Dictionary(grouping: read.cases + read.uncertain, by: \.module).mapValues { Set($0.map(\.swiftTestingSpecifier)) }
     }
 
     /// The module of the Swift Testing process that SwiftPM's line names by its result file (Swift 6.4 on Linux):
@@ -125,6 +126,9 @@ enum SwiftPMResults {
         /// ([swiftTesting(_:log:knownTests:)]): a toolchain whose `tests` counted the skipped tests as well would make
         /// this true for a whole file.
         var belowCounts = false
+        /// The `<testsuite>` elements: one for each Swift Testing process (one on macOS, one for each test target with
+        /// Swift 6.4 on Linux).
+        var suites = 0
     }
 
     /// Reads a Swift Testing result file with its headers. Swift Testing ends the file at a NUL character in a
@@ -144,6 +148,7 @@ enum SwiftPMResults {
             func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
                 switch element {
                 case "testsuite":
+                    file.suites += 1
                     suiteStart = all.count
                     if let t = attributes["tests"].flatMap(Int.init), let s = attributes["skipped"].flatMap(Int.init), let f = attributes["failures"].flatMap(Int.init) {
                         tests += t + s; skipped += s; issues += f; suiteCount = (t, s)
@@ -234,9 +239,11 @@ enum SwiftPMResults {
         let ran = records.runs.reduce(0, +)
         guard read.incomplete || (read.belowCounts && ran > read.cases.count + read.uncertain.count) else { return .asRead(cases(data)) }
         // A crash of Swift Testing's process: the cases read so far are what ran, as before. So too a process that
-        // ended without a line that its run ended (`exit(1)` in a test): the run did not end, which the file as it
-        // reads tells with the test that did not end
-        if swiftTestingProcessDied(inLog: crashLog ?? log) || records.runs.isEmpty { return .asRead(cases(data)) }
+        // ended without a line that its run ended (`exit(1)` in a test; fewer such lines than processes): its run did
+        // not end, which the file as it reads tells with the test that did not end
+        if swiftTestingProcessDied(inLog: crashLog ?? log) || records.runs.isEmpty || records.runs.count < read.suites {
+            return .asRead(cases(data))
+        }
         guard let tests = read.tests, let skipped = read.skipped, let issues = read.issues else {
             return .noEvidence("Swift Testing's result file is incomplete, and its headers give no counts")
         }
@@ -1153,6 +1160,12 @@ enum SwiftPMResults {
     ///
     /// `testingModules`: the test targets whose Swift Testing tests this run selects and that ran in a run without
     /// mutants ([withoutCrashLinesOfPassedTests]).
+    /// The lines in which [parallelSummary] reads SwiftPM's lines about a process that died, nil without XCTest's result file.
+    static func parallelCrashLog(xctest xctestFile: URL, testing: URL, log: String, testingModules: Set<String> = []) -> String? {
+        guard let cases = FileManager.default.contents(atPath: xctestFile.path).flatMap(cases) else { return nil }
+        return withoutCrashLinesOfPassedTests(log, cases: cases, testing: testing, testingModules: testingModules)
+    }
+
     static func parallelSummary(xctest xctestFile: URL, testing: URL, log: String, record: String? = nil,
                                 testingModules: Set<String> = [], knownTests: [String: Set<String>] = [:]) -> (summary: TestSummary?, noEvidence: (reason: String, printed: String?)?) {
         guard var cases = FileManager.default.contents(atPath: xctestFile.path).flatMap(cases) else {
