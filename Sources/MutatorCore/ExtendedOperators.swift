@@ -281,14 +281,18 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         return false
     }
 
-    /// Whether turning a `continue` inside a `switch` into `break` may leave a variable uninitialized where it is read.
-    /// The `continue` skips the statements after the `switch`, and the `break` runs them: a variable declared without
-    /// a value before the `switch` (`let value: Int`), that the other cases assign, is then read after the `switch`
-    /// on a path that has not assigned it, and the compiler refuses the whole function (every mutant of it is lost).
-    /// Conservative: any use of such a name after the `switch` in the loop body counts, unless the `continue`'s case
-    /// assigns it in a statement before the `continue`.
+    /// Whether turning a `continue` inside a `switch` into `break` may make the function not compile because of a
+    /// variable declared without a value before the `switch`. The `continue` skips the statements after the `switch`,
+    /// and the `break` runs them: a `let value: Int` that the other cases assign is then read after the `switch` on a
+    /// path that has not assigned it (or, for a `let` that the `continue`'s case assigned, assigned a second time), and
+    /// the compiler refuses the whole function, so every mutant of it is lost as CompileError.
+    /// A variable counts when it is declared without a value and is not given one by Swift (an optional `var` starts as
+    /// `nil`; a computed or wrapped variable is not stored that way), and is not assigned by a plain `name = …`
+    /// statement that runs before the `switch`. Conservative: any use of it after the `switch` in the loop body counts
+    /// (an assignment in a branch before the `switch` does not make it assigned), unless the `continue`'s case assigns
+    /// it in a statement before the `continue` and nothing after the `switch` assigns it again.
     static func breakLeavesUninitialized(_ node: Syntax) -> Bool {
-        // The innermost switch that the break would leave, and the statements of the case between it and the continue
+        // The innermost switch that the break would leave, and the nodes from the continue up to it
         var current = node.parent
         var switchNode: Syntax?
         var path: [Syntax] = [node]
@@ -300,21 +304,30 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             current = n.parent
         }
         guard let switchNode else { return false }
-        // Names assigned (`name = …`) by a statement of the case that runs before the continue
-        var assigned: Set<String> = []
+        // Names that the continue's case assigns (`name = …`) in a statement before the continue. A name that the case
+        // declares itself (in its pattern or in a statement before the continue) is another variable
+        var assignedInCase: Set<String> = []
+        var declaredInCase: Set<String> = []
         for item in path {
+            if let switchCase = item.as(SwitchCaseSyntax.self) {
+                declaredInCase.formUnion(boundNames(in: Syntax(switchCase.label)))
+            }
             guard let list = item.parent?.as(CodeBlockItemListSyntax.self) else { continue }
             for statement in list {
                 if statement.id == item.id { break }
-                if let infix = statement.item.as(InfixOperatorExprSyntax.self), infix.operator.is(AssignmentExprSyntax.self),
-                   let name = infix.leftOperand.as(DeclReferenceExprSyntax.self)?.baseName.text {
-                    assigned.insert(name)
+                if let variable = statement.item.as(VariableDeclSyntax.self) {
+                    declaredInCase.formUnion(variable.bindings.flatMap { boundNames(in: Syntax($0.pattern)) })
+                } else if let name = assignedName(statement) {
+                    assignedInCase.insert(name)
                 }
             }
         }
-        // From the switch outward: names declared without a value before it (up to the function), and the statements
-        // after it that the break would run (up to the loop body)
-        var declared: Set<String> = []
+        assignedInCase.subtract(declaredInCase)
+        // From the switch outward: variables declared without a value before it (up to the function), the names that
+        // plain assignments before it give a value, and the statements after it that the break would run (up to the
+        // loop body)
+        var declared: [String: Bool] = [:]  // name: whether it is a `let`
+        var assignedBefore: Set<String> = []
         var after: [Syntax] = []
         var insideLoop = true
         var item = switchNode
@@ -325,11 +338,13 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
                 var before = true
                 for statement in list {
                     if statement.id == item.id { before = false; continue }
-                    if before, let variable = statement.item.as(VariableDeclSyntax.self) {
-                        for binding in variable.bindings where binding.initializer == nil {
-                            declared.formUnion(identifiers(in: Syntax(binding.pattern)))
+                    if before {
+                        if let variable = statement.item.as(VariableDeclSyntax.self) {
+                            for (name, isLet) in uninitializedNames(variable) { declared[name] = isLet }
+                        } else if let name = assignedName(statement) {
+                            assignedBefore.insert(name)
                         }
-                    } else if !before, insideLoop {
+                    } else if insideLoop {
                         after.append(Syntax(statement))
                     }
                 }
@@ -337,22 +352,70 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             if parent.is(ForStmtSyntax.self) || parent.is(WhileStmtSyntax.self) || parent.is(RepeatStmtSyntax.self) { insideLoop = false }
             item = parent
         }
-        let unassigned = declared.subtracting(assigned)
-        guard !unassigned.isEmpty else { return false }
-        return after.contains { !referencedNames(in: $0).isDisjoint(with: unassigned) }
+        for name in assignedBefore { declared[name] = nil }
+        guard !declared.isEmpty else { return false }
+        let read = after.reduce(into: Set<String>()) { $0.formUnion(referencedNames(in: $1)) }
+        let assignedAfter = after.reduce(into: Set<String>()) { $0.formUnion(assignedNames(in: $1)) }
+        return declared.contains { name, isLet in
+            guard read.contains(name) else { return false }
+            // Assigned by the case before the continue: the break reaches the statements after the switch with a value,
+            // unless one of them assigns a `let` again
+            if assignedInCase.contains(name) { return isLet && assignedAfter.contains(name) }
+            return true
+        }
     }
 
-    private static func identifiers(in pattern: Syntax) -> Set<String> {
+    /// The names of a declaration that it leaves without a value: no initializer, not an optional `var` (which starts
+    /// as `nil`), not computed (accessors), not wrapped (attributes).
+    private static func uninitializedNames(_ variable: VariableDeclSyntax) -> [(String, Bool)] {
+        guard variable.attributes.isEmpty else { return [] }
+        let isLet = variable.bindingSpecifier.tokenKind == .keyword(.let)
+        return variable.bindings.flatMap { binding -> [(String, Bool)] in
+            guard binding.initializer == nil, binding.accessorBlock == nil else { return [] }
+            if !isLet, let type = binding.typeAnnotation?.type,
+               type.is(OptionalTypeSyntax.self) || type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self)
+                || type.as(IdentifierTypeSyntax.self)?.name.text == "Optional" { return [] }
+            return boundNames(in: Syntax(binding.pattern)).map { ($0, isLet) }
+        }
+    }
+
+    /// The names that a pattern binds.
+    private static func boundNames(in pattern: Syntax) -> Set<String> {
         Set(pattern.tokens(viewMode: .sourceAccurate).filter { $0.parent?.is(IdentifierPatternSyntax.self) == true }.map(\.text))
     }
 
-    /// The names that a statement refers to without a base (`value`, not `x.value`).
+    /// The name of a statement `name = …`.
+    private static func assignedName(_ statement: CodeBlockItemSyntax) -> String? {
+        guard let infix = statement.item.as(InfixOperatorExprSyntax.self), infix.operator.is(AssignmentExprSyntax.self) else { return nil }
+        return infix.leftOperand.as(DeclReferenceExprSyntax.self)?.baseName.text
+    }
+
+    /// The names assigned (`name = …`) anywhere in a statement.
+    private static func assignedNames(in node: Syntax) -> Set<String> {
+        var names: Set<String> = []
+        for token in node.tokens(viewMode: .sourceAccurate) {
+            guard let reference = token.parent?.as(DeclReferenceExprSyntax.self), reference.baseName.id == token.id,
+                  let infix = reference.parent?.as(InfixOperatorExprSyntax.self), infix.leftOperand.id == reference.id,
+                  infix.operator.is(AssignmentExprSyntax.self) else { continue }
+            names.insert(token.text)
+        }
+        return names
+    }
+
+    /// The names that a statement uses without a base (`value`, not `x.value`), the shorthand `if let value` and
+    /// `guard let value` and the capture `[value]` included.
     private static func referencedNames(in node: Syntax) -> Set<String> {
         var names: Set<String> = []
         for token in node.tokens(viewMode: .sourceAccurate) {
-            guard let reference = token.parent?.as(DeclReferenceExprSyntax.self), reference.baseName.id == token.id else { continue }
-            if let member = reference.parent?.as(MemberAccessExprSyntax.self), member.declName.id == reference.id { continue }
-            names.insert(token.text)
+            if let reference = token.parent?.as(DeclReferenceExprSyntax.self), reference.baseName.id == token.id {
+                if let member = reference.parent?.as(MemberAccessExprSyntax.self), member.declName.id == reference.id { continue }
+                names.insert(token.text)
+            } else if let pattern = token.parent?.as(IdentifierPatternSyntax.self),
+                      let binding = pattern.parent?.as(OptionalBindingConditionSyntax.self), binding.initializer == nil {
+                names.insert(token.text)
+            } else if let capture = token.parent?.as(ClosureCaptureSyntax.self), capture.name.id == token.id, capture.initializer == nil {
+                names.insert(token.text)
+            }
         }
         return names
     }

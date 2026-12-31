@@ -410,15 +410,103 @@ struct ExtendedOperatorTests {
         }
         return box.value
     }
+    func optional(_ xs: [Int]) -> Int {
+        var last: Int?
+        var n = 0
+        for x in xs {
+            switch x {
+            case 0: continue
+            default: last = x
+            }
+            n += last ?? 0
+        }
+        return n
+    }
+    func assignedBefore(_ xs: [Int]) -> Int {
+        let base: Int
+        base = xs.count
+        var n = 0
+        for x in xs {
+            switch x {
+            case 0: continue
+            default: n += x
+            }
+            n += base
+        }
+        return n
+    }
+    func shadowed(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0:
+                var value = 0
+                value = 5
+                n += value
+                continue
+            default: value = x
+            }
+            n += value
+        }
+        return n
+    }
+    func assignedAgain(_ xs: [Int]) -> String {
+        var text = ""
+        for x in xs {
+            let label: String
+            switch x {
+            case 0:
+                label = "zero"
+                text += label
+                continue
+            default: break
+            }
+            label = "n"
+            text += label
+        }
+        return text
+    }
+    func shorthand(_ xs: [Int?]) -> Int {
+        var n = 0
+        for x in xs {
+            let cached: Int?
+            switch x {
+            case nil: continue
+            default: cached = x
+            }
+            guard let cached else { continue }
+            n += cached
+        }
+        return n
+    }
+    func captured(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0: continue
+            default: value = x
+            }
+            let add = { [value] in value + 1 }
+            n += add()
+        }
+        return n
+    }
     print(load([.number(1), .open, .number(2), .close]), outside([0, 1]), assignedFirst([0, 2]), notRead([0, 3]), qualified([0, 4]))
+    print(optional([0, 5]), assignedBefore([0, 6]), shadowed([0, 7]), assignedAgain([0, 8]), shorthand([nil, 9]), captured([0, 10]))
 
     """
 
     @Test func continueThatWouldLeaveAConstantUninitializedIsSkipped() {
         let ms = mutants(Self.uninitializedAfterSwitch, [.loopControl])
-        // load (line 14) and outside (line 28) read the variable after the switch; assignedFirst assigns it before the
-        // continue, notRead does not read it after the switch, and qualified reads only `box.value`
-        #expect(ms.map { "\($0.start.line):\($0.original)" } == ["42:continue", "54:continue", "67:continue"])
+        // Skipped: load (line 14) and outside (28) read the variable after the switch, shadowed (108) assigns only its
+        // own `value`, assignedAgain (123) assigns the `let` again after the switch, shorthand (136) reads it with
+        // `guard let cached`, captured (149) with `[value]`.
+        // Made: assignedFirst assigns it before the continue, notRead does not read it after the switch, qualified
+        // reads only `box.value`, optional's `var last: Int?` starts as nil, assignedBefore assigns it before the loop
+        // (and the continue of shorthand's guard is not inside a switch)
+        #expect(ms.filter { $0.original == "continue" }.map(\.start.line) == [42, 54, 67, 79, 92, 139])
     }
 
     @Test(.enabled(if: swiftcAvailable), .timeLimit(.minutes(5)))
@@ -428,11 +516,11 @@ struct ExtendedOperatorTests {
             let original = try compileSwift(source, in: directory, name: "original", arguments: ["-swift-version", "5"])
             try #require(original.status == 0, "the original must compile:\n\(original.output)")
             // Each skipped continue, as break: the compiler refuses it
-            for line in [14, 28] {
+            for line in [14, 28, 108, 123, 136, 149] {
                 var lines = source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
                 lines[line - 1] = lines[line - 1].replacingOccurrences(of: "continue", with: "break")
                 let mutated = try compileSwift(lines.joined(separator: "\n"), in: directory, name: "skipped\(line)", arguments: ["-swift-version", "5"])
-                #expect(mutated.status != 0 && mutated.output.contains("before being initialized"), "line \(line):\n\(mutated.output)")
+                #expect(mutated.status != 0 && mutated.output.contains(line == 123 ? "may only be initialized once" : "before being initialized"), "line \(line):\n\(mutated.output)")
             }
             // The mutants that are made compile, embedded together
             let result = FileProcessor(options: GeneratorOptions(operators: [.loopControl])).process(source: source, file: "main.swift", firstID: 0)
