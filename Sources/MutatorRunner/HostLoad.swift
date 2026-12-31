@@ -78,7 +78,7 @@ struct HostLoad: Equatable {
 
     /// What a crash handler of the host does to a run, and how to turn it off on a GitHub runner.
     static func crashHandlerSentence(_ program: String) -> String {
-        "The kernel hands every process that crashes to \(program) (kernel.core_pattern), which runs outside any container, and the process does not end before that program has read it; when a mutant crashes many test processes at once (swift test --parallel), these programs can take the machine's memory and hold the run past its time limit. On a machine of your own, such as a GitHub runner, `sudo sysctl -w kernel.core_pattern=core` turns it off, with the limit of core files at 0 (`ulimit -c 0`, or `--ulimit core=0` for a Docker container) so that no core files are written (docs/ci.md, \"On Linux\")."
+        "The kernel hands every process that crashes to \(program) (kernel.core_pattern), which runs outside any container, and the process does not end before that program has read it; when a mutant crashes many test processes at once (swift test --parallel), these programs can take the machine's memory and hold the run past its time limit. On a GitHub runner, `sudo sysctl -w kernel.core_pattern=core` turns it off (in a job container started with `--privileged`: `echo core > /proc/sys/kernel/core_pattern`), with the limit of core files at 0 (`ulimit -c 0`, or `--ulimit core=0` for a container) so that no core files are written (docs/ci.md, \"Crash handlers of the host\")."
     }
 
     /// The warning `hostCrashHandler`: a run with `swift test` on Linux in which a mutant crashed, ran out of time or

@@ -231,6 +231,35 @@ jobs:
 
 Without `curl`, or on a runner where no archive starts (another Swift version, or the Swift of `ubuntu-latest` without a container, which is installed in another directory), the action builds the tool from the sources of its tag instead, which takes several minutes; with the input `version` set, the step fails. Releases up to 0.20.0 have an executable for Swift 6.3 only. `select-tests: reach` and `shared-process` are macOS only. The `swift:6.3` image has no Python; the action then reads the outputs `score` and `undetected` with `swift`. It has no GitHub CLI either, so `pull-request-comment` gives a warning and posts nothing unless the job installs `gh`.
 
+##### Crash handlers of the host
+
+On GitHub's `ubuntu-24.04` runners the kernel hands every process that crashes to `systemd-coredump` (`kernel.core_pattern` is `|/usr/lib/systemd/systemd-coredump …`), and the process does not end before it has been read. `swift test --parallel` runs each XCTest test in a process of its own, so a mutant that crashes the code under test crashes many processes at once, and their handlers, which run on the host outside the job's container, can take the runner's memory. Runs then take longer, crashes held past the time limit become Timeouts, and when the memory runs out the runs without mutants give no result and the tool gives up the machine (`workerDropped`), which leaves the remaining mutants RunnerError ([limitations.md](limitations.md#known-issues)). The tool warns with `hostCrashHandler` when it sees such a handler in a run that had a Crash, a Timeout or a run without a result.
+
+`kernel.core_pattern` belongs to the host's kernel and is not separate per container. In a job with `container:`, a privileged container can set it; give the container `--ulimit core=0` as well, so that the kernel does not write a core file into the working directory of every process that crashes:
+
+```yaml
+jobs:
+  mutation:
+    runs-on: ubuntu-24.04
+    container:
+      image: swift:6.3
+      options: --privileged --ulimit core=0   # to set the host's kernel.core_pattern below; no core files
+    steps:
+      - run: echo core > /proc/sys/kernel/core_pattern   # the kernel writes a file (none with the limit 0) instead of starting systemd-coredump
+      # … the steps of the example above
+```
+
+In a job without a container, `sudo sysctl -w kernel.core_pattern=core` does the same, and `docker run --ulimit core=0` sets the limit for a container that the job starts. The setting of `kernel.core_pattern` lasts until the machine restarts. A GitHub-hosted runner is a new machine for every job; on a self-hosted runner the setting changes the machine for every later job, and `--privileged` gives the container the host's devices.
+
+Measured on 2026-12-31 with 0.23.0 on one shard of a Markdown parser (shard 2 of 4, 294 mutants, `--time-limit 20m`), two jobs side by side in the `swift:6.3` container:
+
+| Host crash handler | Mutants run in 20 minutes | Per mutant | Highest load | Lowest available memory |
+|---|---|---|---|---|
+| as installed | 81 | 14.3 s | 231 | 806 MB of 16 GB |
+| off (the job above) | 135 | 8.6 s | 4.6 | 11.6 GB |
+
+The whole package (1,219 mutants in 4 shards) completed in all shards without the handler, in `docker run --ulimit core=0` after `sudo sysctl -w kernel.core_pattern=core`; with the handler, all 4 shards had given up their machine after 11 to 55 minutes. `ulimit -c 0` alone does not help: the kernel starts a handler of a pipe whatever the limit. Neither did `SWIFT_BACKTRACE=enable=no` or a container with `--init` ([#638](https://github.com/RyoHirota68/xcmutate/issues/638)).
+
 #### Pull requests that change only tests
 
 A pull request that only adds or changes tests changes no production line, so the run of the action, which mutates the lines that the pull request changes, has nothing to mutate. With `test-only-pull-requests: compare` (experimental) the action uses [`test-scope` and `compare`](usage.md#pull-requests-that-change-only-tests-test-scope-and-compare-experimental) instead:
