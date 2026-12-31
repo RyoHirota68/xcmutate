@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 @testable import MutatorCore
 @testable import MutatorRunner
 import Testing
