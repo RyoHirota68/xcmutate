@@ -336,8 +336,9 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         var insideLoop = true
         var item = switchNode
         while let parent = item.parent {
-            // A loop reaches a variable declaration only through a closure or an accessor block, where the walk stops
-            if parent.is(ClosureExprSyntax.self) || parent.is(AccessorBlockSyntax.self)
+            // The walk stops at the closure or the declaration that holds the loop (an accessor block's body is held by
+            // its variable or subscript declaration, with no statement list between them)
+            if parent.is(ClosureExprSyntax.self)
                 || (parent.isProtocol(DeclSyntaxProtocol.self) && !parent.is(IfConfigDeclSyntax.self)) { break }
             if let list = parent.as(CodeBlockItemListSyntax.self) {
                 let statements = Array(list)

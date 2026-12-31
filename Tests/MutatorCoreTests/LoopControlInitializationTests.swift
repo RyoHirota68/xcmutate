@@ -362,8 +362,8 @@ struct LoopControlInitializationTests {
     // Names outside the closure, the nested function or the getter that holds the loop are other variables
     func loopInAClosure(_ xs: [Int]) -> Int {
         let total: Int
-        let sum = { (total: Int) -> Int in
-            var n = total
+        var n = 0
+        [1].forEach { total in
             for x in xs {
                 switch x {
                 case 0: continue // made
@@ -371,9 +371,8 @@ struct LoopControlInitializationTests {
                 }
                 n += total
             }
-            return n
         }
-        total = sum(1)
+        total = n
         return total
     }
     func loopInANestedFunction(_ xs: [Int]) -> Int {
