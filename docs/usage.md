@@ -561,7 +561,7 @@ Notes on the limits under `xcodebuild`:
 
 A mutant that only makes a test slow can be a Timeout too: a test that takes 0.1 s in the baseline and 40 s with the mutant is stopped by a limit of 30 s. The `detail` of a Timeout says which limit stopped the run and with which numbers. The time reported for such a mutant includes the run that was stopped and the run that was made again. If you see a Timeout that you do not believe, run that mutant alone (`--only <key>`) and raise `--timeout-constant`.
 
-The remaining time in each progress line is an estimate. While fewer than three runs of a kind that is still to come have been seen, the line says `roughly` instead of `about`. Mutants that crash or hang come last and cost many times what the others cost, so the estimate can go up.
+The remaining time in each progress line is an estimate. While fewer than three runs of a kind that is still to come have been seen, the line says `roughly` instead of `about`. Mutants that crash or hang come last and cost many times what the others cost, so the estimate can go up. A run alone against the whole selection is counted apart from one against narrowed tests (before any was seen, as about one run of every test), and with `--confirm-kills` the run without mutants that follows a run that did not pass is counted with it.
 
 ### Mutants that do not compile
 

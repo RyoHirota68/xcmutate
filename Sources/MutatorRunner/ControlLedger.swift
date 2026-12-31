@@ -247,8 +247,12 @@ struct RemainingTime: Equatable, Sendable {
     var shared = Kind()
     /// Mutants run once more in a new process started by the tool.
     var confirm = Kind()
-    /// Mutants run under `xcodebuild`.
+    /// Mutants run under `xcodebuild` against narrowed tests.
     var alone = Kind()
+    /// Mutants run under `xcodebuild` against the whole selection (their tests could not be narrowed, or their switch
+    /// was not evaluated equally often in two runs without mutants). Each costs about a run of every test, and
+    /// counting them with the narrowed runs made a run of 272 mutants say "roughly 2h left" for hours (#616).
+    var aloneWhole = Kind()
     /// Mutants that had survived their narrowed tests, run against the whole selection.
     var recheck = Kind()
     /// Mutants that were queued for such a run, and mutants that got their verdict without one.
@@ -258,12 +262,32 @@ struct RemainingTime: Equatable, Sendable {
     var throughShared = 0
     var sharedThenConfirm = 0
     var sharedThenAlone = 0
+    /// Of those that then needed a run under `xcodebuild`: how many against the whole selection.
+    var sharedThenAloneWhole = 0
+    /// Runs alone that ended (each run of a mutant: also one that is repeated, or that gives no result yet), and of
+    /// them those that did not pass, after which the worker's tests run without mutants (`noteRun`).
+    var aloneRuns = 0
+    var aloneRunsNotPassed = 0
+
+    mutating func ranAlone(passed: Bool) {
+        aloneRuns += 1
+        if !passed { aloneRunsNotPassed += 1 }
+    }
+
+    /// The share of runs alone that a run without mutants follows when there are such runs between mutants: those that
+    /// did not pass. Before the first run alone, all of them (an upper bound, while the estimate says "roughly").
+    var controlShare: Double { aloneRuns > 0 ? Double(aloneRunsNotPassed) / Double(aloneRuns) : 1 }
+
     /// Of the mutants run in a new process: how many then needed a run under `xcodebuild`.
     var confirmed = 0
     var confirmThenAlone = 0
+    /// Of those, the runs alone against the whole selection.
+    var confirmThenAloneWhole = 0
 
-    /// What a run under `xcodebuild`, and a new process started by the tool, are taken to cost before any was seen.
+    /// What a run under `xcodebuild` (against narrowed tests, and against the whole selection), and a new process
+    /// started by the tool, are taken to cost before any was seen.
     var alonePrior = 0.0
+    var aloneWholePrior = 0.0
     var confirmPrior = 0.0
     var recheckPrior = 0.0
 
@@ -280,9 +304,14 @@ struct RemainingTime: Equatable, Sendable {
     ///   - waitingShared: mutants that still wait for, or are in, a shared process.
     ///   - waitingConfirm: mutants that wait for a new process.
     ///   - waitingAlone: mutants that wait for a run under `xcodebuild`.
+    ///   - waitingAloneWhole: of those, the mutants whose run is against the whole selection.
     ///   - waitingRecheck: mutants that survived their narrowed tests and wait for the run against the whole selection.
+    ///   - controlShare: the share of runs under `xcodebuild` that a run without mutants of the same tests follows
+    ///     before the next mutant (`--confirm-kills`, after a run that did not pass). The runs seen so far include
+    ///     these; the guess before them adds them, at the cost of the run itself.
     ///   - workers: destinations at work.
-    func estimate(waitingShared: Int, waitingConfirm: Int, waitingAlone: Int, waitingRecheck: Int = 0, workers: Int) -> Estimate {
+    func estimate(waitingShared: Int, waitingConfirm: Int, waitingAlone: Int, waitingAloneWhole: Int = 0, waitingRecheck: Int = 0,
+                  controlShare: Double = 0, workers: Int) -> Estimate {
         var reliable = true
         /// The average of what was seen; while that is little, the larger of it and the guess made before the run.
         func average(_ kind: Kind, needed: Double, prior: Double = 0) -> Double {
@@ -294,12 +323,16 @@ struct RemainingTime: Equatable, Sendable {
         let fromShared = Double(waitingShared)
         if waitingShared > 0, throughShared < Self.enough { reliable = false }
         let toConfirm = Double(waitingConfirm) + fromShared * share(sharedThenConfirm, of: throughShared)
-        let toAlone = Double(waitingAlone) + fromShared * share(sharedThenAlone, of: throughShared) + toConfirm * share(confirmThenAlone, of: confirmed)
+        let whole = Double(min(max(waitingAloneWhole, 0), waitingAlone)) + fromShared * share(sharedThenAloneWhole, of: throughShared)
+            + toConfirm * share(confirmThenAloneWhole, of: confirmed)
+        let toAlone = Double(waitingAlone) + fromShared * share(sharedThenAlone, of: throughShared) + toConfirm * share(confirmThenAlone, of: confirmed) - whole
+        let withControl = 1 + min(max(controlShare, 0), 1)
         // Of the mutants without a first verdict, the share that has survived its narrowed tests so far will too
         let toRecheck = Double(waitingRecheck)
             + (fromShared + Double(waitingConfirm) + Double(waitingAlone)) * share(rechecksBegun, of: rechecksBegun + firstVerdicts)
         let seconds = fromShared * average(shared, needed: fromShared) + toConfirm * average(confirm, needed: toConfirm, prior: confirmPrior)
-            + toAlone * average(alone, needed: toAlone, prior: alonePrior) + toRecheck * average(recheck, needed: toRecheck, prior: recheckPrior)
+            + toAlone * average(alone, needed: toAlone, prior: alonePrior * withControl)
+            + whole * average(aloneWhole, needed: whole, prior: aloneWholePrior * withControl) + toRecheck * average(recheck, needed: toRecheck, prior: recheckPrior)
         return Estimate(seconds: seconds / Double(max(workers, 1)), reliable: reliable)
     }
 

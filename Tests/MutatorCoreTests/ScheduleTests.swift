@@ -40,6 +40,41 @@ import Testing
         #expect(drain(&schedule, turns) == ["confirm:0", "recheck:9+direct", "shared:1", "shared:2"])
     }
 
+    /// What each worker took and has not finished (#616): the estimate of the time left counts the runs alone under
+    /// `xcodebuild` among them as running, until the worker finishes them. Work taken without a worker is not kept.
+    @Test func theRunsAloneThatWorkersTookUntilTheyFinishThem() {
+        var schedule = Schedule()
+        schedule.start([m(0), m(1)], sharedProcesses: true)
+        var turns = Self.open
+        turns.chunk = 1
+        #expect(schedule.next(turns, worker: 0) == .shared([m(0)]))
+        turns.sharingPaused = true
+        #expect(schedule.next(turns, worker: 1) == .paused(m(1), sentBackBeforePause: false))
+        #expect(schedule.heldAlone.map(\.id) == [1])
+        schedule.queueAlone(m(2), note: nil)
+        schedule.beginRecheck(m(3))
+        schedule.queueConfirm(m(4))
+        #expect(schedule.next(turns, worker: 2) == .confirm(m(4)))
+        #expect(schedule.next(turns, worker: 3) == .alone(m(2), note: nil))
+        #expect(schedule.heldAlone.map(\.id) == [1, 2])
+        schedule.finish(worker: 1)
+        #expect(schedule.heldAlone.map(\.id) == [2])
+        turns.directUsable = false
+        #expect(schedule.next(turns, worker: 1) == .recheck(m(3), direct: false))
+        #expect(schedule.heldAlone.map(\.id) == [3, 2])
+        schedule.finish(worker: 3)
+        schedule.finish(worker: 1)
+        #expect(schedule.heldAlone.isEmpty)
+        // A recheck in a process started by the tool is not a run under xcodebuild
+        schedule.beginRecheck(m(5))
+        turns.directUsable = true
+        #expect(schedule.next(turns, worker: 3) == .recheck(m(5), direct: true))
+        #expect(schedule.heldAlone.isEmpty)
+        schedule.queueAlone(m(6), note: nil)
+        #expect(schedule.next(turns) == .alone(m(6), note: nil))
+        #expect(schedule.heldAlone.isEmpty)
+    }
+
     /// #525: a shared process gets an equal share of the mutants per worker, and at most 25, so that survivors are
     /// settled between chunks.
     @Test func theExecutorsChunkIsAShareOfTheMutantsAndAtMost25() {
