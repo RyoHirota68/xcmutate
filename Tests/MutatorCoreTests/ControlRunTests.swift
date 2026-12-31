@@ -2896,23 +2896,23 @@ struct ControlRunTests {
         let whole: (Mutant) -> Bool = { [0, 2, 4, 6].contains($0.id) }
         let counts: MutantExecutor.WaitingCounts = (shared: 5, confirm: 1, alone: 2, recheck: 1)
         // Shared processes: alone 1 queued (0), held 2 (whole) and 3; 4 has a result, 5 is rechecked, 1 is queued
-        let sharing = MutantExecutor.aloneWaiting(counts, sharedGiven: true, directOnly: false, waitingAlone: [m[0], m[1]], shared: [m[6]], confirm: [m[7]],
+        let sharing = MutantExecutor.aloneWaiting(counts, sharing: true, waitingAlone: [m[0], m[1]], shared: [m[6]], confirm: [m[7]],
                                                   held: [m[2], m[3], m[4], m[5], m[1]], settled: { $0 == 4 }, rechecking: { $0 == 5 }, whole: whole)
         #expect(sharing.counts == (shared: 3, confirm: 1, alone: 4, recheck: 1))
         #expect(sharing.whole == 2)
         // No more move than wait for a shared process
-        let few = MutantExecutor.aloneWaiting((shared: 1, confirm: 0, alone: 0, recheck: 0), sharedGiven: true, directOnly: false, waitingAlone: [],
+        let few = MutantExecutor.aloneWaiting((shared: 1, confirm: 0, alone: 0, recheck: 0), sharing: true, waitingAlone: [],
                                               shared: [], confirm: [], held: [m[2], m[3]], settled: { _ in false }, rechecking: { _ in false }, whole: whole)
         #expect(few.counts == (shared: 0, confirm: 0, alone: 1, recheck: 0))
         // A mutant held by two workers (one of them set it back) counts once
-        let twice = MutantExecutor.aloneWaiting((shared: 3, confirm: 0, alone: 0, recheck: 0), sharedGiven: true, directOnly: false, waitingAlone: [],
+        let twice = MutantExecutor.aloneWaiting((shared: 3, confirm: 0, alone: 0, recheck: 0), sharing: true, waitingAlone: [],
                                                 shared: [], confirm: [], held: [m[2], m[2]], settled: { _ in false }, rechecking: { _ in false }, whole: whole)
         #expect(twice.counts == (shared: 2, confirm: 0, alone: 1, recheck: 0))
         #expect(twice.whole == 1)
         // Without shared processes, or given up for processes started by the tool: the counts stand, and the queues for a
         // shared process and a new process run alone too
-        for (given, directOnly) in [(false, false), (true, true)] {
-            let alone = MutantExecutor.aloneWaiting(counts, sharedGiven: given, directOnly: directOnly, waitingAlone: [m[0], m[1]], shared: [m[6]],
+        do {
+            let alone = MutantExecutor.aloneWaiting(counts, sharing: false, waitingAlone: [m[0], m[1]], shared: [m[6]],
                                                     confirm: [m[7]], held: [m[2], m[3], m[4], m[5], m[1]], settled: { $0 == 4 }, rechecking: { $0 == 5 },
                                                     whole: whole)
             #expect(alone.counts == counts)

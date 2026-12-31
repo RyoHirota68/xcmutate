@@ -276,6 +276,8 @@ final class MutantExecutor: @unchecked Sendable {
     }
     /// With `--launch-directly`, mutants run one per process: the driver is there, shared processes are not.
     private var directOnly: Bool { inputs.shared != nil && !inputs.sharedSessions }
+    /// Shared processes are in use: given, and not given up for processes started by the tool (`directOnly`).
+    private var sharesProcesses: Bool { inputs.shared != nil && inputs.sharedSessions }
     /// Workers that passed the run without mutants (index 0 always).
     private(set) var liveWorkers: [Int] = [0]
     /// The queues of the mutants that are not running, and who has taken work (`Schedule` documents each set).
@@ -1576,7 +1578,7 @@ final class MutantExecutor: @unchecked Sendable {
     private func remainingEstimate() -> RemainingTime.Estimate {
         let waiting = Self.waitingCounts(total: total, executed: executedCount, waiting: schedule.waiting,
                                          sharedGiven: inputs.shared != nil, directOnly: directOnly)
-        let (counts, whole) = Self.aloneWaiting(waiting, sharedGiven: inputs.shared != nil, directOnly: directOnly,
+        let (counts, whole) = Self.aloneWaiting(waiting, sharing: sharesProcesses,
                                                 waitingAlone: schedule.waitingAlone, shared: schedule.shared, confirm: schedule.confirm,
                                                 held: Array(aloneHeld.values), settled: { results[$0] != nil },
                                                 rechecking: { schedule.isRechecking($0) }, whole: { runsAgainstWhole($0) })
@@ -1608,10 +1610,9 @@ final class MutantExecutor: @unchecked Sendable {
     /// that are not queued again or rechecked, each once), and how many of the runs alone are against the whole selection (`whole`):
     /// of the mutants queued for a run alone (and, while shared processes are not in use, of those that wait for a shared
     /// process or a new process, which run alone then) and of the held ones.
-    static func aloneWaiting(_ counts: WaitingCounts, sharedGiven: Bool, directOnly: Bool, waitingAlone: [Mutant], shared: [Mutant],
+    static func aloneWaiting(_ counts: WaitingCounts, sharing: Bool, waitingAlone: [Mutant], shared: [Mutant],
                              confirm: [Mutant], held: [Mutant], settled: (Int) -> Bool, rechecking: (Int) -> Bool,
                              whole: (Mutant) -> Bool) -> (counts: WaitingCounts, whole: Int) {
-        let sharing = sharedGiven && !directOnly
         let queued = waitingAlone + (sharing ? [] : shared + confirm)
         let queuedIDs = Set(queued.map(\.id))
         var seen = queuedIDs
@@ -1680,7 +1681,7 @@ final class MutantExecutor: @unchecked Sendable {
             settledTally = Gate.Tally(inputs.settledBefore.filter { !given.contains($0.mutant.id) }, accepted: acceptedKeys)
             checkGate()
             // Under the lock: the heartbeat reads the schedule
-            schedule.start(toRun, sharedProcesses: inputs.shared != nil && inputs.sharedSessions)
+            schedule.start(toRun, sharedProcesses: sharesProcesses)
         }
 
         #if DEBUG
