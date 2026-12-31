@@ -55,6 +55,17 @@ struct TestScopeCommand: ParsableCommand {
 
     func run() throws {
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let (output, rootURL) = try scope(cwd: cwd)
+        switch format {
+        case .json:
+            try printJSON(output)
+        case .text:
+            print(Self.text(output.plan, base: output.base, since: since, package: package, rootURL: rootURL, cwd: cwd))
+        }
+    }
+
+    /// What the command prints, and the root that its paths are relative to.
+    func scope(cwd: URL) throws -> (output: Output, rootURL: URL) {
         let rootURL: URL
         if let root {
             rootURL = URL(fileURLWithPath: root, relativeTo: cwd).standardizedFileURL
@@ -87,10 +98,13 @@ struct TestScopeCommand: ParsableCommand {
         }
         let allFiles = selection.included
 
+        // The tracked files changed since the commit (committed, staged and unstaged) and the untracked ones, below
+        // the root and relative to it, as the selection, the package prefix and the map use them
         func changed(since commit: String) throws -> [String] {
-            let listed = try GitDiff.git(GitDiff.stableOutput + ["diff", "--name-only", "--no-renames", commit, "--"], cwd: top)
-                + "\n" + GitDiff.git(GitDiff.stableOutput + ["ls-files", "--others", "--exclude-standard"], cwd: top)
-            return Array(Set(listed.split(whereSeparator: \.isNewline).map(String.init))).sorted()
+            let outputs = try [ChangedPaths.trackedArguments(from: commit, to: nil), ChangedPaths.untrackedArguments].map {
+                Data(try GitDiff.git($0, cwd: top).utf8)
+            }
+            return ChangedPaths.decode(outputs)
         }
 
         var changedTests: [TestScope.TestFile] = []
@@ -142,22 +156,17 @@ struct TestScopeCommand: ParsableCommand {
         var plan = TestScope.plan(changedTests: changedTests, changedProduction: changedProduction, explicitTests: tests,
                                   map: map, mapProblem: mapProblem, changedSinceMap: changedSinceMap, allFiles: allFiles)
         plan.omissions += mapNotes
-        switch format {
-        case .json:
-            try printJSON(Output(base: base, plan: plan))
-        case .text:
-            print(Self.text(plan, base: base, since: since, package: package, rootURL: rootURL, cwd: cwd))
-        }
+        return (Output(base: base, plan: plan), rootURL)
     }
 
     /// A file's contents at a commit: absent when git says that the commit has no such file, unknown when it cannot
-    /// be read (then the caller cannot tell what the file declared there).
+    /// be read (then the caller cannot tell what the file declared there). `path` is relative to `top`, the root, which
+    /// may be a directory below the top level of the repository: both lookups are made relative to it.
     static func version(of path: String, at commit: String, in top: String) -> TestScope.BaseVersion {
-        let object = "\(commit):\(path)"
-        if let source = try? GitDiff.git(["show", object], cwd: top) { return .source(source) }
+        if let source = try? GitDiff.git(["show", ChangedPaths.object(path, at: commit)], cwd: top) { return .source(source) }
         // The commit exists and its tree lists no such path: the file was added since
         guard (try? GitDiff.git(["rev-parse", "--verify", "--quiet", commit + "^{commit}"], cwd: top)) != nil,
-              (try? GitDiff.git(["ls-tree", "--name-only", commit, "--", path], cwd: top))?.isEmpty == true else { return .unknown }
+              (try? GitDiff.git(["ls-tree", "--name-only", commit, "--", ChangedPaths.literal(path)], cwd: top))?.isEmpty == true else { return .unknown }
         return .absent
     }
 
