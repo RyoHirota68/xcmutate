@@ -500,7 +500,7 @@ struct SwiftTestingIncompleteFileTests {
         #expect(try Self.reason(Self.cutInFailure, log, known: ["A": ["A.f()", "A.g()"]])?.contains("f() is not in it and matches no test by its name") == true)
         // ... where f() is a whole failed case of the file: not a passed or skipped one
         let failedCase = #"""
-            <testsuites><testsuite name="T" tests="2" skipped="0" failures="2"><testcase classname="A" name="f()"><failure message="x"/></testcase><testcase classname="A" name="g()" time="0.1"><failure message="a
+            <testsuites><testsuite name="T" tests="2" skipped="0" failures="2"><testcase classname="A" name="f()"><failure message="x"/></testcase><testcase classname="A" name="g()" time="0.1">
             """#
         #expect(try Self.reason(failedCase, log, known: ["A": ["A.f()", "A.g()"]])?.contains("f() is not in it and matches no test by its name") == true)
         // A display name without its function matches nothing
