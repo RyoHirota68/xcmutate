@@ -280,6 +280,8 @@ struct RemainingTime: Equatable, Sendable {
     /// Of the mutants run in a new process: how many then needed a run under `xcodebuild`.
     var confirmed = 0
     var confirmThenAlone = 0
+    /// Of those, the runs alone against the whole selection.
+    var confirmThenAloneWhole = 0
 
     /// What a run under `xcodebuild` (against narrowed tests, and against the whole selection), and a new process
     /// started by the tool, are taken to cost before any was seen.
@@ -321,6 +323,7 @@ struct RemainingTime: Equatable, Sendable {
         if waitingShared > 0, throughShared < Self.enough { reliable = false }
         let toConfirm = Double(waitingConfirm) + fromShared * share(sharedThenConfirm, of: throughShared)
         let whole = Double(min(max(waitingAloneWhole, 0), waitingAlone)) + fromShared * share(sharedThenAloneWhole, of: throughShared)
+            + toConfirm * share(confirmThenAloneWhole, of: confirmed)
         let toAlone = Double(waitingAlone) + fromShared * share(sharedThenAlone, of: throughShared) + toConfirm * share(confirmThenAlone, of: confirmed) - whole
         let withControl = 1 + min(max(controlShare, 0), 1)
         // Of the mutants without a first verdict, the share that has survived its narrowed tests so far will too

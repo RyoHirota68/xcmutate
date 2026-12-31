@@ -1580,6 +1580,7 @@ final class MutantExecutor: @unchecked Sendable {
                                          sharedGiven: inputs.shared != nil, directOnly: directOnly)
         let (counts, whole) = Self.aloneWaiting(waiting, sharing: sharesProcesses,
                                                 waitingAlone: schedule.waitingAlone, shared: schedule.shared, confirm: schedule.confirm,
+                                                rechecks: schedule.waitingRechecks,
                                                 held: Array(aloneHeld.values), settled: { results[$0] != nil },
                                                 rechecking: { schedule.isRechecking($0) }, whole: { runsAgainstWhole($0) })
         var remaining = remaining
@@ -1607,22 +1608,28 @@ final class MutantExecutor: @unchecked Sendable {
     typealias WaitingCounts = (shared: Int, confirm: Int, alone: Int, recheck: Int)
 
     /// The counts of `waitingCounts` with the mutants that workers run alone now (`held`: those of them without a result
-    /// that are not queued again or rechecked, each once), and how many of the runs alone are against the whole selection (`whole`):
-    /// of the mutants queued for a run alone (and, while shared processes are not in use, of those that wait for a shared
-    /// process or a new process, which run alone then) and of the held ones.
+    /// that are not queued again, each once; a held mutant that is rechecked counts as a recheck), and how many of the
+    /// runs alone are against the whole selection (`whole`): of the mutants queued for a run alone (and, while shared
+    /// processes are not in use, of those that wait for a shared process or a new process, which run alone then) and of
+    /// the held ones that are not rechecked. `rechecks`: the mutants queued for a recheck (`Schedule.waitingRechecks`).
     static func aloneWaiting(_ counts: WaitingCounts, sharing: Bool, waitingAlone: [Mutant], shared: [Mutant],
-                             confirm: [Mutant], held: [Mutant], settled: (Int) -> Bool, rechecking: (Int) -> Bool,
-                             whole: (Mutant) -> Bool) -> (counts: WaitingCounts, whole: Int) {
+                             confirm: [Mutant], rechecks: [Mutant] = [], held: [Mutant], settled: (Int) -> Bool,
+                             rechecking: (Int) -> Bool, whole: (Mutant) -> Bool) -> (counts: WaitingCounts, whole: Int) {
         let queued = waitingAlone + (sharing ? [] : shared + confirm)
-        let queuedIDs = Set(queued.map(\.id))
-        var seen = queuedIDs
-        let running = held.filter { !settled($0.id) && !rechecking($0.id) && seen.insert($0.id).inserted }
+        var seen = Set((queued + rechecks).map(\.id))
+        let taken = held.filter { !settled($0.id) && seen.insert($0.id).inserted }
+        let running = taken.filter { !rechecking($0.id) }
         var counts = counts
-        // With shared processes, `waitingCounts` counts a held mutant with those that wait for a shared process
+        // `waitingCounts` counts a held mutant with those that wait for a shared process (with shared processes) or
+        // for a run alone (without them)
+        let rechecksRunning = min(taken.count - running.count, sharing ? counts.shared : counts.alone)
+        counts.recheck += rechecksRunning
         if sharing {
-            let moved = min(running.count, counts.shared)
-            counts.shared -= moved
+            let moved = min(running.count, counts.shared - rechecksRunning)
+            counts.shared -= rechecksRunning + moved
             counts.alone += moved
+        } else {
+            counts.alone -= rechecksRunning
         }
         return (counts, (queued + running).filter(whole).count)
     }
@@ -3244,7 +3251,10 @@ final class MutantExecutor: @unchecked Sendable {
                 remaining.confirmed += 1
             }
             if let problem {
-                if !whole { remaining.confirmThenAlone += 1 }
+                if !whole {
+                    remaining.confirmThenAlone += 1
+                    if runsAgainstWhole(mutant) { remaining.confirmThenAloneWhole += 1 }
+                }
                 schedule.queueAlone(mutant, note: (whole ? Self.recheckNote + "; " : "") + "in a new process started by the tool, \(problem)")
                 return
             }

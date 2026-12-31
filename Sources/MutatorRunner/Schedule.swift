@@ -320,6 +320,9 @@ struct Schedule {
         return (recheck.count + rechecksAlone, confirm.count, alone.count - rechecksAlone + (serial ? 0 : provisional.count))
     }
 
+    /// The mutants that `waiting.recheck` counts.
+    var waitingRechecks: [Mutant] { recheck + alone.filter { rechecking.contains($0.mutant.id) }.map(\.mutant) }
+
     /// The mutants that `waiting.alone` counts.
     var waitingAlone: [Mutant] {
         alone.filter { !rechecking.contains($0.mutant.id) }.map(\.mutant) + (serial ? [] : provisional.map(\.mutant))

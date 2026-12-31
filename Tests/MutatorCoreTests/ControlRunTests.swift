@@ -2825,6 +2825,14 @@ struct ControlRunTests {
         let fromShared = time.estimate(waitingShared: 10, waitingConfirm: 0, waitingAlone: 0, workers: 1)
         #expect(fromShared.seconds == 10 * 1 + 1 * 20 + 3 * 200)
         #expect(fromShared.reliable)
+
+        // And those that wait for a new process: of 10 run in one, 5 then ran alone, 2 of them against the whole selection
+        time.confirm.add(30, count: 3)
+        time.confirmed = 10
+        time.confirmThenAlone = 5
+        time.confirmThenAloneWhole = 2
+        let fromConfirm = time.estimate(waitingShared: 0, waitingConfirm: 10, waitingAlone: 0, workers: 1)
+        #expect(fromConfirm == RemainingTime.Estimate(seconds: 10 * 10 + 3 * 20 + 2 * 200, reliable: true))
     }
 
     /// The share of runs alone that a run without mutants follows: the detections among the runs alone so far (not the
@@ -2889,8 +2897,8 @@ struct ControlRunTests {
     }
 
     /// What the estimate counts as runs alone: with shared processes, a mutant that a worker runs alone now moves from
-    /// those that wait for a shared process; without them, every queue runs alone. A held mutant that has a result, is
-    /// rechecked, or is queued again is not counted.
+    /// those that wait for a shared process; without them, every queue runs alone. A held mutant that is rechecked
+    /// counts as a recheck; one that has a result or is queued again is not counted.
     @Test func theRunsAloneThatTheEstimateCounts() {
         let m = (0..<8).map(NextStepTests.mutant)
         let whole: (Mutant) -> Bool = { [0, 2, 4, 6].contains($0.id) }
@@ -2898,24 +2906,32 @@ struct ControlRunTests {
         // Shared processes: alone 1 queued (0), held 2 (whole) and 3; 4 has a result, 5 is rechecked, 1 is queued
         let sharing = MutantExecutor.aloneWaiting(counts, sharing: true, waitingAlone: [m[0], m[1]], shared: [m[6]], confirm: [m[7]],
                                                   held: [m[2], m[3], m[4], m[5], m[1]], settled: { $0 == 4 }, rechecking: { $0 == 5 }, whole: whole)
-        #expect(sharing.counts == (shared: 3, confirm: 1, alone: 4, recheck: 1))
+        #expect(sharing.counts == (shared: 2, confirm: 1, alone: 4, recheck: 2))
         #expect(sharing.whole == 2)
+        // A rechecked mutant that is queued for its recheck again counts there already
+        let requeued = MutantExecutor.aloneWaiting(counts, sharing: true, waitingAlone: [], shared: [], confirm: [], rechecks: [m[5]],
+                                                   held: [m[5]], settled: { _ in false }, rechecking: { $0 == 5 }, whole: whole)
+        #expect(requeued.counts == counts)
         // No more move than wait for a shared process
         let few = MutantExecutor.aloneWaiting((shared: 1, confirm: 0, alone: 0, recheck: 0), sharing: true, waitingAlone: [],
                                               shared: [], confirm: [], held: [m[2], m[3]], settled: { _ in false }, rechecking: { _ in false }, whole: whole)
         #expect(few.counts == (shared: 0, confirm: 0, alone: 1, recheck: 0))
+        let fewRechecks = MutantExecutor.aloneWaiting((shared: 1, confirm: 0, alone: 0, recheck: 0), sharing: true, waitingAlone: [],
+                                                      shared: [], confirm: [], held: [m[2], m[5]], settled: { _ in false }, rechecking: { $0 == 5 },
+                                                      whole: whole)
+        #expect(fewRechecks.counts == (shared: 0, confirm: 0, alone: 0, recheck: 1))
         // A mutant held by two workers (one of them set it back) counts once
         let twice = MutantExecutor.aloneWaiting((shared: 3, confirm: 0, alone: 0, recheck: 0), sharing: true, waitingAlone: [],
                                                 shared: [], confirm: [], held: [m[2], m[2]], settled: { _ in false }, rechecking: { _ in false }, whole: whole)
         #expect(twice.counts == (shared: 2, confirm: 0, alone: 1, recheck: 0))
         #expect(twice.whole == 1)
-        // Without shared processes, or given up for processes started by the tool: the counts stand, and the queues for a
-        // shared process and a new process run alone too
+        // Without shared processes, or given up for processes started by the tool: the queues for a shared process and a
+        // new process run alone too, and the rechecked held mutant (5) moves from the runs alone to the rechecks
         do {
             let alone = MutantExecutor.aloneWaiting(counts, sharing: false, waitingAlone: [m[0], m[1]], shared: [m[6]],
                                                     confirm: [m[7]], held: [m[2], m[3], m[4], m[5], m[1]], settled: { $0 == 4 }, rechecking: { $0 == 5 },
                                                     whole: whole)
-            #expect(alone.counts == counts)
+            #expect(alone.counts == (shared: 5, confirm: 1, alone: 1, recheck: 2))
             #expect(alone.whole == 3)
         }
     }
@@ -2931,6 +2947,9 @@ struct ControlRunTests {
         schedule.deferUntilSerial(mutants[3], note: nil)
         #expect(schedule.waitingAlone.map(\.id) == [1, 2, 4])
         #expect(schedule.waitingAlone.count == schedule.waiting.alone)
+        // Mutant 3 is counted twice as a recheck, as `waiting.recheck` counts it: queued for its recheck and alone
+        #expect(schedule.waitingRechecks.map(\.id) == [3, 3])
+        #expect(schedule.waitingRechecks.count == schedule.waiting.recheck)
         schedule.beginSerialPhase()
         #expect(schedule.waitingAlone.map(\.id).sorted() == [1, 2, 4])
         #expect(schedule.waitingAlone.count == schedule.waiting.alone)
