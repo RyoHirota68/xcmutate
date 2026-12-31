@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import MutatorCore
@@ -150,6 +155,126 @@ struct ScoreHistoryTests {
         #expect(read.unreadable == 2)
     }
 
+    /// Two lines of different lengths, as JSON Lines.
+    static func twoLines() throws -> (Data, Data) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var short = ScoreHistory.entry(for: Self.report(killed: 6, survived: 4), targets: [])
+        short.commit = "a"
+        var long = ScoreHistory.entry(for: Self.report(killed: 120, survived: 30), targets: ["App", "Sources/Very/Long/Path"])
+        long.commit = String(repeating: "b", count: 40)
+        return (try encoder.encode(short) + Data([0x0A]), try encoder.encode(long) + Data([0x0A]))
+    }
+
+    /// Two writers with their own descriptors (#654): the second waits for the lock that the first holds between
+    /// reading the last byte and writing its line, so neither line is lost, split or joined to an earlier one, and
+    /// the bytes that were there stay as they were. Without the lock both would add a line break after a cut line.
+    @Test(arguments: ["none", "complete", "cut"]) func twoWritersTakeTurns(start: String) throws {
+        let directory = Scratch.unique("xcmutate-history")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appendingPathComponent("history.jsonl").path
+        let (first, second) = try Self.twoLines()
+        let prefix: Data = start == "none" ? Data() : start == "complete" ? first : Data("{\"broken".utf8)
+        if start != "none" { try prefix.write(to: URL(fileURLWithPath: path)) }
+        let done = DispatchSemaphore(value: 0)
+        let secondError = LockedBox<Error?>(nil)
+        var bytesWhileHeld: Data?
+        try ScoreHistory.appendLine(first, to: path, afterChecking: {
+            DispatchQueue.global().async {
+                do { try ScoreHistory.appendLine(second, to: path) } catch { secondError.value = error }
+                done.signal()
+            }
+            // The second writer is blocked on the lock: nothing of it is in the file yet
+            #expect(done.wait(timeout: .now() + 0.5) == .timedOut)
+            bytesWhileHeld = FileManager.default.contents(atPath: path)
+        })
+        #expect(done.wait(timeout: .now() + 10) == .success)
+        #expect(secondError.value == nil)
+        #expect(bytesWhileHeld == prefix)
+        let bytes = try #require(FileManager.default.contents(atPath: path))
+        let separator = start == "cut" ? Data([0x0A]) : Data()
+        #expect(bytes == prefix + separator + first + second)
+        let read = ScoreHistory.read(String(decoding: bytes, as: UTF8.self))
+        #expect(read.entries.count == (start == "complete" ? 3 : 2))
+        #expect(read.unreadable == (start == "cut" ? 1 : 0))
+    }
+
+    /// A write that fails part of the way leaves a cut line and releases the lock: the next writer appends its line
+    /// on a line of its own, and the bytes before stay as they were.
+    @Test func aFailedWriteDoesNotStopTheNextWriter() throws {
+        let directory = Scratch.unique("xcmutate-history")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appendingPathComponent("history.jsonl").path
+        let (first, second) = try Self.twoLines()
+        try first.write(to: URL(fileURLWithPath: path))
+        var calls = 0
+        #expect(throws: ScoreHistory.FileError.self) {
+            try ScoreHistory.appendLine(second, to: path, writeBytes: { descriptor, buffer in
+                calls += 1
+                if calls == 1 { return write(descriptor, buffer.baseAddress, buffer.count / 2) }
+                errno = EIO
+                return -1
+            })
+        }
+        // A second writer would wait for a lock left behind: it must not
+        try ScoreHistory.appendLine(second, to: path, lockTimeout: 1)
+        let bytes = try #require(FileManager.default.contents(atPath: path))
+        #expect(bytes == first + second.prefix(second.count / 2) + Data([0x0A]) + second)
+        let read = ScoreHistory.read(String(decoding: bytes, as: UTF8.self))
+        #expect(read.entries.count == 2 && read.unreadable == 1)
+    }
+
+    /// A process that holds the lock longer than the wait makes the writer and the reader give up with an error
+    /// (the run warns and keeps its exit code), the file unchanged; once it is released both go on.
+    @Test func aLockHeldTooLongIsAnError() throws {
+        let directory = Scratch.unique("xcmutate-history")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appendingPathComponent("history.jsonl").path
+        let (first, second) = try Self.twoLines()
+        try first.write(to: URL(fileURLWithPath: path))
+        let holder = open(path, O_RDONLY | O_CLOEXEC)
+        #expect(holder >= 0)
+        #expect(flock(holder, LOCK_EX) == 0)
+        #expect(throws: ScoreHistory.FileError(description: "another process held its lock for the whole wait of 0.2 seconds")) {
+            try ScoreHistory.appendLine(second, to: path, lockTimeout: 0.2)
+        }
+        #expect(throws: ScoreHistory.FileError.self) { try ScoreHistory.snapshot(of: path, lockTimeout: 0.2) }
+        #expect(FileManager.default.contents(atPath: path) == first)
+        close(holder)
+        try ScoreHistory.appendLine(second, to: path, lockTimeout: 1)
+        #expect(try ScoreHistory.snapshot(of: path, lockTimeout: 1) == first + second)
+    }
+
+    /// No file reads as none; a file that is not a regular file is not read and is written to without the lock; a file
+    /// that can be written to and not read gets the line on a line of its own (an empty line is skipped when read).
+    @Test func specialAndWriteOnlyFiles() throws {
+        let directory = Scratch.unique("xcmutate-history")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let (first, second) = try Self.twoLines()
+        #expect(try ScoreHistory.snapshot(of: directory.appendingPathComponent("missing.jsonl")) == nil)
+        #expect(try ScoreHistory.snapshot(of: URL(fileURLWithPath: "/dev/null")) == Data())
+        try ScoreHistory.appendLine(first, to: "/dev/null")
+        // A pipe without a reader: opened for reading and writing, so neither opening nor writing waits
+        let fifo = directory.appendingPathComponent("fifo").path
+        #expect(mkfifo(fifo, 0o644) == 0)
+        try ScoreHistory.appendLine(first, to: fifo, lockTimeout: 0)
+        #expect(try ScoreHistory.snapshot(of: URL(fileURLWithPath: fifo)) == Data())
+        guard getuid() != 0 else { return }  // root reads any file
+        let path = directory.appendingPathComponent("write-only.jsonl").path
+        try first.write(to: URL(fileURLWithPath: path))
+        #expect(chmod(path, 0o222) == 0)
+        try ScoreHistory.appendLine(second, to: path)
+        #expect(chmod(path, 0o644) == 0)
+        let bytes = try #require(FileManager.default.contents(atPath: path))
+        #expect(bytes == first + Data([0x0A]) + second)
+        let read = ScoreHistory.read(String(decoding: bytes, as: UTF8.self))
+        #expect(read.entries.count == 2 && read.unreadable == 0)
+    }
+
     @Test func theReportsSayTheChange() throws {
         var report = Self.report(killed: 8, survived: 2)
         report.scoreChange = ScoreHistory.Change(previous: .init(finishedAt: "2026-11-19T10:00:00Z", commit: "abcdef0123", score: 0.75, mutants: 12),
@@ -167,5 +292,16 @@ struct ScoreHistoryTests {
         #expect(TextReport.render(report).contains("−2.5 points."))
         report.scoreChange?.points = 0
         #expect(TextReport.render(report).contains("±0.0 points."))
+    }
+}
+
+/// A value that two threads of a test share.
+final class LockedBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value
+    init(_ value: Value) { stored = value }
+    var value: Value {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); stored = newValue; lock.unlock() }
     }
 }

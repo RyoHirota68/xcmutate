@@ -1743,10 +1743,9 @@ extension Run {
         // after them, before the gates decide the exit code
         if let history {
             var text = ""
-            if FileManager.default.fileExists(atPath: history.path) {
-                do { text = String(decoding: try Data(contentsOf: history), as: UTF8.self) }
-                catch { FileHandle.standardError.write(Data("\(ToolInfo.name): --history: \(history.path) could not be read (\(error.localizedDescription)); the change since an earlier run is not shown\n".utf8)) }
-            }
+            // Under a shared lock: a line that another run or merge is appending to the file is all there or not
+            do { text = try ScoreHistory.snapshot(of: history).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+            catch { FileHandle.standardError.write(Data("\(ToolInfo.name): --history: \(history.path) could not be read (\(error)); the change since an earlier run is not shown\n".utf8)) }
             let entries = ScoreHistory.read(text)
             if entries.unreadable > 0 {
                 FileHandle.standardError.write(Data("\(ToolInfo.name): --history: \(entries.unreadable) lines of \(history.path) could not be read and were skipped\n".utf8))
