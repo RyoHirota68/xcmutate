@@ -378,8 +378,9 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
                     }
                 }
             }
-            // A `catch` of a `do` whose body holds the switch runs after it too (when a later statement throws)
-            if insideLoop, let doStatement = parent.as(DoStmtSyntax.self), doStatement.body.id == item.id {
+            // A `catch` of a `do` whose body holds the switch runs after it too (when a later statement throws), also
+            // when the `do` holds the whole loop
+            if let doStatement = parent.as(DoStmtSyntax.self), doStatement.body.id == item.id {
                 after += doStatement.catchClauses.map(Syntax.init)
             }
             if parent.is(ForStmtSyntax.self) || parent.is(WhileStmtSyntax.self) || parent.is(RepeatStmtSyntax.self) { insideLoop = false }

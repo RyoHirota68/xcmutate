@@ -489,6 +489,22 @@ struct LoopControlInitializationTests {
         }
         return n
     }
+    func readInACatchAroundTheLoop(_ xs: [Int]) -> Int {
+        var value: Int
+        var n = 0
+        do {
+            for x in xs {
+                switch x {
+                case 0: continue // skipped
+                default: value = x
+                }
+                try check(x)
+            }
+        } catch {
+            n += value
+        }
+        return n
+    }
     func backticked(_ xs: [Int]) -> Int {
         var n = 0
         for x in xs {
@@ -622,6 +638,7 @@ struct LoopControlInitializationTests {
           declaredInsideIfConfig([0, 29]), backticked([0, 30]), wrappedWithoutADefault([0, 31]),
           hiddenOnlyInAnInactiveClause([0, 32]), letInOneClause([0, 33]), shadowedByAnIfVar([0, 34]),
           readByAComputedVariable([0, 35]), letAssignedAgainInATuple([0, 36]), readByAProjection([0, 37]), readInACatch([0, 38]),
+          readInACatchAroundTheLoop([0, 39]),
           loopsInsideASwitch([0, 22], 0), loopInAClosure([0, 23]), loopInANestedFunction([0, 24]), loopInAGetter([0, 25]),
           readAfterAFor([0, 26]), readAfterAWhile([0, 27]), readAfterARepeat([0, 28]))
 
@@ -636,7 +653,7 @@ struct LoopControlInitializationTests {
     @Test func aContinueIsTurnedIntoBreakOnlyWhereTheFunctionStillCompiles() {
         let made = generate(Self.program, options: GeneratorOptions(operators: [.loopControl])).mutants
             .filter { $0.original == "continue" }.map(\.start.line)
-        #expect(Self.marked("made").count == 17 && Self.marked("skipped").count == 20 && Self.marked("skipped-once").count == 5
+        #expect(Self.marked("made").count == 17 && Self.marked("skipped").count == 21 && Self.marked("skipped-once").count == 5
             && Self.marked("cautious").count == 1)
         #expect(made == Self.marked("made"))
     }
