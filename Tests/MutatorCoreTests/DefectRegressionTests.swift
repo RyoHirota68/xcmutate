@@ -216,6 +216,7 @@ struct DefectRegressionTests {
         // What the runners write for a crash
         for crash in [TestSummary.Failure(test: "T/a()", message: "Crash: xctest"),
                       .init(test: "T/a()", message: "Test crashed with signal segv."),
+                      .init(test: "T/a()", message: "The test runner exited with code 1 before finishing running tests."),
                       .init(test: "T/a()", message: "App (1234) encountered an error (Crash: App at f())"),
                       .init(test: "T/a()", message: "crashed: the test process exited with an unexpected signal", crashed: true)] {
             #expect(Self.judged(Self.failures([crash], total: 2)).status == .crash, "\(crash.message)")
@@ -263,8 +264,8 @@ struct DefectRegressionTests {
         #expect(hostOnly.killedBy.isEmpty)
     }
 
-    /// A result bundle of Xcode 27.2 for a package whose tests crash and quote the words of a crash: only the test
-    /// whose process crashed is a crash.
+    /// A result bundle of Xcode 27.2 for a package whose tests crash, call `exit(1)` and quote the words of a crash:
+    /// only the tests whose process crashed or exited are crashes.
     @Test func aResultBundleMarksOnlyTheRunnersRecordOfACrash() throws {
         let json = #"""
         {"result": "Failed", "totalTestCount": 7, "passedTests": 2, "failedTests": 5, "skippedTests": 0, "expectedFailures": 0, "testFailures": [
@@ -272,13 +273,15 @@ struct DefectRegressionTests {
           {"failureText": "Issue recorded: Test crashed with signal segv.", "targetName": "KTests", "testIdentifierString": "DSuite/recordSignal()"},
           {"failureText": "XCTAssertEqual failed: (\"1\") is not equal to (\"2\") - crash count exited with signal 11", "targetName": "KTests", "testIdentifierString": "ATests/testAssertCrash()"},
           {"failureText": "Crash: xctest", "targetName": "KTests", "testIdentifierString": "BTests/testCrash()"},
-          {"failureText": "failed - Crash: xctest", "targetName": "KTests", "testIdentifierString": "CTests/testFailQuote()"}]}
+          {"failureText": "failed - Crash: xctest", "targetName": "KTests", "testIdentifierString": "CTests/testFailQuote()"},
+          {"failureText": "The test runner exited with code 1 before finishing running tests. This may be due to your code calling 'exit', consider adding a symbolic breakpoint on 'exit' to debug.", "targetName": "KTests", "testIdentifierString": "ETests/testExit()"},
+          {"failureText": "failed - The test runner exited with code 1", "targetName": "KTests", "testIdentifierString": "CTests/testExitQuote()"}]}
         """#
         let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         let summary = TestSummary.summary(resultBundle: object)
-        #expect(summary.failures.filter(\.isCrash).map(\.test) == ["BTests/testCrash()"])
+        #expect(summary.failures.filter(\.isCrash).map(\.test) == ["BTests/testCrash()", "ETests/testExit()"])
         #expect(summary.failures.allSatisfy { $0.crashed != nil })
-        #expect(summary.detection.tests == ["BTests/testCrash()"])
+        #expect(summary.detection.tests == ["BTests/testCrash()", "ETests/testExit()"])
     }
 
     /// The field goes through the journal, and a summary of an earlier version without it gives the same verdict

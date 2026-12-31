@@ -665,12 +665,14 @@ public struct TestSummary: Codable, Sendable, Equatable {
         /// `test`. Every text that a test writes there begins with words of its own (`XCTAssertEqual failed: …`,
         /// `failed - …` for `XCTFail`, `Issue recorded: …` for Swift Testing), so only the beginning of the text is
         /// read: `Crash: <process> …` (what Xcode writes for a test whose process crashed), `Test crashed with
-        /// signal …`, `crashed: …` (`swift test`'s, in a summary of an earlier version), or `<host> (<pid>)
+        /// signal …`, `The test runner exited with code …` (what Xcode 27.2 writes for a test whose process called
+        /// `exit`), `crashed: …` (`swift test`'s, in a summary of an earlier version), or `<host> (<pid>)
         /// encountered an error (…)` that speaks of a crash or of how the process exited. An entry that stands for the host rather than a test
         /// (`namesATest`) is a crash when its text speaks of one. The one reading of such texts: for a result
         /// bundle, and for a summary without `crashed`.
         public static func runnerRecordsACrash(test: String, message: String) -> Bool {
-            if message.hasPrefix("Crash: ") || message.hasPrefix("Test crashed with signal") || message.hasPrefix("crashed: ") { return true }
+            if message.hasPrefix("Crash: ") || message.hasPrefix("Test crashed with signal") || message.hasPrefix("crashed: ")
+                || message.hasPrefix("The test runner exited with code") { return true }
             let words = message.lowercased()
             let speaksOfTheProcess = words.contains("crash") || words.contains("unexpected exit") || words.contains("signal ")
                 || words.contains("exited with")
