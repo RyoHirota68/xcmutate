@@ -937,6 +937,19 @@ import Testing
         }
     }
 
+    /// With every mutant removed before the build, the build has no switch: nothing can be reached, and the trace
+    /// file is not what to check (#622).
+    @Test func aBaselineWithoutSwitchesDoesNotWarnAboutReach() throws {
+        try withSession { session, selection in
+            let fake = Fake(session: session)
+            fake.trace = ""
+            let result = try session.runBaseline(Xcode(options: session.config.xcode, derivedData: session.derivedData), xctestrun: fake.xctestrunFiles.chosen!,
+                                                 active: [], sampling: nil, shard: nil, testSelectionMode: "all", runner: fake)
+            #expect(result.warnings.isEmpty)
+            #expect(result.reached.isEmpty)
+        }
+    }
+
     @Test func aBaselineThatFailsStopsTheRun() throws {
         try withSession { session, selection in
             let fake = Fake(session: session)

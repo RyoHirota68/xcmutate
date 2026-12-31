@@ -708,7 +708,8 @@ extension RunSession {
         if let selector, selector.hasOneSuite {
             progress("--select-tests reach: the tests are a single suite, so no mutant can be run against fewer tests than all of them; the record still finds the mutants that no test reaches (NotReached)")
         }
-        if reached.isEmpty {
+        // With no switch in the build (every mutant was removed before it), there is nothing to reach and nothing to ask about the trace
+        if reached.isEmpty, !active.isEmpty {
             let selectionNote = (testSelectionMode ?? "all") == "all" ? "" : " The tests were limited (\(testSelectionMode ?? "")): the tests that exercise this code may not be among those that ran."
             warnings.append(RunWarning(kind: "noReach", message: "No switch was reached in the baseline: none of the tests that ran executes the mutated code.\(selectionNote) If they do exercise it, check that the test process can write the trace file (\(baselineTrace.path))."))
         }
