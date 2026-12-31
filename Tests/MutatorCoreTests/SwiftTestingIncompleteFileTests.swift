@@ -271,6 +271,9 @@ struct SwiftTestingIncompleteFileTests {
             Issue.record("not read as it is"); return
         }
         #expect(cases?.count == 5)
+        // A toolchain whose `tests` counted the skipped tests as well would not make a closed file incomplete
+        let skippedInTests = complete.replacingOccurrences(of: #"tests="4""#, with: #"tests="5""#)
+        #expect(!SwiftPMResults.readSwiftTesting(Data(skippedInTests.utf8)).incomplete)
         // A file without counts in its header reads as it is
         let noCounts = "<testsuites><testsuite name=\"TestResults\"><testcase classname=\"M\" name=\"f()\"/></testsuite></testsuites>"
         #expect(!SwiftPMResults.readSwiftTesting(Data(noCounts.utf8)).incomplete)

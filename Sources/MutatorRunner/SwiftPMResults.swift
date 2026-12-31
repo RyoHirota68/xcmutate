@@ -57,7 +57,7 @@ enum SwiftPMResults {
     static func testsOfCompleteFile(_ file: URL) -> [String: Set<String>] {
         guard let data = FileManager.default.contents(atPath: file.path),
               String(decoding: data, as: UTF8.self).contains("</testsuites>") else { return [:] }
-        // A file that SwiftPM merged from a target's file that was cut (#621) is closed, and holds fewer cases than it counts
+        // A file that SwiftPM merged from a target's file that was cut (#621) is closed, and holds fewer cases than its `tests`
         let read = readSwiftTesting(data)
         guard !read.incomplete else { return [:] }
         return Dictionary(grouping: read.cases, by: \.module).mapValues { Set($0.map(\.swiftTestingSpecifier)) }
@@ -110,7 +110,7 @@ enum SwiftPMResults {
     struct SwiftTestingFile: Equatable {
         /// The cases that are whole.
         var cases: [Case] = []
-        /// The last case of a parse that stopped, or of a `<testsuite>` that holds fewer cases than it counts, when
+        /// The last case of a parse that stopped, or of a `<testsuite>` that holds fewer cases than its `tests`, when
         /// no `<failure` of it was read: the test is known, its result is not.
         var uncertain: [Case] = []
         /// Over the `<testsuite>` headers: `tests` + `skipped` (Swift Testing's `tests` leaves the skipped ones out),
@@ -118,7 +118,7 @@ enum SwiftPMResults {
         var tests: Int?
         var skipped: Int?
         var issues: Int?
-        /// The parse stopped before the end, or a `<testsuite>` holds fewer cases than it counts.
+        /// The parse stopped before the end, or a `<testsuite>` holds fewer cases than its `tests`.
         var incomplete = false
     }
 
@@ -139,7 +139,7 @@ enum SwiftPMResults {
                 case "testsuite":
                     suiteStart = all.count
                     if let t = attributes["tests"].flatMap(Int.init), let s = attributes["skipped"].flatMap(Int.init), let f = attributes["failures"].flatMap(Int.init) {
-                        tests += t + s; skipped += s; issues += f; suiteCount = t + s
+                        tests += t + s; skipped += s; issues += f; suiteCount = t
                     } else {
                         countsKnown = false; suiteCount = nil
                     }
@@ -156,7 +156,9 @@ enum SwiftPMResults {
             /// A `<testsuite>` that ends (or that the parse left open): its count against its cases.
             func endSuite() {
                 guard let start = suiteStart else { return }
-                // Fewer cases than it counts: cut (more is not something a cut does, and stays as it reads)
+                // Fewer cases than it counts: cut (more is not something a cut does, and stays as it reads). Its
+                // `tests` alone, which leaves the skipped tests out (measured with Xcode 26.2 to 27.2 and Swift 6.3 and
+                // 6.4 on Linux): a toolchain that counted them in it would not make a closed file incomplete
                 if let count = suiteCount, all.count - start < count {
                     file.incomplete = true
                     if all.count > start, all[all.count - 1].failure == nil { uncertainIndices.insert(all.count - 1) }
