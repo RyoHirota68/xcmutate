@@ -362,6 +362,57 @@ import Testing
         }
     }
 
+    /// A session given the lock with `releasesHeldLock` false leaves the directory locked when it returns and when it
+    /// throws, until the caller releases it (the command line writes its reports in between, #650). Another lock
+    /// request meanwhile finds it busy.
+    @Test func aSessionThatLeavesTheLockToItsCallerKeepsTheDirectoryLocked() throws {
+        try withRepository { _, config in
+            var empty = config
+            empty.changedLines = [:]
+            var resuming = config
+            resuming.resume = true
+            for (name, runConfig, throwsError) in [("returns", empty, false), ("throws", resuming, true)] {
+                let lock = try RunSession.lockWorkDirectory(runConfig, stop: RunStop())
+                let session = RunSession(config: runConfig)
+                session.heldLock = lock
+                session.releasesHeldLock = false
+                if throwsError {
+                    #expect(throws: RunError.self) { _ = try session.run() }
+                } else {
+                    _ = try session.run()
+                }
+                #expect(throws: WorkDirectoryLock.Busy.self, "\(name)") { _ = try WorkDirectoryLock.acquire(config.workDirectory, purpose: "test") }
+                #expect(WorkDirectoryLock.isHeld(config.workDirectory), "\(name)")
+                lock.release()
+                lock.release()
+                let again = try WorkDirectoryLock.acquire(config.workDirectory, purpose: "test")
+                again.release()
+            }
+        }
+    }
+
+    /// `lockWorkDirectory` refuses a given directory that is not the tool's before it makes anything there, and one
+    /// that another process holds.
+    @Test func lockingAWorkDirectoryChecksItBeforeMakingAnything() throws {
+        try withRepository { root, config in
+            let foreign = root.appendingPathComponent(".build/foreign")
+            try FileManager.default.createDirectory(at: foreign, withIntermediateDirectories: true)
+            try Data("mine".utf8).write(to: foreign.appendingPathComponent("notes.txt"))
+            var refused = config
+            refused.workDirectory = foreign
+            #expect(throws: RunError.self) { _ = try RunSession.lockWorkDirectory(refused, stop: RunStop()) }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: foreign.path) == ["notes.txt"])
+            #expect(try Data(contentsOf: foreign.appendingPathComponent("notes.txt")) == Data("mine".utf8))
+
+            let held = try RunSession.lockWorkDirectory(config, stop: RunStop())
+            defer { held.release() }
+            #expect { _ = try RunSession.lockWorkDirectory(config, stop: RunStop()) } throws: { error in
+                guard case RunError.stage("work-dir", let message, _) = error else { return false }
+                return message.contains("in use by another")
+            }
+        }
+    }
+
     /// A resume that takes over checks it cannot repeat says so before the work copy, also when a later stage stops
     /// the run (here: `--prepare` fails).
     @Test func aRunThatResumesSaysWhichChecksItCannotRepeat() throws {

@@ -51,7 +51,9 @@ public enum WorkDirectoryGuard {
         guard isDirectory.boolValue else { return Refusal(description: "\(option): this is a file, not a directory") }
         // The same rule as `clean`: a marker file that another tool wrote (or that says so) does not make the directory ours
         if WorkDirectoryInfo.isOwn(directory) { return nil }
-        let contents = ((try? fm.contentsOfDirectory(atPath: path)) ?? []).filter { $0 != ".DS_Store" }
+        // The lock file is the one thing that taking the lock makes (`RunSession.lockWorkDirectory` checks first, then
+        // locks; `run()` checks again under that lock)
+        let contents = ((try? fm.contentsOfDirectory(atPath: path)) ?? []).filter { $0 != ".DS_Store" && $0 != WorkDirectoryLock.fileName }
         if contents.isEmpty { return nil }
         return Refusal(description: "\(option): the directory exists, is not empty and was not made by \(ToolInfo.name) (no \(WorkDirectoryInfo.fileName) inside). The tool deletes src, logs, results and traces inside its work directory, so it only uses a directory that is missing, empty or its own. Nothing was deleted")
     }

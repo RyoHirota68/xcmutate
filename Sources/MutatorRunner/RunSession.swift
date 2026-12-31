@@ -250,8 +250,12 @@ public final class RunSession {
     var copyMaps: [String: [Int: ByteRange]] = [:]
 
     /// The lock of the work directory, when the caller took it already (it chose the default directory by
-    /// taking the first one that no other run holds). Otherwise `run()` takes it.
+    /// taking the first one that no other run holds, or took it with `lockWorkDirectory`). Otherwise `run()` takes it.
     public var heldLock: WorkDirectoryLock?
+    /// Whether `run()` releases `heldLock` when it returns or throws (a lock that `run()` took itself it always
+    /// releases). False: the caller keeps the directory locked after the run, while it writes the reports under it,
+    /// and releases the lock itself; no other process can take the directory in between (#650).
+    public var releasesHeldLock = true
 
     /// Whether this run has been cut short, and why: by the time limit, a decided gate or a signal that the command line
     /// routed to it (`InterruptHandler`). It belongs to this run alone; another session in the process has its own.
@@ -301,33 +305,48 @@ public final class RunSession {
         phaseID = nil
     }
 
+    /// The checks of `run()` before anything is created, then the lock of the work directory: contradictory fields
+    /// of a caller of the library, a work directory that is not the tool's own (`WorkDirectoryGuard`, before the lock
+    /// makes the directory), and one that another process holds. Each stops with `RunError.stage`, or the error of
+    /// `ExecutionPolicy.validate`.
+    public static func lockWorkDirectory(_ config: RunConfiguration, stop: RunStop) throws -> WorkDirectoryLock {
+        try ExecutionPolicy.validate(config)
+        if let refusal = WorkDirectoryGuard.refusal(directory: config.workDirectory, root: config.root, copyRoot: config.copyRoot,
+                                                    ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: config.copyRoot ?? config.root, interruptedBy: stop) }) {
+            throw RunError.stage("work-dir", refusal.description, log: nil)
+        }
+        do {
+            return try WorkDirectoryLock.acquire(config.workDirectory, purpose: "run")
+        } catch let busy as WorkDirectoryLock.Busy {
+            throw RunError.stage("work-dir", busy.description, log: nil)
+        }
+    }
+
     public func run() throws -> RunReport {
+        // The lock is released last, after the journal is closed and the lock files of xcodebuild are removed (a lock
+        // that the caller keeps, `releasesHeldLock` false, later still)
+        var releasing: WorkDirectoryLock?
         defer {
             endPhase()
             journal.close()
+            releasing?.release()
         }
         let totalStart = Date()
         var durations = RunDurations()
         var warnings: [RunWarning] = config.initialWarnings
         let fm = FileManager.default
-        // Contradictory fields of a caller of the library stop the run before anything is created
-        try ExecutionPolicy.validate(config)
         // Nothing is deleted or created before the work directory is known to be the tool's own and not in use
-        if let refusal = WorkDirectoryGuard.refusal(directory: config.workDirectory, root: config.root, copyRoot: config.copyRoot,
-                                                    ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: self.config.copyRoot ?? self.config.root, interruptedBy: self.stop) }) {
-            throw RunError.stage("work-dir", refusal.description, log: nil)
-        }
-        let workLock: WorkDirectoryLock
+        // (contradictory fields of a caller of the library stop the run before that)
         if let heldLock {
-            workLock = heldLock
-        } else {
-            do {
-                workLock = try WorkDirectoryLock.acquire(config.workDirectory, purpose: "run")
-            } catch let busy as WorkDirectoryLock.Busy {
-                throw RunError.stage("work-dir", busy.description, log: nil)
+            if releasesHeldLock { releasing = heldLock }
+            try ExecutionPolicy.validate(config)
+            if let refusal = WorkDirectoryGuard.refusal(directory: config.workDirectory, root: config.root, copyRoot: config.copyRoot,
+                                                        ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: self.config.copyRoot ?? self.config.root, interruptedBy: self.stop) }) {
+                throw RunError.stage("work-dir", refusal.description, log: nil)
             }
+        } else {
+            releasing = try Self.lockWorkDirectory(config, stop: stop)
         }
-        defer { workLock.release() }
         // xcodebuild leaves lock files for this DerivedData directory in the temporary directory (removed while the
         // work directory is still locked, so that no other run is building there). By name: listing the temporary
         // directory could take many seconds, after --time-limit and Ctrl-C too
