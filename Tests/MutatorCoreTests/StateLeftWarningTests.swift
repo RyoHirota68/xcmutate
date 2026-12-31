@@ -95,6 +95,12 @@ struct StateLeftWarningTests {
                 == "the test process crashed: Test crashed with signal segv.")
         let long = String(repeating: "x", count: 400)
         #expect(MutantExecutor.failureWords(failed: ["?"], crashes: [Failure(test: "?", message: long)]) == "the test process crashed: " + String(long.prefix(300)) + "…")
+        // What is read as a crash: only what a runner writes for one, not an assertion that mentions the word
+        #expect(MutantExecutor.isCrashOfTheProcess(Failure(test: "?", message: "crashed: a test process exited with an unexpected signal")))
+        #expect(MutantExecutor.isCrashOfTheProcess(Failure(test: "T/a()", message: "Crash: xctest at f()")))
+        #expect(MutantExecutor.isCrashOfTheProcess(Failure(test: "App (123) encountered an error", message: "App (123) encountered an error (Crash: App at f())")))
+        #expect(!MutantExecutor.isCrashOfTheProcess(Failure(test: "T/testReporter()", message: "XCTAssertEqual failed: (\"0\") is not equal to (\"1\") - crash count")))
+        #expect(!MutantExecutor.isCrashOfTheProcess(Failure(test: "T/a()", message: "the signal was lost")))
         // The run's description in the warning about a destination that is given up
         let crashed: MutantExecutor.ControlResult = (false, ["?"], "/none.log", 12, [Failure(test: "?", message: "crashed: a test process exited with an unexpected signal")])
         #expect(MutantExecutor.describe(failedControl: crashed) == "after 12 s, the test process crashed: a test process exited with an unexpected signal")

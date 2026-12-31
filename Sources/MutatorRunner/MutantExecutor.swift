@@ -2019,6 +2019,14 @@ final class MutantExecutor: @unchecked Sendable {
         return "no result after \(time) (the tests did not finish, or the test process ended)\(where_)"
     }
 
+    /// A failure that a runner wrote for a crash of the test process, for the words of the warnings: `swift test`'s
+    /// (`crashed: …`, `SwiftPMResults`), a result bundle's (`Crash: …`), or an entry for the host rather than a test
+    /// whose message speaks of a crash. Not `TestSummary.Failure.isCrash` alone: an assertion's message may hold the
+    /// word "crash" ("… - crash count") without anything having crashed.
+    static func isCrashOfTheProcess(_ failure: TestSummary.Failure) -> Bool {
+        failure.message.hasPrefix("crashed: ") || failure.message.hasPrefix("Crash: ") || (!failure.namesATest && failure.isCrash)
+    }
+
     /// A run without mutants that did not pass, in words for a warning: the tests that failed, or that the test
     /// process crashed, with the test that was running when that is known. A failure that names no test (`"?"`) is
     /// said in words.
@@ -2236,7 +2244,7 @@ final class MutantExecutor: @unchecked Sendable {
         try? FileManager.default.removeItem(at: bundle)
         let passed = outcome.status == 0 && !outcome.timedOut && summary?.failedTests == 0 && summary?.totalTestCount == expected
         if passed { try? FileManager.default.removeItem(at: log) }
-        return (passed, summary?.failures.map(\.test) ?? [], log.path, outcome.duration, passed ? [] : summary?.failures.filter(\.isCrash) ?? [])
+        return (passed, summary?.failures.map(\.test) ?? [], log.path, outcome.duration, passed ? [] : summary?.failures.filter(Self.isCrashOfTheProcess) ?? [])
     }
 
     /// The run without mutants that is due on `worker`'s destination before a run of `wanted`; nil if none is.

@@ -49,7 +49,7 @@ extension RunSession {
         guard !stop.isStopped else { result.check = .stopped; return result }
         let place = Self.finalBaselinePlace(worker: index, description: xcode.placeDescription)
         if finalOutcome.status != 0 || finalOutcome.timedOut || (finalSummary?.failedTests ?? 1) > 0 {
-            let crashes = finalSummary?.failures.filter(\.isCrash) ?? []
+            let crashes = finalSummary?.failures.filter(MutantExecutor.isCrashOfTheProcess) ?? []
             let failures = finalSummary.map { MutantExecutor.failureWords(failed: $0.failures.map(\.test), crashes: crashes) } ?? "unknown"
             // A crash names a test that crashes now and then as a cause as likely as state left behind
             let causes = crashes.isEmpty ? "State left by earlier runs (UserDefaults, files, databases) or flaky tests may have affected the results."
