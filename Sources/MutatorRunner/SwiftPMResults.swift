@@ -333,7 +333,8 @@ enum SwiftPMResults {
         guard skippedOutside >= 0, passedOutside >= 0 else {
             return .noEvidence("Swift Testing's result file is incomplete, and it holds more tests than its headers count")
         }
-        if let partial {
+        // Every failed test is a failed case of the file when the records left are those of its cases without theirs
+        if let partial, unnamed > 0 {
             return .partial(cases: all, unnamed: unnamed, passedOutside: passedOutside, skippedOutside: skippedOutside,
                             why: "Swift Testing's result file is incomplete, and \(partial)")
         }

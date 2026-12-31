@@ -437,8 +437,7 @@ struct SwiftTestingIncompleteFileTests {
     }
 
     /// A file that holds more failed cases than the records left for them (#633): the counts cannot be told apart, no
-    /// evidence. With as many, the failed cases are every failed test, and the summary still says that not all were
-    /// matched.
+    /// evidence. With as many, the failed cases are every failed test, and the file is rebuilt.
     @Test func moreFailedCasesThanRecordsGiveNoEvidence() throws {
         let file = #"""
         <testsuites>
@@ -450,12 +449,14 @@ struct SwiftTestingIncompleteFileTests {
         let one = "✘ Test \"A\" failed after 0.001 seconds with 2 issues.\n✘ Test run with 3 tests in 0 suites failed after 0.001 seconds with 2 issues."
         #expect(try Self.reason(file, one, known: [:])?.contains("name fewer tests than it holds as failed") == true)
         let two = "✘ Test \"A\" failed after 0.001 seconds with 1 issue.\n✘ Test \"C\" failed after 0.001 seconds with 1 issue.\n✘ Test run with 3 tests in 0 suites failed after 0.001 seconds with 2 issues."
-        let read = try #require(try Self.partial(file, two, known: [:]))
-        #expect(read.named == ["M/a()", "M/c()"] && read.unnamed == 0)
+        guard case .rebuilt(let cases, _, _) = SwiftPMResults.swiftTesting(try Self.file(file), log: two, knownTests: [:]) else {
+            Issue.record("not rebuilt"); return
+        }
+        #expect(cases.filter { $0.failure != nil }.map(\.identifier) == ["M/a()", "M/c()"])
         let summary = try #require(try Self.summary(file, two, known: [:]))
         #expect(summary.failedTests == 2)
         #expect(summary.totalTestCount == 3)
-        #expect(summary.failuresIncomplete != nil)
+        #expect(summary.failuresIncomplete == nil)
         #expect(summary.failures.allSatisfy { $0.namesATest })
     }
 
@@ -742,6 +743,10 @@ struct SwiftTestingIncompleteFileTests {
         var complete = observation
         complete.summary = summary
         #expect(MutantExecutor.killedByIncomplete(.killed, [complete]) == nil)
+        // The messages of a run repeated for failures outside the reach do not leave the tests that are not named out
+        #expect(MutantExecutor.failedTestsText(["A/a()"], incomplete: false) == "A/a()")
+        #expect(MutantExecutor.failedTestsText(["A/a()"], incomplete: true) == "A/a(), and failed tests that are not named")
+        #expect(MutantExecutor.failedTestsText([], incomplete: true) == "no failed test is named")
         // The run that decided is the last one
         #expect(MutantExecutor.killedByIncomplete(.killed, [observation, complete]) == nil)
         #expect(MutantExecutor.killedByIncomplete(.killed, [complete, observation]) == true)
