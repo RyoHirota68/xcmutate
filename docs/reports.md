@@ -29,7 +29,7 @@ Whether the tests passed or failed comes from the exit code of `xcodebuild`, the
 
 Text is read for three other things:
 
-- Whether a failure is a crash. A failure in the result bundle is a crash when its message holds "crash", "unexpected exit", "signal " or "exited with". Killed and Crash both count as detected.
+- Whether a failure is a crash. Only the runner's record of a crash makes it one, never words in a test's own message. In the result bundle, every text that a test writes begins with words of its own (`XCTAssertEqual failed: …`, `failed - …`, `Issue recorded: …`), so a failure is a crash when its text begins with `Crash: ` or `Test crashed with signal`, or with `<host> (<pid>) encountered an error` and speaks of a crash, or when the entry stands for the host rather than a test and its text speaks of a crash. A test process that called `exit` did not crash ([limitations.md](limitations.md#known-issues)). With `--runner swiftpm`, the failures that xcmutate writes for a test process that died from a signal are crashes, and the failures of tests never are, whatever their messages say. A test whose message only mentions a crash ("… - crash count") is judged like any other failure. Killed and Crash both count as detected.
 - When to stop a run early. A run under `xcodebuild` is stopped when the log says that the host is restarted after an unexpected exit (Crash), or when the log shows no test starting or ending for too long (Timeout). The log then also says which test was running, and whether it had already failed an assertion (Killed). See [usage.md](usage.md#timeouts).
 - Known infrastructure messages in the log. They only turn a result without a verdict into a RunnerError with a reason.
 

@@ -1029,7 +1029,7 @@ enum SwiftPMResults {
                     guard let range = line.range(of: ": error: \(suite) : ") else { return nil }
                     return String(line[range.upperBound...])
                 }.first
-                summary.failures.append(TestSummary.Failure(test: suite, message: message.map { "outside its tests: \($0)" } ?? "a failure outside its tests"))
+                summary.failures.append(TestSummary.Failure(test: suite, message: message.map { "outside its tests: \($0)" } ?? "a failure outside its tests", crashed: false))
             }
             summary.failedTests = Set(summary.failures.map(\.test)).count
             summary.result = "Failed"
@@ -1063,13 +1063,13 @@ enum SwiftPMResults {
             // A failure of that name in another module is dropped with the crash: then the name has no single target
             let others = all.contains { $0.identifier == test && $0.failure != nil && $0.target != modules[test] }
             failures.append(TestSummary.Failure(test: test, message: "crashed: the test process exited with an unexpected signal",
-                                                target: others ? nil : modules[test]))
+                                                target: others ? nil : modules[test], crashed: true))
             all.removeAll { $0.identifier == test && $0.failure != nil }
         }
         for name in crash.swiftTesting {
             let suite = all.first { $0.name == name }.map { Case(classname: $0.classname, name: name, failure: nil, skipped: false).identifier }
             // Found by its name alone, which another module may have too: no target
-            failures.append(TestSummary.Failure(test: suite ?? name, message: "crashed: the Swift Testing process exited with an unexpected signal"))
+            failures.append(TestSummary.Failure(test: suite ?? name, message: "crashed: the Swift Testing process exited with an unexpected signal", crashed: true))
         }
         // Swift Testing's process died while its tests were running, and nothing tells which of them crashed: none is
         // named (they would read as tests that detected the mutant), and the detail says how many were running
@@ -1079,13 +1079,13 @@ enum SwiftPMResults {
         }
         if crash.swiftTesting.isEmpty, !running.isEmpty {
             let shown = running.prefix(3).joined(separator: ", ") + (running.count > 3 ? " and \(running.count - 3) more" : "")
-            failures.append(TestSummary.Failure(test: "?", message: "crashed: the Swift Testing process exited with an unexpected signal while \(running.count) of its tests \(running.count == 1 ? "was" : "were") running (\(shown)); its output does not tell \(running.count == 1 ? "that it" : "which of them") crashed"))
+            failures.append(TestSummary.Failure(test: "?", message: "crashed: the Swift Testing process exited with an unexpected signal while \(running.count) of its tests \(running.count == 1 ? "was" : "were") running (\(shown)); its output does not tell \(running.count == 1 ? "that it" : "which of them") crashed", crashed: true))
         }
         if let listing = listingCrash, let signal = listing.signal {
-            failures.append(TestSummary.Failure(test: "?", message: "crashed: \(listing.program) died from signal \(signal) while SwiftPM listed the tests (--dump-tests-json), before any test ran" + (listing.trap.map { ": \($0)" } ?? "")))
+            failures.append(TestSummary.Failure(test: "?", message: "crashed: \(listing.program) died from signal \(signal) while SwiftPM listed the tests (--dump-tests-json), before any test ran" + (listing.trap.map { ": \($0)" } ?? ""), crashed: true))
         }
         if crash.crashed, failures.isEmpty {
-            failures.append(TestSummary.Failure(test: "?", message: "crashed: a test process exited with an unexpected signal"))
+            failures.append(TestSummary.Failure(test: "?", message: "crashed: a test process exited with an unexpected signal", crashed: true))
         }
         let messages = failureMessages(inLog: log)
         // Only Swift Testing's result file names a function outside a suite by its module alone (`Module/function()`);
@@ -1095,7 +1095,7 @@ enum SwiftPMResults {
             c.failure.map { fallback in
                 let outside = functionsOutsideSuites.contains("\(c.classname)/\(c.name)")
                 return TestSummary.Failure(test: c.identifier, message: messages.xctest[c.identifier] ?? messages.swiftTesting[c.name] ?? fallback,
-                                           target: outside ? c.module : c.target, targetInTest: outside ? true : nil)
+                                           target: outside ? c.module : c.target, targetInTest: outside ? true : nil, crashed: false)
             }
         }
         let skipped = all.filter(\.skipped).count

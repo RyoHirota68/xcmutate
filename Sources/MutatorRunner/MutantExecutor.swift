@@ -1005,7 +1005,7 @@ final class MutantExecutor: @unchecked Sendable {
         } else if single.status == "fail", !single.failed.isEmpty {
             // The run is in one unit (`stopsAtFirstFailure`): its target holds the failing test
             let failures = single.failed.map { TestSummary.Failure(test: $0, message: "failed with the mutant on; the run was stopped here",
-                                                                   target: setup.units[unit].target.blueprintName) }
+                                                                   target: setup.units[unit].target.blueprintName, crashed: false) }
             let summary = TestSummary(result: "Failed", totalTestCount: single.tests, passedTests: max(single.tests - single.failed.count, 0),
                                       failedTests: single.failed.count, skippedTests: 0, expectedFailures: 0, failures: failures)
             observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 1, timedOut: false, summary: summary,
@@ -1065,7 +1065,7 @@ final class MutantExecutor: @unchecked Sendable {
                                             activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: limit)
         case let .killed(unit, tests, failed, seconds):
             let name = setup.units[unit].target.blueprintName
-            let failures = failed.map { TestSummary.Failure(test: $0, message: "failed with the mutant on in \(name); the run was stopped here", target: name) }
+            let failures = failed.map { TestSummary.Failure(test: $0, message: "failed with the mutant on in \(name); the run was stopped here", target: name, crashed: false) }
             let summary = TestSummary(result: "Failed", totalTestCount: tests, passedTests: max(tests - failed.count, 0),
                                       failedTests: failed.count, skippedTests: 0, expectedFailures: 0, failures: failures)
             observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 1, timedOut: false, summary: summary,
@@ -2120,15 +2120,10 @@ final class MutantExecutor: @unchecked Sendable {
         return "no result after \(time) (the tests did not finish, or the test process ended)\(where_)"
     }
 
-    /// A failure that a runner wrote for a crash of the test process, for the words of the warnings: `swift test`'s
-    /// (`crashed: …`, `SwiftPMResults`), a result bundle's (`Crash: …`, `Test crashed with signal …`), or an entry for the host rather than a test
-    /// whose message speaks of a crash. Not `TestSummary.Failure.isCrash` alone: an assertion's message may hold the
-    /// word "crash" ("… - crash count") without anything having crashed.
-    static func isCrashOfTheProcess(_ failure: TestSummary.Failure) -> Bool {
-        let message = failure.message
-        return message.hasPrefix("crashed: ") || message.hasPrefix("Crash: ") || message.hasPrefix("Test crashed with signal")
-            || (!failure.namesATest && failure.isCrash)
-    }
+    /// A failure that a runner wrote for a crash of the test process, for the words of the warnings: the same
+    /// evidence as the verdicts (`TestSummary.Failure.isCrash`), never an assertion whose message holds the word
+    /// "crash" ("… - crash count") without anything having crashed (#640).
+    static func isCrashOfTheProcess(_ failure: TestSummary.Failure) -> Bool { failure.isCrash }
 
     /// A run without mutants that did not pass, in words for a warning: the tests that failed, or that the test
     /// process crashed, with the test that was running when that is known. A failure that names no test (`"?"`) is
@@ -2885,7 +2880,7 @@ final class MutantExecutor: @unchecked Sendable {
                     let summary = TestSummary(result: "Failed", totalTestCount: tests, passedTests: max(tests - failed.count - notRun, 0), failedTests: max(failed.count, 1),
                                               skippedTests: notRun, expectedFailures: 0,
                                               failures: failed.flatMap { name in
-                                                  (failedIn[name] ?? []).map { TestSummary.Failure(test: name, message: "failed with the mutant on in a shared process", target: $0) }
+                                                  (failedIn[name] ?? []).map { TestSummary.Failure(test: name, message: "failed with the mutant on in a shared process", target: $0, crashed: false) }
                                               })
                     var observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: 1, exitStatus: 65, timedOut: false, summary: summary,
                                                         activated: true, runnerErrorPattern: nil, durationSeconds: seconds, timeoutSeconds: inputs.timeout)

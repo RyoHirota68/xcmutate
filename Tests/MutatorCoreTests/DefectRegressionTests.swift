@@ -185,4 +185,167 @@ struct DefectRegressionTests {
         let result = process(source, options: GeneratorOptions(operators: ops))
         expectValidInstrumentation(result)
     }
+
+
+    // MARK: what counts as a crash (#640)
+
+    static func failures(_ failures: [TestSummary.Failure], total: Int) -> TestSummary {
+        let failed = Set(failures.map(\.test)).count
+        return TestSummary(result: "Failed", totalTestCount: total, passedTests: total - failed, failedTests: failed, skippedTests: 0,
+                           expectedFailures: 0, failures: failures)
+    }
+
+    static func judged(_ summary: TestSummary, activated: Bool = true) -> Judgement.Result {
+        Judgement.classify(exitStatus: 65, timedOut: false, summary: summary, activated: activated, timeout: 60, runnerErrorPattern: nil,
+                           baseline: BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0))
+    }
+
+    /// A test's message that speaks of a crash is an ordinary failure: with fewer tests than the baseline it is not
+    /// judged, with as many it is Killed. Only the runner's record of a crash waives the count, and never the
+    /// activation record.
+    @Test func wordsOfACrashInATestsMessageDoNotWaiveTheCountOfTests() throws {
+        for message in ["XCTAssertEqual failed - crash count", "XCTAssertEqual failed: (\"1\") is not equal to (\"2\") - exited with status 2",
+                        "Issue recorded: Test crashed with signal segv.", "failed - Crash: xctest",
+                        // A process that called `exit` did not crash: Xcode names the test, as for any other failure
+                        "The test runner exited with code 1 before finishing running tests.",
+                        "App (1234) encountered an error (The test runner exited with code 1 before finishing running tests.)"] {
+            let fewer = Self.judged(Self.failures([.init(test: "T/a()", message: message)], total: 2))
+            #expect(fewer.status == .runnerError, "\(message)")
+            #expect(fewer.detail?.contains("2 tests ran, the baseline ran 3") == true, "\(message)")
+            let same = Self.judged(Self.failures([.init(test: "T/a()", message: message)], total: 3))
+            #expect(same.status == .killed, "\(message)")
+            #expect(same.killedBy == ["T/a()"])
+        }
+        // What the runners write for a crash
+        for crash in [TestSummary.Failure(test: "T/a()", message: "Crash: xctest"),
+                      .init(test: "T/a()", message: "Test crashed with signal segv."),
+                      .init(test: "T/a()", message: "App (1234) encountered an error (Crash: App at f())"),
+                      .init(test: "T/a()", message: "crashed: the test process exited with an unexpected signal", crashed: true)] {
+            #expect(Self.judged(Self.failures([crash], total: 2)).status == .crash, "\(crash.message)")
+            #expect(Self.judged(Self.failures([crash], total: 2), activated: false).status == .runnerError, "\(crash.message)")
+        }
+        // `swift test` prints a test's message as it is: a message that begins like a runner's record is still the test's
+        let swiftPM = SwiftPMResults.summary(xctest: [.init(classname: "LogicKitTests.T", name: "testA", failure: "crashed: the count went down", skipped: false)],
+                                             crashedXCTests: [], testing: URL(fileURLWithPath: "/nonexistent/testing.xml"), log: "")
+        let failures = try #require(swiftPM?.failures)
+        #expect(failures.map(\.crashed) == [false])
+        #expect(swiftPM?.hasCrash == false)
+        #expect(Self.judged(Self.failures(failures, total: 2)).status == .runnerError)
+        // A host's message is read only from its beginning: what a test writes before a quote is never a host's name
+        #expect(!TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "failed - App (12) encountered an error (Crash: App)"))
+        #expect(!TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "XCTAssertTrue failed - App (12) encountered an error (Crash: App)"))
+        #expect(!TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "XCTAssertTrue failed: App (12) encountered an error, crash"))
+        #expect(!TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "Issue recorded: App (12) encountered an error (Crash: App)"))
+        #expect(!TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "App (12) encountered an error (no restart)"))
+        #expect(TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "My-App (12) encountered an error (Early unexpected exit)"))
+        #expect(TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "Shop - Dev (4321) encountered an error (Crash: Shop - Dev at f())"))
+
+        // Each word alone, in the host's form and in an entry for the host
+        for words in ["Crash: App", "Early unexpected exit", "Exception: signal 6"] {
+            #expect(TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "App (12) encountered an error (\(words))"), "\(words)")
+            #expect(TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: words), "\(words)")
+        }
+        // An entry for the host whose text speaks of the process
+        #expect(TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: "Early unexpected exit, operation never finished bootstrapping"))
+        #expect(!TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: "The test runner exited with code 1"))
+        #expect(!TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: "the host ended unexpectedly"))
+    }
+
+    /// A failure that `swift test` counted outside a suite's tests (in its `setUp()`) is not a crash, whatever its
+    /// message says.
+    @Test func aFailureOutsideTheTestsIsNotACrash() throws {
+        let log = "/src/T.swift:3: error: T : crashed: the setup found a crash count\n"
+        let summary = try #require(SwiftPMResults.summary(console: .complete([.init(classname: "LogicKitTests.T", name: "testA", failure: nil, skipped: false)], outside: ["T"]),
+                                                          testing: URL(fileURLWithPath: "/nonexistent/testing.xml"), log: log))
+        #expect(summary.failures.map(\.message) == ["outside its tests: crashed: the setup found a crash count"])
+        #expect(summary.failures.map(\.crashed) == [false])
+        #expect(!summary.hasCrash)
+    }
+
+    /// Two failures are equal only when each of what they say is: the test, the message, the target, whether the
+    /// target is in the test's name, and whether it is a crash. A summary without `crashed` equals one whose field
+    /// says what its text is read as.
+    @Test func failuresAreEqualOnlyWhenEachPartIs() {
+        typealias Failure = TestSummary.Failure
+        let base = Failure(test: "T/a()", message: "XCTAssertTrue failed", target: "Unit", targetInTest: nil, crashed: false)
+        #expect(base == Failure(test: "T/a()", message: "XCTAssertTrue failed", target: "Unit"))
+        #expect(base != Failure(test: "T/b()", message: "XCTAssertTrue failed", target: "Unit", crashed: false))
+        #expect(base != Failure(test: "T/a()", message: "XCTAssertEqual failed", target: "Unit", crashed: false))
+        #expect(base != Failure(test: "T/a()", message: "XCTAssertTrue failed", target: "Other", crashed: false))
+        #expect(base != Failure(test: "T/a()", message: "XCTAssertTrue failed", target: "Unit", targetInTest: true, crashed: false))
+        #expect(base != Failure(test: "T/a()", message: "XCTAssertTrue failed", target: "Unit", crashed: true))
+        #expect(Failure(test: "T/a()", message: "Crash: xctest", crashed: true) == Failure(test: "T/a()", message: "Crash: xctest"))
+        #expect(Failure(test: "T/a()", message: "Crash: xctest", crashed: false) != Failure(test: "T/a()", message: "Crash: xctest"))
+    }
+
+    /// With a crash and assertions in one run, only the test that crashed is named, with its target; an entry for the
+    /// host names no test.
+    @Test func aCrashBesideAssertionsNamesOnlyTheTestThatCrashed() {
+        let mixed = Self.failures([.init(test: "A/a()", message: "XCTAssertEqual failed - crash count", target: "UnitA"),
+                                   .init(test: "B/b()", message: "Crash: xctest", target: "UnitB"),
+                                   .init(test: "C/c()", message: "Issue recorded: Crash: xctest", target: "UnitB")], total: 2)
+        let result = Self.judged(mixed)
+        #expect(result.status == .crash)
+        #expect(result.killedBy == ["B/b()"])
+        #expect(result.detail == "B/b(): Crash: xctest")
+        let observation = MutantObservation(key: "k", id: 1, attempt: 1, exitStatus: 65, timedOut: false, summary: mixed, activated: true,
+                                            runnerErrorPattern: nil, durationSeconds: 1, timeoutSeconds: 60)
+        #expect(MutantExecutor.inTargets(result.killedBy, [observation]) == ["UnitB/B/b()"])
+        #expect(mixed.failures.filter(MutantExecutor.isCrashOfTheProcess).map(\.test) == ["B/b()"])
+        let hostOnly = Self.judged(Self.failures([.init(test: "App (12) encountered an error", message: "Test crashed with signal segv."),
+                                                  .init(test: "A/a()", message: "XCTAssertEqual failed - crash count")], total: 2))
+        #expect(hostOnly.status == .crash)
+        #expect(hostOnly.killedBy.isEmpty)
+    }
+
+    /// A result bundle of Xcode 27.2 for a package whose tests crash, call `exit(1)` and quote the words of a crash:
+    /// only the test whose process crashed is a crash, not the one whose process exited. Xcode 26.2 writes
+    /// `Test crashed with signal abrt.` (or `trap.`) for the crash, and the same text for the exit.
+    @Test func aResultBundleMarksOnlyTheRunnersRecordOfACrash() throws {
+        let json = #"""
+        {"result": "Failed", "totalTestCount": 7, "passedTests": 2, "failedTests": 5, "skippedTests": 0, "expectedFailures": 0, "testFailures": [
+          {"failureText": "Issue recorded: Crash: xctest", "targetName": "KTests", "testIdentifierString": "DSuite/recordQuote()"},
+          {"failureText": "Issue recorded: Test crashed with signal segv.", "targetName": "KTests", "testIdentifierString": "DSuite/recordSignal()"},
+          {"failureText": "XCTAssertEqual failed: (\"1\") is not equal to (\"2\") - crash count exited with signal 11", "targetName": "KTests", "testIdentifierString": "ATests/testAssertCrash()"},
+          {"failureText": "Crash: xctest", "targetName": "KTests", "testIdentifierString": "BTests/testCrash()"},
+          {"failureText": "failed - Crash: xctest", "targetName": "KTests", "testIdentifierString": "CTests/testFailQuote()"},
+          {"failureText": "The test runner exited with code 1 before finishing running tests. This may be due to your code calling 'exit', consider adding a symbolic breakpoint on 'exit' to debug.", "targetName": "KTests", "testIdentifierString": "ETests/testExit()"},
+          {"failureText": "failed - The test runner exited with code 1", "targetName": "KTests", "testIdentifierString": "CTests/testExitQuote()"},
+          {"failureText": "Test crashed with signal trap.", "targetName": "KTests", "testIdentifierString": "FTests/testIndex()"}]}
+        """#
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let summary = TestSummary.summary(resultBundle: object)
+        #expect(summary.failures.filter(\.isCrash).map(\.test) == ["BTests/testCrash()", "FTests/testIndex()"])
+        #expect(summary.failures.allSatisfy { $0.crashed != nil })
+        #expect(summary.detection.tests == ["BTests/testCrash()", "FTests/testIndex()"])
+    }
+
+    /// The field goes through the journal, and a summary of an earlier version without it gives the same verdict
+    /// and the same tests with their targets.
+    @Test func whatACrashIsStaysTheSameThroughTheJournal() throws {
+        let fresh = Self.failures([.init(test: "A/a()", message: "XCTAssertEqual failed - crash count", target: "UnitA", crashed: false),
+                                   .init(test: "B/b()", message: "Crash: xctest", target: "UnitB", crashed: true),
+                                   .init(test: "S/c()", message: "crashed: the count went down", target: "UnitS", crashed: false)], total: 2)
+        let observation = MutantObservation(key: "k", id: 1, attempt: 1, exitStatus: 65, timedOut: false, summary: fresh, activated: true,
+                                            runnerErrorPattern: nil, durationSeconds: 1, timeoutSeconds: 60)
+        let baseline = BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0)
+        let data = try JSONEncoder().encode(observation)
+        let resumed = try JSONDecoder().decode(MutantObservation.self, from: data)
+        #expect(resumed.summary?.failures.map(\.crashed) == [false, true, false])
+        #expect(Judgement.classify(resumed, baseline: baseline) == Judgement.classify(observation, baseline: baseline))
+        #expect(Judgement.classify(resumed, baseline: baseline).killedBy == ["B/b()"])
+        #expect(MutantExecutor.inTargets(["B/b()"], [resumed]) == ["UnitB/B/b()"])
+        // An earlier version wrote no field: its result bundle's texts are read the same way
+        var old = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var summary = try #require(old["summary"] as? [String: Any])
+        summary["failures"] = (summary["failures"] as? [[String: Any]] ?? []).prefix(2).map { f in var f = f; f["crashed"] = nil; return f }
+        old["summary"] = summary
+        let earlier = try JSONDecoder().decode(MutantObservation.self, from: try JSONSerialization.data(withJSONObject: old))
+        #expect(earlier.summary?.failures.map(\.crashed) == [nil, nil])
+        #expect(earlier.summary?.failures.map(\.isCrash) == [false, true])
+        let earlierResult = Judgement.classify(earlier, baseline: baseline)
+        #expect(earlierResult.status == .crash)
+        #expect(earlierResult.killedBy == ["B/b()"])
+        #expect(MutantExecutor.inTargets(earlierResult.killedBy, [earlier]) == ["UnitB/B/b()"])
+    }
 }
