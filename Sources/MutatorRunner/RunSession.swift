@@ -1212,7 +1212,7 @@ public final class RunSession {
     /// The lines of a build log that report an error (`xcodebuild: error:`, `error:`, `<file>: error: `), each once.
     static func buildErrorLines(inLog log: String) -> [String] {
         var errors: [String] = []
-        for line in log.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) })
+        for line in TerminalEscapes.removed(from: log).split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) })
         where line.hasPrefix("xcodebuild: error:") || line.hasPrefix("error:") || line.contains(": error: ") {
             if !errors.contains(line) { errors.append(line) }
         }
@@ -1250,7 +1250,7 @@ public final class RunSession {
     static func missingFileLine(inLog log: String) -> String? {
         let markers = ["No such file or directory", "could not find included file", "unable to open", "does not exist",
                        "doesn’t exist", "doesn't exist", "couldn’t be opened", "couldn't be opened", "cannot be found", "not found"]
-        return log.split(separator: "\n").first { line in line.contains("error") && markers.contains { line.contains($0) } }
+        return TerminalEscapes.removed(from: log).split(separator: "\n").first { line in line.contains("error") && markers.contains { line.contains($0) } }
             .map { String($0.trimmingCharacters(in: .whitespaces).prefix(300)) }
     }
 
