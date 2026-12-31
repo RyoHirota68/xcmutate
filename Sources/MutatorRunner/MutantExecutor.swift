@@ -318,6 +318,9 @@ final class MutantExecutor: @unchecked Sendable {
     var lastNotPassed: [Int: Mutant] = [:]
     /// How often `warnStateLeft` reported a failure (as a new warning or added to one).
     private var stateLeakEvents = 0
+    /// Runs without mutants that ended without a result (no failed test named, not a model's result that is taken as
+    /// it is): the destination, or here the machine, may not have been able to run them (`HostLoad`).
+    private(set) var runsWithoutResult = 0
     /// Per worker: the mutant whose run did not pass, when that was the last run on the destination (cleared by the
     /// next run that passes, with or without a mutant). (Internal for the tests of `warnStateLeft`.)
     var justNotPassed: [Int: Mutant] = [:]
@@ -2601,6 +2604,7 @@ final class MutantExecutor: @unchecked Sendable {
                     return true
                 }
                 ledgers[worker.index, default: .unknown].runDidNotPass()
+                if !controlFailure(failed: result.failed).showsAFailedTest { runsWithoutResult += 1 }
                 // A run without a result (no test is known to have failed) is not evidence of state left behind: the
                 // destination was not ready (a host that was stopped a moment ago is still going down). It is run
                 // again like any other; the warning is for a test that failed (`leakWarning`)

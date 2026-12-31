@@ -66,13 +66,18 @@ struct HostLoadTests {
 
     @Test func theRunWarningNeedsACrashHandlerAndACrashATimeoutOrARunWithoutAResult() throws {
         let handler = "/usr/lib/systemd/systemd-coredump"
-        #expect(HostLoad.crashHandlerWarning(handler: nil, crashes: 10, timeouts: 3, runsWithoutResult: true) == nil)
-        #expect(HostLoad.crashHandlerWarning(handler: handler, crashes: 0, timeouts: 0, runsWithoutResult: false) == nil)
-        let warning = try #require(HostLoad.crashHandlerWarning(handler: handler, crashes: 10, timeouts: 3, runsWithoutResult: true))
+        #expect(HostLoad.crashHandlerWarning(handler: nil, crashes: 10, timeouts: 3, runsWithoutResult: 3) == nil)
+        #expect(HostLoad.crashHandlerWarning(handler: handler, crashes: 0, timeouts: 0, runsWithoutResult: 0) == nil)
+        let warning = try #require(HostLoad.crashHandlerWarning(handler: handler, crashes: 10, timeouts: 3, runsWithoutResult: 3))
         #expect(warning.kind == "hostCrashHandler")
-        #expect(warning.message.hasPrefix("This run had 10 Crash, 3 Timeout and runs that ended without a result. The kernel hands every process that crashes to /usr/lib/systemd/systemd-coredump"))
-        #expect(warning.message.hasSuffix("The verdicts that the run gave stand: a Timeout is a detection like a Crash."))
-        #expect(HostLoad.crashHandlerWarning(handler: handler, crashes: 0, timeouts: 1, runsWithoutResult: false)?.message.hasPrefix("This run had 1 Timeout. ") == true)
+        #expect(warning.message.hasPrefix("This run had 10 Crash, 3 Timeout and 3 runs without mutants that ended without a result. The kernel hands every process that crashes to /usr/lib/systemd/systemd-coredump"))
+        // A Timeout may come from the load: it is not said to stand, and the way to run it again is given
+        #expect(warning.message.hasSuffix("run the Timeouts again with --only after turning the handler off."))
+        #expect(!warning.message.contains("stand"))
+        #expect(HostLoad.crashHandlerWarning(handler: handler, crashes: 0, timeouts: 1, runsWithoutResult: 0)?.message.hasPrefix("This run had 1 Timeout. ") == true)
+        let withoutTimeout = try #require(HostLoad.crashHandlerWarning(handler: handler, crashes: 0, timeouts: 0, runsWithoutResult: 1))
+        #expect(withoutTimeout.message.hasPrefix("This run had 1 run without mutants that ended without a result. "))
+        #expect(!withoutTimeout.message.contains("--only"))
     }
 
     @Test func theMessageOfADroppedMachineSaysItsState() {

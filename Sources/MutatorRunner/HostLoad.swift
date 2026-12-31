@@ -81,17 +81,22 @@ struct HostLoad: Equatable {
         "The kernel hands every process that crashes to \(program) (kernel.core_pattern), which runs outside any container, and the process does not end before that program has read it; when a mutant crashes many test processes at once (swift test --parallel), these programs can take the machine's memory and hold the run past its time limit. On a GitHub runner, `sudo sysctl -w kernel.core_pattern=core` turns it off (in a job container started with `--privileged`: `echo core > /proc/sys/kernel/core_pattern`), with the limit of core files at 0 (`ulimit -c 0`, or `--ulimit core=0` for a container) so that no core files are written (docs/ci.md, \"Crash handlers of the host\")."
     }
 
-    /// The warning `hostCrashHandler`: a run with `swift test` on Linux in which a mutant crashed, ran out of time or
-    /// a run ended without a result, on a machine whose kernel hands crashing processes to a program. Nil otherwise.
-    static func crashHandlerWarning(handler: String?, crashes: Int, timeouts: Int, runsWithoutResult: Bool) -> RunWarning? {
-        guard let handler, crashes + timeouts > 0 || runsWithoutResult else { return nil }
+    /// The warning `hostCrashHandler`: a run with `swift test` on Linux in which a mutant crashed or ran out of time,
+    /// or a run without mutants ended without a result, on a machine whose kernel hands crashing processes to a
+    /// program. Nil otherwise.
+    static func crashHandlerWarning(handler: String?, crashes: Int, timeouts: Int, runsWithoutResult: Int) -> RunWarning? {
+        guard let handler, crashes + timeouts + runsWithoutResult > 0 else { return nil }
         var what: [String] = []
         if crashes > 0 { what.append("\(crashes) Crash") }
         if timeouts > 0 { what.append("\(timeouts) Timeout") }
-        if runsWithoutResult { what.append("runs that ended without a result") }
-        let message = "This run had \(Judgement.list(what)). "
-            + crashHandlerSentence(handler)
-            + " A crashing process held by that program can make a Crash a Timeout, slow every later run, and, when the memory runs out, make runs without mutants end without a result until the machine is given up (workerDropped). The verdicts that the run gave stand: a Timeout is a detection like a Crash."
+        if runsWithoutResult > 0 { what.append("\(runsWithoutResult) \(runsWithoutResult == 1 ? "run" : "runs") without mutants that ended without a result") }
+        var message = "This run had \(Judgement.list(what)). " + crashHandlerSentence(handler)
+            + " A crashing process held by that program can make a Crash a Timeout and slow every later run, and when the memory runs out, runs without mutants end without a result until the machine is given up (workerDropped)."
+        if timeouts > 0 {
+            // With one worker a Timeout is not run again (with several it is, alone, at the end): on a machine that these
+            // programs overload, it may come from the machine as well as from the mutant
+            message += " A Timeout of this run may be a crash held past the limit, or a run that the load of these programs slowed down rather than the mutant: run the Timeouts again with --only after turning the handler off."
+        }
         return RunWarning(kind: "hostCrashHandler", message: message)
     }
 }

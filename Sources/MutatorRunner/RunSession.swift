@@ -751,7 +751,7 @@ public final class RunSession {
             if let warning = HostLoad.crashHandlerWarning(handler: HostLoad.crashHandler(),
                                                           crashes: statuses.filter { $0 == .crash }.count,
                                                           timeouts: statuses.filter { $0 == .timeout }.count,
-                                                          runsWithoutResult: warnings.contains { $0.kind == "possibleStateLeak" || $0.kind == "workerDropped" }) {
+                                                          runsWithoutResult: executor.runsWithoutResult) {
                 warnings.append(warning)
             }
         }

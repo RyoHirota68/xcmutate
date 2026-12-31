@@ -1628,6 +1628,9 @@ struct ControlRunTests {
                 #expect(project.log == ["m0", "c:T/B", "c:T/B", "m0", "c:T/B", "c", "m1"])
                 let evidence = named || !xcodebuild
                 #expect(leakWarnings(executor) == [evidence ? "stateLeak m0" : "possibleStateLeak m0"], "named \(named), xcodebuild \(xcodebuild)")
+                // Only a run without mutants before a mutant (`ensureClean`) that showed no failed test counts as a run
+                // without a result (for the warning hostCrashHandler): the one after mutant 0's second run
+                #expect(executor.runsWithoutResult == (evidence ? 0 : 1), "named \(named), xcodebuild \(xcodebuild)")
                 if evidence {
                     #expect(executor.warnings.first { $0.kind == "stateLeak" }?.message.contains("The tests failed once more without mutants after a run of this mutant") == true)
                 }
