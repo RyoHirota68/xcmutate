@@ -135,77 +135,83 @@ enum SwiftPMResults {
     /// failure's message (macOS writes the file up to it; on Linux SwiftPM merges the file of each target, and the one
     /// that was cut keeps its header and the cases before the cut, closed): such a file is incomplete.
     static func readSwiftTesting(_ data: Data) -> SwiftTestingFile {
-        final class Reader: NSObject, XMLParserDelegate {
-            var file = SwiftTestingFile()
-            var all: [Case] = []
-            var uncertainIndices: Set<Int> = []
-            var suiteStart: Int?
-            var suiteCount: (tests: Int, skipped: Int)?
-            var countsKnown = true
-            /// A `<testcase>` was started and not ended.
-            var caseOpen = false
-            /// `<testsuites>` was started and not ended.
-            var rootOpen = false
-            var tests = 0, skipped = 0, issues = 0
-            func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
-                switch element {
-                case "testsuites": rootOpen = true
-                case "testsuite":
-                    file.suites += 1
-                    suiteStart = all.count
-                    if let t = attributes["tests"].flatMap(Int.init), let s = attributes["skipped"].flatMap(Int.init), let f = attributes["failures"].flatMap(Int.init) {
-                        tests += t + s; skipped += s; issues += f; suiteCount = (t, s)
-                    } else {
-                        countsKnown = false; suiteCount = nil
-                    }
-                case "testcase":
-                    caseOpen = true
-                    all.append(Case(classname: attributes["classname"] ?? "", name: attributes["name"] ?? "?", failure: nil, skipped: false,
-                                                 seconds: attributes["time"].flatMap(Double.init)))
-                case "failure", "error": if !all.isEmpty { all[all.count - 1].failure = attributes["message"] ?? element }
-                case "skipped": if !all.isEmpty { all[all.count - 1].skipped = true }
-                default: break
-                }
-            }
-            func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
-                if element == "testcase" { caseOpen = false }
-                if element == "testsuites" { rootOpen = false }
-                if element == "testsuite" { endSuite() }
-            }
-            /// A `<testsuite>` that ends: its count against its cases.
-            func endSuite() {
-                guard let start = suiteStart else { return }
-                // Fewer cases than it counts: cut (more is not something a cut does, and stays as it reads). Its `tests`
-                // leaves the skipped tests out (measured with Xcode 26.2 to 27.2 and Swift 6.3 and 6.4 on Linux); fewer
-                // than `tests` alone is incomplete whichever way a toolchain counts
-                if let count = suiteCount, all.count - start < count.tests + count.skipped {
-                    if all.count - start < count.tests { file.incomplete = true } else { file.belowCounts = true }
-                    if all.count > start, all[all.count - 1].failure == nil { uncertainIndices.insert(all.count - 1) }
-                }
-                suiteStart = nil
-            }
-        }
-        let reader = Reader()
+        let reader = SwiftTestingReader()
         let parser = XMLParser(data: data)
         parser.delegate = reader
-        // A parse that stopped: an error (macOS), or the end of the data with an element still open (Linux's XMLParser
-        // ends a cut file without an error, and gives the `<failure` that the cut ended with its message so far)
-        let parsed = parser.parse() && !reader.rootOpen && reader.suiteStart == nil && !reader.caseOpen
-        if !parsed {
-            reader.file.incomplete = true
-            // The case that was being read when the parse stopped (inside its failure's message, before `<failure` was read)
-            if reader.caseOpen, reader.all[reader.all.count - 1].failure == nil { reader.uncertainIndices.insert(reader.all.count - 1) }
+        return reader.finish(parsed: parser.parse())
+    }
+
+    /// Reads a Swift Testing result file from the events of an `XMLParser` ([readSwiftTesting(_:)]). Linux's
+    /// XMLParser gives a cut file different events from macOS's: tests give those events to it on any platform.
+    final class SwiftTestingReader: NSObject, XMLParserDelegate {
+        var file = SwiftTestingFile()
+        var all: [Case] = []
+        var uncertainIndices: Set<Int> = []
+        var suiteStart: Int?
+        var suiteCount: (tests: Int, skipped: Int)?
+        var countsKnown = true
+        /// A `<testcase>` was started and not ended.
+        var caseOpen = false
+        /// `<testsuites>` was started and not ended.
+        var rootOpen = false
+        var tests = 0, skipped = 0, issues = 0
+        func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
+            switch element {
+            case "testsuites": rootOpen = true
+            case "testsuite":
+                file.suites += 1
+                suiteStart = all.count
+                if let t = attributes["tests"].flatMap(Int.init), let s = attributes["skipped"].flatMap(Int.init), let f = attributes["failures"].flatMap(Int.init) {
+                    tests += t + s; skipped += s; issues += f; suiteCount = (t, s)
+                } else {
+                    countsKnown = false; suiteCount = nil
+                }
+            case "testcase":
+                caseOpen = true
+                all.append(Case(classname: attributes["classname"] ?? "", name: attributes["name"] ?? "?", failure: nil, skipped: false,
+                                             seconds: attributes["time"].flatMap(Double.init)))
+            case "failure", "error": if !all.isEmpty { all[all.count - 1].failure = attributes["message"] ?? element }
+            case "skipped": if !all.isEmpty { all[all.count - 1].skipped = true }
+            default: break
+            }
         }
-        // (A `<testsuite>` that the parse left open needs no count against its cases: the file is incomplete, and the
-        // cases that it closed are whole)
-        var file = reader.file
-        for (index, c) in reader.all.enumerated() {
-            if reader.uncertainIndices.contains(index) { file.uncertain.append(c) } else { file.cases.append(c) }
+        func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
+            if element == "testcase" { caseOpen = false }
+            if element == "testsuites" { rootOpen = false }
+            if element == "testsuite" { endSuite() }
         }
-        if reader.countsKnown {
-            file.tests = reader.tests; file.skipped = reader.skipped; file.issues = reader.issues
+        /// A `<testsuite>` that ends: its count against its cases.
+        func endSuite() {
+            guard let start = suiteStart else { return }
+            // Fewer cases than it counts: cut (more is not something a cut does, and stays as it reads). Its `tests`
+            // leaves the skipped tests out (measured with Xcode 26.2 to 27.2 and Swift 6.3 and 6.4 on Linux); fewer
+            // than `tests` alone is incomplete whichever way a toolchain counts
+            if let count = suiteCount, all.count - start < count.tests + count.skipped {
+                if all.count - start < count.tests { file.incomplete = true } else { file.belowCounts = true }
+                if all.count > start, all[all.count - 1].failure == nil { uncertainIndices.insert(all.count - 1) }
+            }
+            suiteStart = nil
         }
-        return file
+        /// The file as read, given whether the parser reported success. A parse that stopped: an error (macOS), or
+        /// the end of the data with an element still open (Linux's XMLParser ends a cut file without an error, and
+        /// gives the `<failure` that the cut ended with its message so far)
+        func finish(parsed parserSucceeded: Bool) -> SwiftTestingFile {
+            if !(parserSucceeded && !rootOpen && suiteStart == nil && !caseOpen) {
+                file.incomplete = true
+                // The case that was being read when the parse stopped (inside its failure's message, before `<failure` was read)
+                if caseOpen, all[all.count - 1].failure == nil { uncertainIndices.insert(all.count - 1) }
+            }
+            // (A `<testsuite>` that the parse left open needs no count against its cases: the file is incomplete,
+            // and the cases that it closed are whole)
+            var result = file
+            for (index, c) in all.enumerated() {
+                if uncertainIndices.contains(index) { result.uncertain.append(c) } else { result.cases.append(c) }
+            }
+            if countsKnown {
+                result.tests = tests; result.skipped = skipped; result.issues = issues
+            }
+            return result
+        }
     }
 
     /// The Swift Testing results of a run, from its result file and its log (#621).

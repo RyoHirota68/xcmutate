@@ -525,4 +525,68 @@ struct SwiftTestingIncompleteFileTests {
         let summary = try #require(SwiftPMResults.summary(xctest: [], crashedXCTests: [], testing: try Self.file(Self.macFile), log: log, knownTests: [:]))
         #expect(summary.hasCrash)
     }
+
+    // Linux's XMLParser (swift-corelibs-foundation) ends a cut file without an error: it reports success with the
+    // elements that the cut left open never ended, and gives the `<failure` that the cut ended with its message so
+    // far. macOS's XMLParser stops with an error, so these events are given to the reader as Linux gives them.
+
+    private enum Event { case start(String, [String: String] = [:]), end(String) }
+
+    private static func readLinux(_ events: [Event]) -> SwiftPMResults.SwiftTestingFile {
+        let reader = SwiftPMResults.SwiftTestingReader()
+        let parser = XMLParser(data: Data())
+        for event in events {
+            switch event {
+            case let .start(element, attributes):
+                reader.parser(parser, didStartElement: element, namespaceURI: nil, qualifiedName: nil, attributes: attributes)
+            case let .end(element):
+                reader.parser(parser, didEndElement: element, namespaceURI: nil, qualifiedName: nil)
+            }
+        }
+        return reader.finish(parsed: true)
+    }
+
+    private static let suite: [String: String] = ["tests": "1", "skipped": "0", "failures": "0"]
+    private static let passed = SwiftPMResults.Case(classname: "M", name: "a()", failure: nil, skipped: false, seconds: nil)
+
+    @Test func aLinuxFileWithEveryElementEndedIsComplete() {
+        let read = Self.readLinux([.start("testsuites"), .start("testsuite", Self.suite), .start("testcase", ["classname": "M", "name": "a()"]),
+                                   .end("testcase"), .end("testsuite"), .end("testsuites")])
+        #expect(!read.incomplete)
+        #expect(read.cases == [Self.passed])
+        #expect(read.uncertain.isEmpty)
+    }
+
+    @Test func aLinuxFileCutAfterItsLastSuiteIsIncomplete() {
+        // Only `<testsuites>` is open: its suite holds what it counts
+        let read = Self.readLinux([.start("testsuites"), .start("testsuite", Self.suite), .start("testcase", ["classname": "M", "name": "a()"]),
+                                   .end("testcase"), .end("testsuite")])
+        #expect(read.incomplete)
+        #expect(read.cases == [Self.passed])
+        #expect(read.uncertain.isEmpty)
+    }
+
+    @Test func aLinuxFileCutInsideASuiteIsIncomplete() {
+        // Only the `<testsuite>` is open (a file without `<testsuites>`): its ended case is whole
+        let read = Self.readLinux([.start("testsuite", Self.suite), .start("testcase", ["classname": "M", "name": "a()"]), .end("testcase")])
+        #expect(read.incomplete)
+        #expect(read.cases == [Self.passed])
+        #expect(read.uncertain.isEmpty)
+    }
+
+    @Test func aLinuxFileCutInsideACaseHoldsItAsUncertain() {
+        // Only the `<testcase>` is open, without its `<failure`: the test is known, its result is not
+        let read = Self.readLinux([.start("testcase", ["classname": "M", "name": "a()"])])
+        #expect(read.incomplete)
+        #expect(read.cases.isEmpty)
+        #expect(read.uncertain == [Self.passed])
+    }
+
+    @Test func aLinuxFileCutInAFailureMessageHoldsTheCaseAsFailed() {
+        let read = Self.readLinux([.start("testsuites"), .start("testsuite", Self.suite), .start("testcase", ["classname": "M", "name": "a()"]),
+                                   .start("failure", ["message": "out: a"])])
+        #expect(read.incomplete)
+        #expect(read.cases.map(\.failure) == ["out: a"])
+        #expect(read.uncertain.isEmpty)
+    }
 }
