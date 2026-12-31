@@ -22,7 +22,8 @@ import MutatorCore
 /// - `rechecking` / `confirmingAgainstAll`: mutants whose next run is against the whole selection (a recheck of a
 ///   survivor, `--confirm-kills full`). Kept after the run, since the result's detail depends on them.
 /// - `taken`: work that a worker has taken and not finished; while it is above zero, another worker may still hand
-///   mutants back, so an idle worker waits.
+///   mutants back, so an idle worker waits. `taking`: per worker, what it took and has not finished (the runs alone
+///   that the estimate of the time left counts as running, `heldAlone`).
 /// - `dropped`, `lastRunnerError`: workers given up, and per worker the mutant whose last result was a RunnerError
 ///   (handed to another worker when that worker is dropped).
 struct Schedule {
@@ -39,6 +40,8 @@ struct Schedule {
     private(set) var rechecking: Set<Int> = []
     private(set) var confirmingAgainstAll: Set<Int> = []
     private(set) var taken = 0
+    /// Per worker: what it took with `next` and has not finished.
+    private(set) var taking: [Int: Assignment] = [:]
     private(set) var dropped: Set<Int> = []
     /// Mutants run alone because shared processes were paused.
     private(set) var pausedCount = 0
@@ -99,8 +102,15 @@ struct Schedule {
         var directUsable: Bool
     }
 
-    /// The next work, counted in `taken` until `finish()`; nil when nothing is queued now.
-    mutating func next(_ conditions: Conditions) -> Assignment? {
+    /// The next work, counted in `taken` until `finish()`, and kept as what `worker` runs until `finish(worker:)`; nil
+    /// when nothing is queued now.
+    mutating func next(_ conditions: Conditions, worker: Int? = nil) -> Assignment? {
+        let assignment = pick(conditions)
+        if let worker, let assignment { taking[worker] = assignment }
+        return assignment
+    }
+
+    private mutating func pick(_ conditions: Conditions) -> Assignment? {
         if conditions.sharingUsable, !shared.isEmpty {
             if !confirm.isEmpty {
                 taken += 1
@@ -147,10 +157,11 @@ struct Schedule {
     /// destination): idle workers wait for it as for taken work.
     mutating func hold() { taken += 1 }
 
-    /// The end of what `next` or `hold` gave.
-    mutating func finish() {
+    /// The end of what `next` or `hold` gave (`worker`: the one that `next` gave it to).
+    mutating func finish(worker: Int? = nil) {
         precondition(taken > 0, "finish() without work taken")
         taken -= 1
+        if let worker { taking[worker] = nil }
     }
 
     /// A worker with nothing to take waits while another may still hand mutants back.
@@ -318,6 +329,16 @@ struct Schedule {
         let rechecksAlone = alone.filter { rechecking.contains($0.mutant.id) }.count
         // In the serial runs the provisional results are in `alone`
         return (recheck.count + rechecksAlone, confirm.count, alone.count - rechecksAlone + (serial ? 0 : provisional.count))
+    }
+
+    /// The mutants that workers took for a run alone under `xcodebuild` and have not finished, by worker.
+    var heldAlone: [Mutant] {
+        taking.keys.sorted().compactMap { worker in
+            switch taking[worker] {
+            case let .alone(mutant, _)?, let .paused(mutant, _)?, let .recheck(mutant, false)?: return mutant
+            default: return nil
+            }
+        }
     }
 
     /// The mutants that `waiting.recheck` counts.

@@ -111,6 +111,31 @@ struct SharedPathDecisionTests {
         #expect(MutantExecutor.takenAlone(nil) == nil)
     }
 
+    /// A run alone that paused units left to every test is marked unnarrowed when a worker takes it; one whose reach is
+    /// even or as planned, or that paused units did not leave, is not; nor is anything but a run alone (#616).
+    @Test func aTakeMarksUnnarrowedWhatPausedUnitsLeftToEveryTest() {
+        let reach: [Int: MutantExecutor.PausedRunReach] = [1: .all, 2: .all, 3: .even, 4: .asPlanned, 6: .all]
+        let pausedReach: (Mutant) -> MutantExecutor.PausedRunReach? = { reach[$0.id] }
+        #expect(MutantExecutor.unnarrowedOnTake(.alone(m(1), note: nil), pausedReach: pausedReach) == 1)
+        #expect(MutantExecutor.unnarrowedOnTake(.paused(m(2), sentBackBeforePause: false), pausedReach: pausedReach) == 2)
+        #expect(MutantExecutor.unnarrowedOnTake(.alone(m(3), note: nil), pausedReach: pausedReach) == nil)
+        #expect(MutantExecutor.unnarrowedOnTake(.alone(m(4), note: nil), pausedReach: pausedReach) == nil)
+        #expect(MutantExecutor.unnarrowedOnTake(.alone(m(5), note: nil), pausedReach: pausedReach) == nil)
+        #expect(MutantExecutor.unnarrowedOnTake(.shared([m(6)]), pausedReach: pausedReach) == nil)
+        #expect(MutantExecutor.unnarrowedOnTake(nil, pausedReach: pausedReach) == nil)
+    }
+
+    /// For the estimate of the time left, a mutant waiting for a run alone runs against the whole selection when its
+    /// tests are not narrowed, or when paused units left it to every test, before a worker takes it (#616).
+    @Test func theEstimateCountsWhatPausedUnitsLeftToEveryTestAsAWholeSelectionRun() {
+        #expect(MutantExecutor.runsAgainstWhole(narrowed: false, pausedReach: nil))
+        #expect(MutantExecutor.runsAgainstWhole(narrowed: false, pausedReach: .asPlanned))
+        #expect(MutantExecutor.runsAgainstWhole(narrowed: true, pausedReach: .all))
+        #expect(!MutantExecutor.runsAgainstWhole(narrowed: true, pausedReach: nil))
+        #expect(!MutantExecutor.runsAgainstWhole(narrowed: true, pausedReach: .even))
+        #expect(!MutantExecutor.runsAgainstWhole(narrowed: true, pausedReach: .asPlanned))
+    }
+
     /// A run alone during a pause counts once for the units it was taken for: Killed as a gain, Crash or Timeout as a
     /// loss, other results not at all; a run that was not taken during a pause does not count.
     @Test func aRunAloneDuringAPauseCountsOnceForTheUnitsItWasTakenFor() throws {
