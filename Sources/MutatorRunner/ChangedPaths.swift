@@ -42,8 +42,8 @@ public enum ChangedPaths {
     }
 
     /// The paths among `paths` (absolute) that are inside the repository whose top level is `top`, from the top level:
-    /// files and directories of the tool (the impact map, the work directory, the reports, the config file), which do
-    /// not change what the tests see and must not count as changes outside the root.
+    /// files and directories of the tool (the impact map, the work directory, the reports), which do not change what
+    /// the tests see and must not count as changes outside the root.
     public static func excluded(_ paths: [String], top: String) -> [String] {
         RunSession.pathsInside(top: URL(fileURLWithPath: top), paths)
     }

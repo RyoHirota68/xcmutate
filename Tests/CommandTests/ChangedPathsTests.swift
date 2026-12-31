@@ -30,6 +30,8 @@ import Testing
             top = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-tests-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: top, withIntermediateDirectories: true)
             try git("init", "-q")
+            // Untracked files as this repository alone decides: a global ignore file of the machine does not apply
+            try git("config", "core.excludesFile", "/dev/null")
             try write("let cart = 1\n", "Packages/Shop/Sources/Shop/Cart.swift")
             try write("let price = 1\n", "Packages/Shop/Sources/Shop/Price.swift")
             try write("let tab = 1\n", "Packages/Shop/" + Self.tabbed)
@@ -156,6 +158,14 @@ import Testing
         let command = try TestScopeCommand.parse(["--root", repository.package.path, "--since", repository.base, "--impact-map", "impact.json"])
         let plan = try command.scope(cwd: URL(fileURLWithPath: repository.top.path, isDirectory: true)).output.plan
         #expect(plan.basis == .map, "\(plan.fallbackReasons)")
+
+        // A config file outside the root counts: it can change the build and the tests
+        try repository.write("buildArg: []\n", "xcmutate.yml")
+        let withConfig = ChangedPaths.forImpact(since: repository.base, root: repository.package.path, ignoring: own, interruptedBy: nil)
+        #expect(withConfig.problem?.contains("(xcmutate.yml)") == true, "\(withConfig)")
+        let configured = try TestScopeCommand.parse(["--root", repository.package.path, "--since", repository.base, "--impact-map", "impact.json",
+                                                     "--config", repository.top.appendingPathComponent("xcmutate.yml").path])
+        #expect(try configured.scope(cwd: URL(fileURLWithPath: repository.top.path, isDirectory: true)).output.plan.basis == .fallback)
     }
 
     @Test func theRunnerListsEveryChangeAtTheTopLevel() throws {

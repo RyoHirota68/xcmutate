@@ -107,11 +107,11 @@ struct TestScopeCommand: ParsableCommand {
             return ChangedPaths.decode(outputs)
         }
         // And those outside the root over the same range (from the top level), which make the plan fall back
-        // The impact map and the config file, which may lie there without being ignored by git, do not count
+        // The impact map, which may lie there without being ignored by git, does not count (the config file does:
+        // it can change the build and the tests)
         var changedOutside: [String] = []
         let gitTop = try? GitDiff.git(["rev-parse", "--show-toplevel"], cwd: top).trimmingCharacters(in: .whitespacesAndNewlines)
-        let own = [impactMap.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL.path },
-                   (try? configFile(given: config, root: rootURL, cwd: nil))?.path].compactMap { $0 }
+        let own = [impactMap.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL.path }].compactMap { $0 }
         let excluding = gitTop.map { ChangedPaths.excluded(own, top: $0) } ?? []
         func noteOutside(since commit: String) throws {
             let outputs = try [ChangedPaths.outsideTrackedArguments(from: commit, to: nil, excluding: excluding),
