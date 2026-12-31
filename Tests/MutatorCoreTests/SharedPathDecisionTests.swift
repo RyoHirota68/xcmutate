@@ -68,6 +68,14 @@ struct SharedPathDecisionTests {
         #expect(how(note: "n") == "alone: n")
     }
 
+    /// A note about a provisional result names the workers only when several ran side by side: with one worker a
+    /// Timeout is run again at the end too (#656), and "while 1 workers were running" would say nothing true.
+    @Test func theNoteOfAProvisionalResultNamesSeveralWorkersOnly() {
+        #expect(MutantExecutor.whileWorkers(1) == "")
+        #expect(MutantExecutor.whileWorkers(2) == " while 2 workers were running")
+        #expect(MutantExecutor.whileWorkers(3) == " while 3 workers were running")
+    }
+
     private func executor(workers: Int, confirmation: KillConfirmation, in directory: URL, shared: SharedProcess.Setup? = nil,
                           recorder: ProgressRecorder = .process) throws -> MutantExecutor {
         let xcode = XcodeOptions(container: [], scheme: "S", destination: "platform=macOS", testPlan: nil, extraBuildArguments: [],
