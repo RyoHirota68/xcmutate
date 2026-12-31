@@ -557,6 +557,12 @@ struct SwiftTestingIncompleteFileTests {
         #expect(read.uncertain.isEmpty)
     }
 
+    @Test func aLinuxFileWhoseRootIsASuiteIsCompleteWhenItEnds() {
+        let read = Self.readLinux([.start("testsuite", Self.suite), .start("testcase", ["classname": "M", "name": "a()"]), .end("testcase"), .end("testsuite")])
+        #expect(!read.incomplete)
+        #expect(read.cases == [Self.passed])
+    }
+
     @Test func aLinuxFileCutAfterItsLastSuiteIsIncomplete() {
         // Only `<testsuites>` is open: its suite holds what it counts
         let read = Self.readLinux([.start("testsuites"), .start("testsuite", Self.suite), .start("testcase", ["classname": "M", "name": "a()"]),
