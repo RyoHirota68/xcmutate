@@ -48,6 +48,12 @@ import Testing
             try make(own, files: ["src/a.swift"])
             WorkDirectoryInfo.write(to: own, root: root, interruptedBy: nil)
             #expect(WorkDirectoryGuard.refusal(directory: own, root: root, copyRoot: nil, home: home) == nil)
+            // Finder's .DS_Store and the tool's own lock file (taken before the check under it) do not count
+            for files in [[".DS_Store"], [WorkDirectoryLock.fileName], [".DS_Store", WorkDirectoryLock.fileName]] {
+                let almostEmpty = base.appendingPathComponent("almost-empty-\(files.count)-\(files[0])")
+                try make(almostEmpty, files: files)
+                #expect(WorkDirectoryGuard.refusal(directory: almostEmpty, root: root, copyRoot: nil, home: home) == nil, "\(files)")
+            }
         }
     }
 

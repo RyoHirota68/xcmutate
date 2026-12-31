@@ -391,6 +391,39 @@ import Testing
         }
     }
 
+    /// A caller of the library that hands its lock to the session and leaves `releasesHeldLock` at its default gets
+    /// it released when `run()` returns, while the session and the lock are still referenced; contradictory fields
+    /// stop such a run before it makes anything, and release the lock too.
+    @Test func aHeldLockIsReleasedByDefault() throws {
+        try withRepository { _, config in
+            var empty = config
+            empty.changedLines = [:]
+            let lock = try WorkDirectoryLock.acquire(config.workDirectory, purpose: "test")
+            let session = RunSession(config: empty)
+            #expect(session.releasesHeldLock)
+            session.heldLock = lock
+            _ = try session.run()
+            let again = try WorkDirectoryLock.acquire(config.workDirectory, purpose: "test")
+            again.release()
+            withExtendedLifetime((session, lock)) {}
+
+            var contradictory = empty
+            contradictory.sharedProcess = true
+            contradictory.sharedProcessAuto = true
+            let held = try WorkDirectoryLock.acquire(config.workDirectory, purpose: "test")
+            let refused = RunSession(config: contradictory)
+            refused.heldLock = held
+            #expect { _ = try refused.run() } throws: { error in
+                guard case RunError.stage("configuration", _, _) = error else { return false }
+                return true
+            }
+            #expect(!FileManager.default.fileExists(atPath: refused.sourceDirectory.path))
+            let free = try WorkDirectoryLock.acquire(config.workDirectory, purpose: "test")
+            free.release()
+            withExtendedLifetime((refused, held)) {}
+        }
+    }
+
     /// `lockWorkDirectory` refuses a given directory that is not the tool's before it makes anything there, and one
     /// that another process holds.
     @Test func lockingAWorkDirectoryChecksItBeforeMakingAnything() throws {
