@@ -642,11 +642,11 @@ extension RunSession {
             if baselineSummary == nil, let text = (try? Data(contentsOf: baselineLog)).map({ String(decoding: $0, as: UTF8.self) }),
                let line = text.split(separator: "\n").last(where: { line in Xcode.noEvidenceNotes.contains { line.hasPrefix($0) } }) {
                 let reason = line.dropFirst("xcmutate: ".count).replacingOccurrences(of: "; no verdict without them", with: "").replacingOccurrences(of: "; no verdict without it", with: "")
-                // Swift Testing's result file cut at a NUL in a failure's message (#621): tests failed, and the console names them
-                if line.hasPrefix(Xcode.swiftTestingIncompleteNote) {
-                    let failed = SwiftPMResults.swiftTestingRecords(inLog: text).failed.map(\.name)
-                    let named = failed.isEmpty ? "" : ": " + failed.prefix(5).joined(separator: ", ") + (failed.count > 5 ? " and \(failed.count - 5) more" : "")
-                    throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status))\(named) (\(reason))" + filterNote, log: baselineLog.path)
+                // Swift Testing's result file cut at a NUL in a failure's message (#621): tests failed, when the console names them
+                let failed = line.hasPrefix(Xcode.swiftTestingIncompleteNote) ? SwiftPMResults.swiftTestingRecords(inLog: text).failed.map(\.name) : []
+                if !failed.isEmpty {
+                    let named = failed.prefix(5).joined(separator: ", ") + (failed.count > 5 ? " and \(failed.count - 5) more" : "")
+                    throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)): \(named) (\(reason))" + filterNote, log: baselineLog.path)
                 }
                 throw RunError.stage("baseline", "the run without mutants gives no result: " + reason, log: baselineLog.path)
             }
