@@ -716,6 +716,44 @@ struct ConfigJournalAndReportTests {
         #expect(fresh.load() && fresh.loadOutcome == .complete && Set(fresh.settled.keys) == ["k4"])
     }
 
+    /// No file and an empty file are both no journal, told apart from a complete one; a second reading of the same
+    /// journal starts from nothing; and starting anew while records are open writes to the new file.
+    @Test func aJournalIsReadAnewAndStartedAnew() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("journal/observations.jsonl")
+        let journal = Journal(url: url)
+        #expect(!journal.load() && journal.loadOutcome == .missing)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: url)
+        #expect(!journal.load() && journal.loadOutcome == .missing)
+
+        // Started anew with its handle open: the new header and record are what the file holds
+        try journal.start(fingerprint: "abc")
+        try journal.record(Self.settled(Self.observation("k1", id: 1)))
+        try journal.recordFinished()
+        try journal.start(fingerprint: "def")
+        try journal.record(Self.settled(Self.observation("k2", id: 2)))
+        journal.close()
+        let reader = Journal(url: url)
+        #expect(reader.load() && reader.loadOutcome == .complete)
+        #expect(reader.header?.fingerprint == "def" && Set(reader.settled.keys) == ["k2"] && !reader.finished)
+
+        // The first reading saw a finished journal with k1; the second, of the file as it is now, sees nothing of it
+        let other = dir.appendingPathComponent("other.jsonl")
+        let first = Journal(url: other)
+        try first.start(fingerprint: "abc")
+        try first.record(Self.settled(Self.observation("k1", id: 1)))
+        try first.recordFinished()
+        first.close()
+        let reread = Journal(url: other)
+        #expect(reread.load() && reread.finished && Set(reread.settled.keys) == ["k1"])
+        try FileManager.default.removeItem(at: other)
+        try FileManager.default.copyItem(at: url, to: other)
+        #expect(reread.load())
+        #expect(reread.header?.fingerprint == "def" && Set(reread.settled.keys) == ["k2"] && !reread.finished)
+    }
+
     /// A repair that fails leaves the half line, and no record is written after it.
     @Test func aFailedRepairOfTheLastLineWritesNothing() throws {
         let dir = try temporaryDirectory()
