@@ -131,6 +131,10 @@ struct SwiftPMRunnerTests {
         #expect(lines.last == "error: fatalError [#SendableClosureCaptures]")
         #expect(RunSession.missingFileLine(inLog: "\u{1B}[1;31merror: \u{1B}[0mno such module [#\(link)]: No such file or directory")
                 == "error: no such module [#SendableClosureCaptures]: No such file or directory")
+        // Indented error lines are shown without their indentation; a line that names no error is no missing file
+        #expect(RunSession.buildErrorLines(inLog: "    error: unable to resolve\n\tnote: x") == ["error: unable to resolve"])
+        #expect(RunSession.missingFileLine(inLog: "warning: Local.xcconfig not found\nerror: Local.xcconfig: No such file or directory")
+                == "error: Local.xcconfig: No such file or directory")
         // A log without escapes is returned as it is
         #expect(TerminalEscapes.removed(from: "a [#B] \\ ] c") == "a [#B] \\ ] c")
     }
