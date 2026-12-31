@@ -66,6 +66,10 @@ public struct MutantResult: Codable, Sendable {
     /// named the target of each of them (#519); a test that failed in two targets is listed with each. `killedBy`
     /// names a test without its target; absent otherwise.
     public var killedByInTarget: [String]?
+    /// Killed only: true when `killedBy` does not name every test that failed in the run that decided the verdict
+    /// (`--runner swiftpm`: Swift Testing's result file was incomplete, and the log did not name each failed test that
+    /// it lost, #633). Which tests detected the mutant is then not known beyond those named. Absent otherwise.
+    public var killedByIncomplete: Bool?
     public var durationSeconds: Double?
     public var attempts: Int
     /// Supplementary information (the cause of a RunnerError, the diagnostic of a CompileError, etc.).

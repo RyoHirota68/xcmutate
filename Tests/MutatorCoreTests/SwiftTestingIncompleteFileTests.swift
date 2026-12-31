@@ -208,23 +208,88 @@ struct SwiftTestingIncompleteFileTests {
         return why
     }
 
-    @Test func aFailedTestThatCannotBeNamedGivesNoEvidence() throws {
-        // Without the tests of a run without mutants, aFails() is not in the file and matches nothing
-        #expect(try Self.reason(Self.macFile, Self.macLog, known: [:])?.contains("aFails() is not in it and matches no test by its name") == true)
-        #expect(try Self.summary(Self.macFile, Self.macLog, known: [:]) == nil)
+    /// The reading of a file whose counts agree and whose failed tests cannot all be named (#633): the named ones, how
+    /// many are not named, and why.
+    static func partial(_ file: String, _ log: String, known: [String: Set<String>]) throws -> (named: [String], unnamed: Int, why: String)? {
+        guard case .partial(let cases, let unnamed, _, _, let why) = SwiftPMResults.swiftTesting(try Self.file(file), log: log, knownTests: known) else { return nil }
+        return (cases.filter { $0.failure != nil }.map(\.identifier).sorted(), unnamed, why)
+    }
+
+    static let baseline = BaselineEvidence(testCount: 8, passedTests: 7, skippedTests: 1)
+
+    /// The counts agree and a failed test cannot be named (#633): Killed by the tests that are named, with every failed
+    /// test counted, and the summary says that its failures do not name all of them.
+    @Test func aFailedTestThatCannotBeNamedIsCountedAndTheRunIsKilled() throws {
+        // Without the tests of a run without mutants, aFails() and escapesNUL() are not in the file and match nothing;
+        // nulToo() is the uncertain case of the file
+        let none = try #require(try Self.partial(Self.macFile, Self.macLog, known: [:]))
+        #expect(none.named == ["EscTests/param(x:)", "S/nulToo()", "T/t()"])
+        #expect(none.unnamed == 2)
+        #expect(none.why.contains("aFails() is not in it and matches no test by its name"))
+        let summary = try #require(try Self.summary(Self.macFile, Self.macLog, known: [:]))
+        #expect(summary.totalTestCount == 8)
+        #expect(summary.skippedTests == 1)
+        #expect(summary.passedTests == 2)
+        #expect(summary.failedTests == 5)
+        #expect(summary.failuresIncomplete?.hasPrefix("Swift Testing's result file is incomplete, and its failed test aFails()") == true)
+        // The tests that are not named stand in one entry that names no test, whose message names no test either
+        #expect(summary.failures.filter { !$0.namesATest }.map(\.message) == ["2 failed Swift Testing tests not named"])
+        #expect(!summary.hasCrash)
+        let judged = Judgement.classify(exitStatus: 1, timedOut: false, summary: summary, activated: true, timeout: 60, runnerErrorPattern: nil, baseline: Self.baseline)
+        #expect(judged.status == .killed)
+        #expect(judged.killedBy == ["EscTests/param(x:)", "S/nulToo()", "T/t()"])
+        #expect(judged.killedByIncomplete)
+        #expect(judged.detail?.contains("not every failed test is named (Swift Testing's result file is incomplete, and its failed test aFails()") == true)
+        // No test named: the detail quotes the count of the tests that are not named
+        var nameless = summary
+        nameless.failures.removeAll { $0.namesATest }
+        let alone = Judgement.classify(exitStatus: 1, timedOut: false, summary: nameless, activated: true, timeout: 60, runnerErrorPattern: nil, baseline: Self.baseline)
+        #expect(alone.status == .killed && alone.killedBy.isEmpty && alone.killedByIncomplete)
+        #expect(alone.detail == "2 failed Swift Testing tests not named: " + (summary.failuresIncomplete ?? ""))
+        // The number of tests still decides: fewer in the baseline, no verdict
+        let other = Judgement.classify(exitStatus: 1, timedOut: false, summary: summary, activated: true, timeout: 60, runnerErrorPattern: nil,
+                                       baseline: BaselineEvidence(testCount: 9, passedTests: 8, skippedTests: 1))
+        #expect(other.status == .runnerError && !other.killedByIncomplete)
+        // Without the switch evaluated as active, no verdict
+        #expect(Judgement.classify(exitStatus: 1, timedOut: false, summary: summary, activated: false, timeout: 60, runnerErrorPattern: nil, baseline: Self.baseline).status == .runnerError)
+
         // A name that two tests have
         var two = Self.macKnown
         two["EscTests", default: []].insert("EscTests.U/aFails()")
-        #expect(try Self.reason(Self.macFile, Self.macLog, known: two)?.contains("has a name that 2 tests have") == true)
+        let shared = try #require(try Self.partial(Self.macFile, Self.macLog, known: two))
+        #expect(shared.named == ["EscTests/escapesNUL()", "EscTests/param(x:)", "S/nulToo()", "T/t()"])
+        #expect(shared.unnamed == 1)
+        #expect(shared.why.contains("has a name that 2 tests have"))
         // A display name without its function
         let display = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after", with: #"✘ Test "A fails" failed after"#)
-        #expect(try Self.reason(Self.macFile, display, known: Self.macKnown)?.contains(#""A fails" is not in it"#) == true)
-        // ... and with it
+        let displayed = try #require(try Self.partial(Self.macFile, display, known: Self.macKnown))
+        #expect(displayed.unnamed == 1 && displayed.why.contains(#""A fails" is not in it"#))
+        // ... and with it, every failed test is named
         let aka = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after", with: #"✘ Test "A fails" (aka 'aFails()') failed after"#)
-        #expect(try Self.reason(Self.macFile, aka, known: Self.macKnown) == nil)
+        guard case .rebuilt = SwiftPMResults.swiftTesting(try Self.file(Self.macFile), log: aka, knownTests: Self.macKnown) else {
+            Issue.record("not rebuilt"); return
+        }
         // The only test of a name is a whole case that passed
         let passed = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after", with: "✘ Test plain1() failed after")
-        #expect(try Self.reason(Self.macFile, passed, known: Self.macKnown)?.contains("plain1() is not in it and has its name only in tests that it holds as passed or skipped") == true)
+        let inFile = try #require(try Self.partial(Self.macFile, passed, known: Self.macKnown))
+        #expect(inFile.unnamed == 1 && inFile.why.contains("plain1() is not in it and has its name only in tests that it holds as passed or skipped"))
+        // A rebuilt file does not say so
+        #expect(try Self.summary(Self.macFile, Self.macLog, known: Self.macKnown)?.failuresIncomplete == nil)
+    }
+
+    /// An XCTest test that failed next to a Swift Testing file whose failed tests cannot all be named: both counted,
+    /// the XCTest test named.
+    @Test func anXCTestFailureNextToAFileThatCannotBeNamedIsKilled() throws {
+        let xctest = [SwiftPMResults.Case(classname: "EscTests.XTests", name: "testX", failure: "XCTAssertEqual failed", skipped: false),
+                      SwiftPMResults.Case(classname: "EscTests.XTests", name: "testY", failure: nil, skipped: false)]
+        let summary = try #require(SwiftPMResults.summary(xctest: xctest, crashedXCTests: [], testing: try Self.file(Self.macFile), log: Self.macLog, knownTests: [:]))
+        #expect(summary.totalTestCount == 10)
+        #expect(summary.failedTests == 6)
+        #expect(summary.passedTests == 3)
+        let judged = Judgement.classify(exitStatus: 1, timedOut: false, summary: summary, activated: true, timeout: 60, runnerErrorPattern: nil,
+                                        baseline: BaselineEvidence(testCount: 10, passedTests: 9, skippedTests: 1))
+        #expect(judged.status == .killed && judged.killedByIncomplete)
+        #expect(judged.killedBy.contains("XTests/testX()"))
     }
 
     @Test func countsThatDifferGiveNoEvidence() throws {
@@ -237,7 +302,7 @@ struct SwiftTestingIncompleteFileTests {
         // A failed case of the file without a record
         let noRecord = Self.macLog.replacingOccurrences(of: "↳ out: c✘ Test param(x:) with 2 test cases failed after 0.001 seconds with 1 issue.",
                                                         with: "↳ out: c✘ Test aFails() failed after 0.001 seconds with 1 issue.")
-        #expect(try Self.reason(Self.macFile, noRecord, known: Self.macKnown)?.contains("param(x:) has no line that it failed") == true)
+        #expect(try Self.reason(Self.macFile, noRecord, known: Self.macKnown) == nil)
         // A record without a count of issues
         let noCount = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after 0.001 seconds with 1 issue.", with: "✘ Test aFails() failed after 0.001 seconds.")
         #expect(try Self.reason(Self.macFile, noCount, known: Self.macKnown)?.contains("its line that aFails() failed has no count of issues") == true)
@@ -338,16 +403,48 @@ struct SwiftTestingIncompleteFileTests {
         let aka = Self.macLog.replacingOccurrences(of: "✘ Test t() failed after", with: #"✘ Test "T fails" (aka 't()') failed after"#)
         #expect(try Self.reason(Self.macFile, aka, known: Self.macKnown) == nil)
         // Without it, the case of the file has no record under its function's name
+        // Without it, the case of the file has no record under its function's name: the case is named from the file, and
+        // no record is matched to a test, since one of them is its own (#633)
         let display = Self.macLog.replacingOccurrences(of: "✘ Test t() failed after", with: #"✘ Test "T fails" failed after"#)
-        #expect(try Self.reason(Self.macFile, display, known: Self.macKnown)?.contains("T/t() has no line that it failed under its function's name") == true)
+        let read = try #require(try Self.partial(Self.macFile, display, known: Self.macKnown))
+        #expect(read.why.contains("T/t() has no line that it failed under its function's name"))
+        #expect(read.named == ["EscTests/param(x:)", "T/t()"])
+        // aFails(), escapesNUL() and nulToo(): 5 records, 2 failed cases of the file
+        #expect(read.unnamed == 3)
+        let summary = try #require(try Self.summary(Self.macFile, display, known: Self.macKnown))
+        #expect(summary.failedTests == 5 && summary.totalTestCount == 8)
+    }
+
+    /// A file that holds more failed cases than the records left for them (#633): the counts cannot be told apart, no
+    /// evidence. With as many, the failed cases are every failed test, and the summary still says that not all were
+    /// matched.
+    @Test func moreFailedCasesThanRecordsGiveNoEvidence() throws {
+        let file = #"""
+        <testsuites>
+          <testsuite name="TestResults" errors="0" tests="3" failures="2" skipped="0" time="0.001">
+            <testcase classname="M" name="a()" time="0.0001"><failure message="x (error)"/></testcase>
+            <testcase classname="M" name="c()" time="0.0001"><failure message="y (error)"/></testcase>
+            <testcase classname="M" name="b()" time="0.0001"><failure message="z
+        """#
+        let one = "✘ Test \"A\" failed after 0.001 seconds with 2 issues.\n✘ Test run with 3 tests in 0 suites failed after 0.001 seconds with 2 issues."
+        #expect(try Self.reason(file, one, known: [:])?.contains("name fewer tests than it holds as failed") == true)
+        let two = "✘ Test \"A\" failed after 0.001 seconds with 1 issue.\n✘ Test \"C\" failed after 0.001 seconds with 1 issue.\n✘ Test run with 3 tests in 0 suites failed after 0.001 seconds with 2 issues."
+        let read = try #require(try Self.partial(file, two, known: [:]))
+        #expect(read.named == ["M/a()", "M/c()"] && read.unnamed == 0)
+        let summary = try #require(try Self.summary(file, two, known: [:]))
+        #expect(summary.failedTests == 2)
+        #expect(summary.totalTestCount == 3)
+        #expect(summary.failuresIncomplete != nil)
+        #expect(summary.failures.allSatisfy { $0.namesATest })
     }
 
     @Test func anXCTestCrashKeepsItsVerdictWhenTheFileGivesNoEvidence() throws {
         let file = try Self.file(Self.macFile)
-        // No evidence from Swift Testing alone
-        #expect(SwiftPMResults.summary(xctest: [], crashedXCTests: [], testing: file, log: Self.macLog, knownTests: [:]) == nil)
+        // A failed test whose record was lost: no evidence from Swift Testing alone
+        let lost = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after 0.001 seconds with 1 issue.\n", with: "")
+        #expect(SwiftPMResults.summary(xctest: [], crashedXCTests: [], testing: file, log: lost, knownTests: [:]) == nil)
         // An XCTest test crashed: the file as it reads, and the crash decides
-        let summary = try #require(SwiftPMResults.summary(xctest: [], crashedXCTests: ["ATests/testX()"], testing: file, log: Self.macLog, knownTests: [:]))
+        let summary = try #require(SwiftPMResults.summary(xctest: [], crashedXCTests: ["ATests/testX()"], testing: file, log: lost, knownTests: [:]))
         #expect(summary.hasCrash)
         #expect(summary.totalTestCount == 7)
     }
@@ -500,15 +597,19 @@ struct SwiftTestingIncompleteFileTests {
     @Test func aTestNamesOneFailedRecordOnly() throws {
         // Two records of f(), one test f()
         let log = "✘ Test f() failed after 0.001 seconds with 1 issue.\n✘ Test f() failed after 0.001 seconds with 1 issue.\n✘ Test run with 2 tests in 0 suites failed after 0.001 seconds with 2 issues."
-        #expect(try Self.reason(Self.cutInFailure, log, known: ["A": ["A.f()", "A.g()"]])?.contains("f() is not in it and matches no test by its name") == true)
-        // ... where f() is a whole failed case of the file: not a passed or skipped one
+        // The second record is not given to f() again: one failed test more than the file can hold, no evidence (#633)
+        #expect(try Self.reason(Self.cutInFailure, log, known: ["A": ["A.f()", "A.g()"]])?.contains("it holds more tests than its headers count") == true)
+        // ... where f() is a whole failed case of the file: not a passed or skipped one. The second record is counted
+        // without a name (#633)
         let failedCase = #"""
             <testsuites><testsuite name="T" tests="2" skipped="0" failures="2"><testcase classname="A" name="f()"><failure message="x"/></testcase><testcase classname="A" name="g()" time="0.1">
             """#
-        #expect(try Self.reason(failedCase, log, known: ["A": ["A.f()", "A.g()"]])?.contains("f() is not in it and matches no test by its name") == true)
+        let twice = try #require(try Self.partial(failedCase, log, known: ["A": ["A.f()", "A.g()"]]))
+        #expect(twice.named == ["A/f()"] && twice.unnamed == 1)
+        #expect(twice.why.contains("f() is not in it and matches no test by its name"))
         // A display name without its function matches nothing
         let display = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after", with: #"✘ Test "A fails" failed after"#)
-        #expect(try Self.reason(Self.macFile, display, known: Self.macKnown)?.contains(#""A fails" is not in it and matches no test by its name"#) == true)
+        #expect(try Self.partial(Self.macFile, display, known: Self.macKnown)?.why.contains(#""A fails" is not in it and matches no test by its name"#) == true)
     }
 
     @Test func aCrashOfSwiftTestingIsALineOfItsProcessWithASignal() {
@@ -606,5 +707,46 @@ struct SwiftTestingIncompleteFileTests {
         #expect(read.incomplete)
         #expect(read.cases.map(\.failure) == ["out: a"])
         #expect(read.uncertain.isEmpty)
+    }
+
+    /// A Killed whose `killedBy` does not name every failed test (#633): the result says so, the detection comparison
+    /// gives unknown instead of "not by a selected test", and `--reuse` does not store it.
+    @Test func aKilledByThatIsNotCompleteIsNotReadAsComplete() throws {
+        var summary = try #require(try Self.summary(Self.macFile, Self.macLog, known: [:]))
+        let observation = MutantObservation(key: "k", id: 1, attempt: 1, exitStatus: 1, timedOut: false, summary: summary, activated: true,
+                                            runnerErrorPattern: nil, durationSeconds: 1, timeoutSeconds: 60)
+        #expect(MutantExecutor.killedByIncomplete(.killed, [observation]) == true)
+        #expect(MutantExecutor.killedByIncomplete(.crash, [observation]) == nil)
+        summary.failuresIncomplete = nil
+        var complete = observation
+        complete.summary = summary
+        #expect(MutantExecutor.killedByIncomplete(.killed, [complete]) == nil)
+        // The run that decided is the last one
+        #expect(MutantExecutor.killedByIncomplete(.killed, [observation, complete]) == nil)
+        #expect(MutantExecutor.killedByIncomplete(.killed, [complete, observation]) == true)
+
+        let before = TestOnlyChangeTests.report([("k1", .survived, []), ("k2", .survived, [])], commit: "a")
+        var after = TestOnlyChangeTests.report([("k1", .killed, ["CartTests/testA()"]), ("k2", .killed, ["CartTests/testNew()"])], commit: "b")
+        after.results[0].killedByIncomplete = true
+        after.results[1].killedByIncomplete = true
+        // The run named the target of the failing test (#519)
+        after.results[1].killedByInTarget = ["AppTests/CartTests/testNew()"]
+        let compared = DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in nil }, selectedTests: ["AppTests/CartTests/testNew()"])
+        let by = Dictionary(uniqueKeysWithValues: compared.entries.map { ($0.key, $0.bySelectedTest) })
+        // A test that is not named may be the selected one; a selected test that is named did fail
+        #expect(by["k1"] == .some(nil))
+        #expect(by["k2"] == true)
+        #expect(compared.detectedUnattributed == 1 && compared.detectedOtherwise == 0)
+        // Complete, the same names say that no selected test detected it
+        after.results[0].killedByIncomplete = nil
+        #expect(DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in nil }, selectedTests: ["AppTests/CartTests/testNew()"])
+            .entries.first { $0.key == "k1" }?.bySelectedTest == false)
+
+        var partial = ReuseTests.killed("k1", by: ["CartTests/testTotal()"])
+        partial.killedByIncomplete = true
+        let store = Reuse.updated(nil, environment: "env", state: ReuseTests.state(ReuseTests.files()),
+                                  results: [partial, ReuseTests.killed("k2", by: ["CartTests/testTotal()"])],
+                                  declarations: ["k1": "d1", "k2": "d2"], commit: "abc", confirmation: .auto)
+        #expect(store.entries.keys.sorted() == ["k2"])
     }
 }

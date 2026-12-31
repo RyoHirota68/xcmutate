@@ -57,8 +57,9 @@ public enum DetectionComparison {
         /// mutation shows it (a `boundary` mutant of a name and an integer literal; `ReportText.boundaryInput`).
         public var hint: String? = nil
         /// With selected tests: whether one of them is among `killedBy`. Nil when no test was selected, the mutant
-        /// was not detected after the change, or a selected whole target cannot be matched with a failing test that
-        /// is named without its target.
+        /// was not detected after the change, a selected whole target cannot be matched with a failing test that
+        /// is named without its target, or none of them is among a `killedBy` that does not name every failed test
+        /// (`killedByIncomplete`).
         public var bySelectedTest: Bool?
     }
 
@@ -136,6 +137,8 @@ public enum DetectionComparison {
             if let a, a.status.isDetected, !selectedTests.isEmpty {
                 entry.bySelectedTest = attribution(killedBy: a.killedBy, selectedTests: selectedTests, inTarget: a.killedByInTarget,
                                                    ranIn: testsThatRan(a, after.testSelection))
+                // A test that is not named may be a selected one (#633)
+                if a.killedByIncomplete == true, entry.bySelectedTest == false { entry.bySelectedTest = nil }
             }
             if notRunBefore.contains(key) || notRunAfter.contains(key) {
                 entry.outcome = .skipped

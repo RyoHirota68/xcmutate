@@ -668,6 +668,10 @@ public struct TestSummary: Codable, Sendable, Equatable {
     /// suite, else the name in the log). The others are not named as tests that detected the mutant; for the run
     /// without mutants after the crash they stand with the failed tests, as they did when they were all named.
     public var runningAtCrash: [String]? = nil
+    /// `--runner swiftpm`: why the failures do not name every test that failed (Swift Testing's result file is
+    /// incomplete, and the log does not name each failed test that it lost, #633), the failed tests still counted in
+    /// `failedTests`. Nil when they do.
+    public var failuresIncomplete: String? = nil
 
     public struct Failure: Codable, Sendable, Equatable {
         public var test: String

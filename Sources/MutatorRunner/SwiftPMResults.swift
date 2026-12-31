@@ -222,6 +222,11 @@ enum SwiftPMResults {
         /// An incomplete file without a crash, rebuilt: the cases to count, with every failed test named, and the
         /// passed and skipped tests that are not in the file.
         case rebuilt(cases: [Case], passedOutside: Int, skippedOutside: Int)
+        /// An incomplete file without a crash whose counts agree (points 1 and 2 of [swiftTesting]) and whose failed
+        /// tests cannot all be named (#633): the cases to count, with the failed tests that are named, the number of
+        /// failed tests that are counted and not named, the passed and skipped tests that are not in the file, and
+        /// why not every failed test is named.
+        case partial(cases: [Case], unnamed: Int, passedOutside: Int, skippedOutside: Int, why: String)
         /// An incomplete file without a crash that cannot be rebuilt, and why: the run gives no evidence.
         case noEvidence(String)
     }
@@ -239,8 +244,11 @@ enum SwiftPMResults {
     ///    complete files, as `swift test --filter` names them) or of the uncertain cases, other than the whole cases of
     ///    the file. A display name without `(aka 'f()')` matches none.
     ///
-    /// All failed tests are named or the run gives no evidence: a partial list would read as the only tests that
-    /// detected the mutant.
+    /// When points 1 and 2 hold and 3 does not, the number of tests and of failed tests is still known (one record
+    /// per failed test, and at least one, since the records count issues that the headers count), and the run is
+    /// read with the failed tests that can be named (`partial`, #633): the failed cases of the file, and the records
+    /// that match exactly one test, matched only when every failed case of the file has its record (else a record
+    /// could be given to the wrong test). The summary then says that its failures do not name every failed test.
     ///
     /// `crashLog`: the lines in which SwiftPM's lines about a process that died are read, if not all of `log`
     /// ([withoutCrashLinesOfPassedTests]).
@@ -269,12 +277,17 @@ enum SwiftPMResults {
         guard recorded == issues else {
             return .noEvidence("Swift Testing's result file is incomplete, and its lines of failed tests count \(recorded) issues, its headers \(issues)")
         }
+        // Why not every failed test can be named (point 3), the first reason found
+        var partial: String?
         // The failed records that the failed cases of the file account for, by name
         // (A record names a test by its function, or by a display name with the function in `(aka 'f()')`)
         var unaccounted = records.failed.map(\.name)
+        var unpaired = 0
         for c in read.cases where c.failure != nil {
             guard let index = unaccounted.firstIndex(where: { swiftTestingFunction($0) == c.name }) else {
-                return .noEvidence("Swift Testing's result file is incomplete, and its failed test \(c.identifier) has no line that it failed under its function's name")
+                partial = partial ?? "its failed test \(c.identifier) has no line that it failed under its function's name"
+                unpaired += 1
+                continue
             }
             unaccounted.remove(at: index)
         }
@@ -293,22 +306,36 @@ enum SwiftPMResults {
         for c in read.uncertain { candidates[c.name, default: []].insert("\(c.classname)/\(c.name)") }
         var named: [Case] = []
         var used: Set<String> = []
-        for record in unaccounted {
+        // A failed case of the file without its record: one of the records left is its own, under a name that does not
+        // tell which, and none is matched
+        var left = unpaired > 0 ? unaccounted.count : 0
+        for record in unaccounted where unpaired == 0 {
             let found = swiftTestingFunction(record).map { (candidates[$0] ?? []).subtracting(whole).subtracting(used) } ?? []
             guard found.count == 1, let key = found.first, let slash = key.lastIndex(of: "/") else {
                 let inFile = swiftTestingFunction(record).map { f in read.cases.contains { $0.name == f && $0.failure == nil } } ?? false
                 let why = found.isEmpty ? (inFile ? "has its name only in tests that it holds as passed or skipped" : "matches no test by its name")
                     : "has a name that \(found.count) tests have"
-                return .noEvidence("Swift Testing's result file is incomplete, and its failed test \(record) is not in it and \(why)")
+                partial = partial ?? "its failed test \(record) is not in it and \(why)"
+                left += 1
+                continue
             }
             used.insert(key)
             named.append(Case(classname: String(key[..<slash]), name: String(key[key.index(after: slash)...]), failure: "failed", skipped: false))
         }
+        // The records of the failed cases without theirs are among those left
+        let unnamed = left - unpaired
+        guard unnamed >= 0 else {
+            return .noEvidence("Swift Testing's result file is incomplete, and its lines of failed tests name fewer tests than it holds as failed")
+        }
         let all = read.cases + named
         let skippedOutside = skipped - read.cases.filter(\.skipped).count
-        let passedOutside = tests - all.count - skippedOutside
+        let passedOutside = tests - all.count - unnamed - skippedOutside
         guard skippedOutside >= 0, passedOutside >= 0 else {
             return .noEvidence("Swift Testing's result file is incomplete, and it holds more tests than its headers count")
+        }
+        if let partial {
+            return .partial(cases: all, unnamed: unnamed, passedOutside: passedOutside, skippedOutside: skippedOutside,
+                            why: "Swift Testing's result file is incomplete, and \(partial)")
         }
         return .rebuilt(cases: all, passedOutside: passedOutside, skippedOutside: skippedOutside)
     }
@@ -1322,9 +1349,14 @@ enum SwiftPMResults {
                         crashedTargets: [String: String] = [:], knownTests: [String: Set<String>] = [:]) -> TestSummary? {
         let testing: [Case]?
         var passedOutside = 0, skippedOutside = 0
+        // Failed Swift Testing tests that are counted and not named, and why (#633)
+        var unnamed = 0
+        var incomplete: String?
         switch swiftTesting(testingFile, log: log, crashLog: crashLog, knownTests: knownTests) {
         case .asRead(let cases): testing = cases
         case .rebuilt(let cases, let passed, let skipped): testing = cases; passedOutside = passed; skippedOutside = skipped
+        case .partial(let cases, let count, let passed, let skipped, let why):
+            testing = cases; unnamed = count; passedOutside = passed; skippedOutside = skipped; incomplete = why
         case .noEvidence:
             // A crash of an XCTest test decides without the count of tests (Crash), as before: the file as it reads
             guard !crashedXCTests.isEmpty || xctestCrashed(inLog: crashLog ?? log) else { return nil }
@@ -1378,12 +1410,19 @@ enum SwiftPMResults {
                                            target: outside ? c.module : c.target, targetInTest: outside ? true : nil, crashed: false)
             }
         }
+        // Failed tests that are not named (#633): one entry that names no test, so that none of them reads as a test
+        // that detected the mutant, counted as many times as there are such tests
+        let failed = Set(failures.map(\.test)).count + unnamed
+        if unnamed > 0 {
+            failures.append(TestSummary.Failure(test: "?", message: "\(unnamed) failed Swift Testing \(unnamed == 1 ? "test" : "tests") not named"))
+        }
         // The tests of an incomplete Swift Testing file that are counted by its headers only (#621)
         let skipped = all.filter(\.skipped).count + skippedOutside
-        let failed = Set(failures.map(\.test)).count
-        let total = all.count + crashedXCTests.count + passedOutside + skippedOutside
-        return TestSummary(result: failures.isEmpty ? "Passed" : "Failed", totalTestCount: total,
-                           passedTests: max(total - failed - skipped, 0), failedTests: failed, skippedTests: skipped,
-                           expectedFailures: 0, failures: failures, runningAtCrash: runningAtCrash)
+        let total = all.count + crashedXCTests.count + passedOutside + unnamed + skippedOutside
+        var summary = TestSummary(result: failures.isEmpty ? "Passed" : "Failed", totalTestCount: total,
+                                  passedTests: max(total - failed - skipped, 0), failedTests: failed, skippedTests: skipped,
+                                  expectedFailures: 0, failures: failures, runningAtCrash: runningAtCrash)
+        summary.failuresIncomplete = incomplete
+        return summary
     }
 }

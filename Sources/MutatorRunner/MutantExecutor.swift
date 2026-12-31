@@ -1473,6 +1473,13 @@ final class MutantExecutor: @unchecked Sendable {
               selected: record.selectedTests, sharedProcess: record.sharedProcess, directLaunch: record.directLaunch,
               stoppedAtFirstFailure: record.stoppedAtFirstFailure)
         results[mutant.id]?.killedByInTarget = Self.inTargets(record.killedBy, record.observations.last.map { [$0] } ?? [])
+        results[mutant.id]?.killedByIncomplete = Self.killedByIncomplete(record.status, record.observations)
+    }
+
+    /// True for a Killed whose run that decided (the last of the observations, which `killedBy` comes from) did not
+    /// name every failed test (#633); nil otherwise.
+    static func killedByIncomplete(_ status: MutantStatus, _ observations: [MutantObservation]) -> Bool? {
+        status == .killed && observations.last?.summary?.failuresIncomplete != nil ? true : nil
     }
 
     /// `killedBy` with the target of each test, from the failures of the given observations (the run that gave the
@@ -3497,7 +3504,8 @@ final class MutantExecutor: @unchecked Sendable {
                 // takes the last observation of the journal as the verdict
                 stamp(&observation, planned)
                 observed.append(observation)
-                outcome = RunSession.Evaluation(status: judged.status, killedBy: judged.killedBy, duration: (outcome?.duration ?? 0) + observation.durationSeconds + stoppedRunSeconds,
+                outcome = RunSession.Evaluation(status: judged.status, killedBy: judged.killedBy, killedByIncomplete: judged.killedByIncomplete,
+                                                duration: (outcome?.duration ?? 0) + observation.durationSeconds + stoppedRunSeconds,
                                                 activated: observation.activated, detail: judged.detail, log: log)
                 stoppedRunSeconds = 0
                 cleanAtRun = cleanBefore
@@ -3531,7 +3539,8 @@ final class MutantExecutor: @unchecked Sendable {
         let (rechecking, confirmingAgainstAll) = locked { (schedule.isRechecking(mutant.id), schedule.isConfirmingAgainstAll(mutant.id)) }
         let outsideReach = ConfirmationPolicy.repeatsFailureOutsideReach(
             narrowed: planned.selected != nil, confirmingAgainstAll: confirmingAgainstAll,
-            failedOnlyOutsideReach: outcome.map { inputs.selector?.failedOnlyOutsideReach(of: mutant.id, failed: $0.killedBy) == true } == true)
+            // (Not told by a list that does not name every failed test, #633)
+            failedOnlyOutsideReach: outcome.map { !$0.killedByIncomplete && inputs.selector?.failedOnlyOutsideReach(of: mutant.id, failed: $0.killedBy) == true } == true)
         // The mutant passed a run of some of the tests before this run of all of them: its narrowed tests (this is the
         // recheck), or the suites run first
         let afterOwnRun = locked {

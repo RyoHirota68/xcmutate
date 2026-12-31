@@ -304,7 +304,8 @@ public enum Reuse {
         for result in results where result.reused != true {
             let key = result.mutant.key
             store.entries[key] = nil
-            guard result.status == .killed, let declaration = declarations[key] else { continue }
+            // Not a Killed whose tests are not all named (#633): a result taken over would not say so
+            guard result.status == .killed, result.killedByIncomplete != true, let declaration = declarations[key] else { continue }
             let killers = result.killedBy.compactMap { test -> ReuseStore.Killer? in
                 state.files(ofTest: test).map { ReuseStore.Killer(test: test, files: $0) }
             }

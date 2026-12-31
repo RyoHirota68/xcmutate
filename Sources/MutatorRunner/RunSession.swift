@@ -1825,6 +1825,8 @@ public final class RunSession {
     struct Evaluation {
         var status: MutantStatus
         var killedBy: [String] = []
+        /// `killedBy` does not name every failed test (`Judgement.Result.killedByIncomplete`).
+        var killedByIncomplete = false
         var duration: Double
         var activated: Bool
         var detail: String?

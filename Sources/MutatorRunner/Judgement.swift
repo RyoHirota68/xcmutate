@@ -16,6 +16,19 @@ public enum Judgement {
         public var status: MutantStatus
         public var killedBy: [String]
         public var detail: String?
+        /// Killed only: `killedBy` does not name every test that failed (`TestSummary.failuresIncomplete`, #633).
+        public var killedByIncomplete = false
+    }
+
+    /// A Killed whose summary does not name every failed test (#633): marked, and the detail says why.
+    static func marked(_ result: Result, _ summary: TestSummary?) -> Result {
+        guard result.status == .killed, let why = summary?.failuresIncomplete else { return result }
+        var marked = result
+        marked.killedByIncomplete = true
+        // With no test named, the detail quotes the entry that counts the tests not named
+        marked.detail = result.killedBy.isEmpty ? (result.detail.map { $0 + ": " } ?? "") + why
+            : (result.detail.map { $0 + "; " } ?? "") + "not every failed test is named (\(why))"
+        return marked
     }
 
     public static func classify(_ o: MutantObservation, baseline: BaselineEvidence?) -> Result {
@@ -25,8 +38,8 @@ public enum Judgement {
         if o.sharedProcess == true, !o.timedOut, o.activated, let summary = o.summary, summary.failedTests > 0,
            baseline == nil || summary.totalTestCount == baseline?.testCount {
             let detection = summary.detection
-            return Result(status: .killed, killedBy: detection.tests,
-                          detail: detection.quoted.map { "\($0.test) failed in a shared process" })
+            return marked(Result(status: .killed, killedBy: detection.tests,
+                                 detail: detection.quoted.map { "\($0.test) failed in a shared process" }), summary)
         }
         // A run of all selected tests (or of the suites likely to detect the mutant, `LikelyKillers`) that the driver
         // stopped at its first failing test: up to that test it is the run of those tests (the same order), so the
@@ -36,8 +49,8 @@ public enum Judgement {
         if o.stoppedAtFirstFailure == true, !o.timedOut, o.activated, let summary = o.summary, summary.failedTests > 0 {
             let detection = summary.detection
             let ran = baseline.map { "\(summary.totalTestCount) of \($0.testCount) tests" } ?? "\(summary.totalTestCount) tests"
-            return Result(status: .killed, killedBy: detection.tests,
-                          detail: "\(detection.quoted?.test ?? "a test") failed; the run of \(o.selectedTests == nil ? "all selected tests" : "these suites") was stopped at its first failing test (\(ran) had run)")
+            return marked(Result(status: .killed, killedBy: detection.tests,
+                                 detail: "\(detection.quoted?.test ?? "a test") failed; the run of \(o.selectedTests == nil ? "all selected tests" : "these suites") was stopped at its first failing test (\(ran) had run)"), summary)
         }
         // The host ended unexpectedly and the run was stopped there (`xcodebuild` would have started the host again for
         // every test that is left). No summary exists; the crash is what the log of xcodebuild said.
@@ -148,8 +161,8 @@ public enum Judgement {
                 return Result(status: .runnerError, killedBy: [], detail: "not judged: tests failed, but \(difference)")
             }
             let detection = summary.detection
-            return Result(status: summary.hasCrash ? .crash : .killed, killedBy: detection.tests,
-                          detail: detection.quoted.map { $0.test == "?" ? $0.message : "\($0.test): \($0.message)" })
+            return marked(Result(status: summary.hasCrash ? .crash : .killed, killedBy: detection.tests,
+                                 detail: detection.quoted.map { $0.test == "?" ? $0.message : "\($0.test): \($0.message)" }), summary)
         }
         return Result(status: .runnerError, killedBy: [],
                       detail: runnerErrorPattern ?? "\(driver) exited with status \(exitStatus) and no test failures were recorded")
