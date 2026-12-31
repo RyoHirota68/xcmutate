@@ -699,6 +699,18 @@ public struct TestSummary: Codable, Sendable, Equatable {
     }
 }
 
+/// Text of a build log without the terminal escape sequences that compilers write also when the output goes to a
+/// file: colors (SGR, `ESC[1;31m`) and hyperlinks (OSC 8, `ESC]8;;<url>ESC\<text>ESC]8;;ESC\`, which Swift 6.4 puts
+/// around the diagnostic group of a message). The text of a hyperlink stays; its URL goes.
+enum TerminalEscapes {
+    static func removed(from log: String) -> String {
+        guard log.contains("\u{1B}") else { return log }
+        return log
+            .replacingOccurrences(of: "\u{1B}\\][^\u{07}\u{1B}]*(?:\u{07}|\u{1B}\\\\)", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
+    }
+}
+
 /// A `path:line:col: error: message` in the build log.
 struct CompilerDiagnostic: Hashable {
     var path: String
@@ -708,8 +720,9 @@ struct CompilerDiagnostic: Hashable {
 
     static func errors(inLog log: String) -> [CompilerDiagnostic] {
         var result: [CompilerDiagnostic] = []
-        // `swift build` colors its diagnostics also when writing to a file (`ESC[1;31merror: ESC[1;39m…`)
-        let plain = log.contains("\u{1B}[") ? log.replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression) : log
+        // `swift build` colors its diagnostics also when writing to a file (`ESC[1;31merror: ESC[1;39m…`), and Swift 6.4
+        // adds hyperlinks to them
+        let plain = TerminalEscapes.removed(from: log)
         for line in plain.split(separator: "\n") {
             guard line.hasPrefix("/"), let range = line.range(of: ": error: ") else { continue }
             let location = line[..<range.lowerBound].split(separator: ":")

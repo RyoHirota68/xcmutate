@@ -109,6 +109,32 @@ struct SwiftPMRunnerTests {
         #expect(CompilerDiagnostic.errors(inLog: log) == [CompilerDiagnostic(path: "/work/src/Sources/LogicKit/Edge.swift", line: 18, column: 34, message: "binary operator '-' cannot be applied to two 'String' operands")])
     }
 
+    /// Swift 6.4 puts a hyperlink (OSC 8) around the diagnostic group of a message, in a file too (#618): the message
+    /// keeps its text and loses the escape sequences and the URL.
+    @Test func hyperlinkedDiagnosticsAreRead() {
+        let link = "\u{1B}]8;;https://docs.swift.org/compiler/documentation/diagnostics/sendable-closure-captures\u{1B}\\SendableClosureCaptures\u{1B}]8;;\u{1B}\\"
+        let log = """
+        /work/src/Tests/T/SynchronizedTests.swift:239:17: error: capture of 'container' with non-Sendable type 'Container' in a '@Sendable' closure [#\(link)]
+        /work/src/Tests/T/SynchronizedTests.swift:240:9: \u{1B}[1;31merror: \u{1B}[1;39mcapture of 'c' in a '@Sendable' closure [#\u{1B}]8;;https://example.com/a\u{07}A\u{1B}]8;;\u{07}]\u{1B}[0m
+        \u{1B}]8;;file:///work/src/Sources/S/A.swift\u{1B}\\/work/src/Sources/S/A.swift:3:1\u{1B}]8;;\u{1B}\\: error: missing return
+        """
+        #expect(CompilerDiagnostic.errors(inLog: log) == [
+            CompilerDiagnostic(path: "/work/src/Sources/S/A.swift", line: 3, column: 1, message: "missing return"),
+            CompilerDiagnostic(path: "/work/src/Tests/T/SynchronizedTests.swift", line: 239, column: 17,
+                               message: "capture of 'container' with non-Sendable type 'Container' in a '@Sendable' closure [#SendableClosureCaptures]"),
+            CompilerDiagnostic(path: "/work/src/Tests/T/SynchronizedTests.swift", line: 240, column: 9,
+                               message: "capture of 'c' in a '@Sendable' closure [#A]"),
+        ])
+        // The lines that the message of a failed build shows, and the line of a missing file
+        let lines = RunSession.buildErrorLines(inLog: log + "\n\u{1B}[1;31merror: \u{1B}[0mfatalError [#\(link)]")
+        #expect(lines.allSatisfy { !$0.contains("\u{1B}") && !$0.contains("https://") })
+        #expect(lines.last == "error: fatalError [#SendableClosureCaptures]")
+        #expect(RunSession.missingFileLine(inLog: "\u{1B}[1;31merror: \u{1B}[0mno such module [#\(link)]: No such file or directory")
+                == "error: no such module [#SendableClosureCaptures]: No such file or directory")
+        // A log without escapes is returned as it is
+        #expect(TerminalEscapes.removed(from: "a [#B] \\ ] c") == "a [#B] \\ ] c")
+    }
+
     /// The summary goes through the result directory, where the verdict code reads summaries.
     @Test func theSummaryIsLoadedFromTheResultDirectory() throws {
         let xunit = try Self.write(Self.passingXCTest, Self.passingTesting)
