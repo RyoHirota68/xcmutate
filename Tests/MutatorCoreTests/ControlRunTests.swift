@@ -2803,10 +2803,14 @@ struct ControlRunTests {
         time.aloneWholePrior = 150
         // 2 of 5 runs alone are against the whole selection, none seen yet
         let guessed = time.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 5, waitingAloneWhole: 2, workers: 1)
-        #expect(guessed == RemainingTime.Estimate(seconds: 3 * 10 + 2 * 150, reliable: false))
+        // Typed apart: the Linux compiler gives up on the arithmetic inside #expect
+        let guess: Double = 3 * 10 + 2 * 150
+        #expect(guessed == RemainingTime.Estimate(seconds: guess, reliable: false))
         // Every run alone so far detected its mutant: each is followed by a run without mutants of its tests
-        #expect(time.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 5, waitingAloneWhole: 2, controlShare: 1, workers: 1).seconds == 2 * (3 * 10 + 2 * 150))
-        #expect(time.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 5, waitingAloneWhole: 2, controlShare: 0.5, workers: 1).seconds == 1.5 * (3 * 10 + 2 * 150))
+        let withEveryControl = time.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 5, waitingAloneWhole: 2, controlShare: 1, workers: 1)
+        #expect(withEveryControl.seconds == 2 * guess)
+        let withHalfTheControls = time.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 5, waitingAloneWhole: 2, controlShare: 0.5, workers: 1)
+        #expect(withHalfTheControls.seconds == 1.5 * guess)
         // No more than the runs alone are against the whole selection
         #expect(time.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 1, waitingAloneWhole: 3, workers: 1).seconds == 150)
 
@@ -2814,7 +2818,8 @@ struct ControlRunTests {
         time.alone.add(60, count: 3)
         time.aloneWhole.add(600, count: 3)
         let measured = time.estimate(waitingShared: 0, waitingConfirm: 0, waitingAlone: 5, waitingAloneWhole: 2, controlShare: 1, workers: 1)
-        #expect(measured == RemainingTime.Estimate(seconds: 3 * 20 + 2 * 200, reliable: true))
+        let measuredSeconds: Double = 3 * 20 + 2 * 200
+        #expect(measured == RemainingTime.Estimate(seconds: measuredSeconds, reliable: true))
 
         // Mutants still in shared processes bring their share of runs alone against the whole selection: of 10 that
         // went through one, 4 then ran alone, 3 of them against the whole selection
@@ -2823,7 +2828,8 @@ struct ControlRunTests {
         time.sharedThenAlone = 4
         time.sharedThenAloneWhole = 3
         let fromShared = time.estimate(waitingShared: 10, waitingConfirm: 0, waitingAlone: 0, workers: 1)
-        #expect(fromShared.seconds == 10 * 1 + 1 * 20 + 3 * 200)
+        let fromSharedSeconds: Double = 10 * 1 + 1 * 20 + 3 * 200
+        #expect(fromShared.seconds == fromSharedSeconds)
         #expect(fromShared.reliable)
 
         // And those that wait for a new process: of 10 run in one, 5 then ran alone, 2 of them against the whole selection
@@ -2832,7 +2838,8 @@ struct ControlRunTests {
         time.confirmThenAlone = 5
         time.confirmThenAloneWhole = 2
         let fromConfirm = time.estimate(waitingShared: 0, waitingConfirm: 10, waitingAlone: 0, workers: 1)
-        #expect(fromConfirm == RemainingTime.Estimate(seconds: 10 * 10 + 3 * 20 + 2 * 200, reliable: true))
+        let fromConfirmSeconds: Double = 10 * 10 + 3 * 20 + 2 * 200
+        #expect(fromConfirm == RemainingTime.Estimate(seconds: fromConfirmSeconds, reliable: true))
     }
 
     /// The share of runs alone that a run without mutants follows: the runs alone so far that did not pass (not the
