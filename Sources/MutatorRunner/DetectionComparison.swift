@@ -61,6 +61,9 @@ public enum DetectionComparison {
         /// is named without its target, or none of them is among a `killedBy` that does not name every failed test
         /// (`killedByIncomplete`).
         public var bySelectedTest: Bool?
+        /// True when the run after the change detected the mutant and its `killedBy` does not name every failed test
+        /// (#633). Absent otherwise.
+        public var killedByIncomplete: Bool? = nil
     }
 
     public struct Result: Codable, Sendable, Equatable {
@@ -138,7 +141,10 @@ public enum DetectionComparison {
                 entry.bySelectedTest = attribution(killedBy: a.killedBy, selectedTests: selectedTests, inTarget: a.killedByInTarget,
                                                    ranIn: testsThatRan(a, after.testSelection))
                 // A test that is not named may be a selected one (#633)
-                if a.killedByIncomplete == true, entry.bySelectedTest == false { entry.bySelectedTest = nil }
+                if a.killedByIncomplete == true {
+                    entry.killedByIncomplete = true
+                    if entry.bySelectedTest == false { entry.bySelectedTest = nil }
+                }
             }
             if notRunBefore.contains(key) || notRunAfter.contains(key) {
                 entry.outcome = .skipped
@@ -188,6 +194,17 @@ public enum DetectionComparison {
         if result.reused == true { return nil }
         guard let selection, selection.chosenPerShard != true, !selection.onlyTesting.isEmpty else { return nil }
         return selection.onlyTesting
+    }
+
+    /// Why the detections counted in `detectedUnattributed` cannot be attributed: a test named without its target,
+    /// and a list of failed tests that does not name all of them (#633), each when an entry has it.
+    static func unattributedReasons(_ result: Result) -> String {
+        let target = "the failing test is named without its target, and the run does not tell which target it is in"
+        let unnamed = "not every failed test is named"
+        let unattributed = result.entries.filter { $0.after.flatMap(MutantStatus.init(rawValue:))?.isDetected == true && $0.bySelectedTest == nil }
+        let incomplete = unattributed.filter { $0.killedByIncomplete == true }.count
+        if incomplete == 0 { return target }
+        return incomplete == unattributed.count ? unnamed : target + ", or " + unnamed
     }
 
     /// Whether a failing test of `killedBy` is one of the selected tests: true, false, or nil when it cannot be told.
@@ -298,7 +315,7 @@ public enum DetectionComparison {
         lines.append("  added detection \(c["added"] ?? 0), detected in both \(c["kept"] ?? 0), lost \(c["lost"] ?? 0), undetected in both \(c["undetected"] ?? 0)")
         lines.append("  not compared: unavailable \(c["unavailable"] ?? 0), skipped \(c["skipped"] ?? 0), unmatched \(c["unmatched"] ?? 0)")
         if !result.selectedTests.isEmpty {
-            lines.append("  selected tests (\(result.selectedTests.joined(separator: ", "))): detected \(result.detectedBySelectedTests) after the change; \(result.detectedOtherwise) more detected by other tests or without a named test" + (result.detectedUnattributed > 0 ? "; \(result.detectedUnattributed) detected where it cannot be told (the failing test is named without its target, and the run does not tell which target it is in)" : ""))
+            lines.append("  selected tests (\(result.selectedTests.joined(separator: ", "))): detected \(result.detectedBySelectedTests) after the change; \(result.detectedOtherwise) more detected by other tests or without a named test" + (result.detectedUnattributed > 0 ? "; \(result.detectedUnattributed) detected where it cannot be told (\(Self.unattributedReasons(result)))" : ""))
         }
         for problem in result.problems { lines.append("  not comparable: \(problem)") }
         for note in result.notes { lines.append("  note: \(note)") }

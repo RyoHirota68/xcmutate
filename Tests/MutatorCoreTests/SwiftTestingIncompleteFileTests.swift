@@ -747,6 +747,7 @@ struct SwiftTestingIncompleteFileTests {
         #expect(MutantExecutor.failedTestsText(["A/a()"], incomplete: false) == "A/a()")
         #expect(MutantExecutor.failedTestsText(["A/a()"], incomplete: true) == "A/a(), and failed tests that are not named")
         #expect(MutantExecutor.failedTestsText([], incomplete: true) == "no failed test is named")
+        #expect(!MutantExecutor.unnamedFailureNotRepeated.contains("not the mutant's doing"))
         // The run that decided is the last one
         #expect(MutantExecutor.killedByIncomplete(.killed, [observation, complete]) == nil)
         #expect(MutantExecutor.killedByIncomplete(.killed, [complete, observation]) == true)
@@ -763,6 +764,11 @@ struct SwiftTestingIncompleteFileTests {
         #expect(by["k1"] == .some(nil))
         #expect(by["k2"] == true)
         #expect(compared.detectedUnattributed == 1 && compared.detectedOtherwise == 0)
+        // The line of the comparison gives the reason of each such entry
+        #expect(DetectionComparison.unattributedReasons(compared) == "not every failed test is named")
+        var mixed = compared
+        mixed.entries.append(DetectionComparison.Entry(key: "k3", file: "App/Cart.swift", before: "Survived", after: "Killed", outcome: .added, killedBy: ["CartTests/testB()"], bySelectedTest: nil))
+        #expect(DetectionComparison.unattributedReasons(mixed) == "the failing test is named without its target, and the run does not tell which target it is in, or not every failed test is named")
         // Complete, the same names say that no selected test detected it
         after.results[0].killedByIncomplete = nil
         #expect(DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in nil }, selectedTests: ["AppTests/CartTests/testNew()"])
