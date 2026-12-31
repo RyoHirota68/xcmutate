@@ -96,8 +96,8 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         return closes(type, at: type.index(type.startIndex, offsetBy: name.count), open: "<", close: ">")
     }
 
-    /// Whether the bracket at `start` is closed by the last character of `type` (and not earlier). The `>` of `->`
-    /// does not close an angle bracket.
+    /// Whether the bracket at `start` is closed by the last character of `type` (and not earlier). A closing character
+    /// right after `-` (the `>` of `->`) closes nothing; no valid type has `-]`.
     private static func closes(_ type: String, at start: String.Index, open: Character, close: Character) -> Bool {
         var depth = 0
         var previous: Character?
@@ -106,7 +106,7 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             let c = type[index]
             if c == open {
                 depth += 1
-            } else if c == close && !(c == ">" && previous == "-") {
+            } else if c == close && previous != "-" {
                 depth -= 1
                 if depth == 0 { return type.index(after: index) == type.endIndex }
             }

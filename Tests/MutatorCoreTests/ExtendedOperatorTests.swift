@@ -60,6 +60,10 @@ struct ExtendedOperatorTests {
         #expect(ExtendedOperatorCollector.defaultValue(forType: "Dictionary<String, Int>.Keys") == nil)
         #expect(ExtendedOperatorCollector.defaultValue(forType: "Optional<Int>.Wrapped") == nil)
         #expect(ExtendedOperatorCollector.defaultValue(forType: "[Int].Index") == nil)
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "(Int) -> [Int]") == nil)
+        // Brackets that do not close (source that does not parse) give no value.
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "[Int") == nil)
+        #expect(ExtendedOperatorCollector.defaultValue(forType: "Array<Int") == nil)
         #expect(ExtendedOperatorCollector.defaultValue(forType: "[Int]") == "[]")
         #expect(ExtendedOperatorCollector.defaultValue(forType: "[[Int]]") == "[]")
         #expect(ExtendedOperatorCollector.defaultValue(forType: "[String: [Int]]") == "[:]")
