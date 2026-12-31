@@ -357,7 +357,7 @@ struct ControlRunTests {
     private func run(_ project: Project, mutants count: Int, confirmation: KillConfirmation = .auto, resuming earlier: URL? = nil,
                      runner: TestRunner = .xcodebuild, destination: String = "platform=macOS", restore: (any DestinationRestoring)? = nil,
                      leftovers: WorkCopyLeftovers? = nil, progress: MutantExecutor.ProgressSink? = nil, trustSharedSurvivors: Bool = false,
-                     workers: Int = 1, recorder: ProgressRecorder = .process, in directory: URL) throws -> MutantExecutor {
+                     workers: Int = 1, recorder: ProgressRecorder = .process, timeouts: TimeoutPolicy? = nil, in directory: URL) throws -> MutantExecutor {
         var xcode = XcodeOptions(container: [], scheme: "S", destination: destination, testPlan: nil, extraBuildArguments: [],
                                  extraTestArguments: [], onlyTesting: [], skipTesting: [], buildSettings: [])
         xcode.runner = runner
@@ -373,11 +373,13 @@ struct ControlRunTests {
         }
         project.journal = journal.url
         let invocation = Xcode(options: xcode, derivedData: directory)
-        let executor = MutantExecutor(
-            inputs: .init(session: RunSession(config: config, stop: project.stop, progress: recorder), config: config, journal: journal, xctestrun: directory.appendingPathComponent("none.xctestrun"),
+        var inputs = MutantExecutor.Inputs(session: RunSession(config: config, stop: project.stop, progress: recorder), config: config, journal: journal, xctestrun: directory.appendingPathComponent("none.xctestrun"),
                           xcode: invocation, evidence: BaselineEvidence(testCount: 4, passedTests: 4, skippedTests: 0), selector: project.selector, timeout: 60,
                           baselineTimeout: 60, shared: nil, switchCount: count, confirmation: confirmation, restore: restore, sharedDestination: false,
-                          recheckSurvivors: project.recheck, runner: project, leftovers: leftovers, cleanupProgress: progress),
+                          recheckSurvivors: project.recheck, runner: project, leftovers: leftovers, cleanupProgress: progress)
+        inputs.timeouts = timeouts
+        let executor = MutantExecutor(
+            inputs: inputs,
             workers: (0..<workers).map { MutantExecutor.Worker(index: $0, xcode: invocation) })
         try executor.run(active: (0..<count).map { ConfigJournalAndReportTests.mutant($0) }, reached: Set(0..<count))
         journal.close()
@@ -2832,10 +2834,85 @@ struct ControlRunTests {
         #expect(time.controlShare == 1)
         time.ranAlone(detected: true)
         time.ranAlone(detected: false)
-        time.ranAlone(detected: false)
         time.ranAlone(detected: true)
-        #expect(time.controlShare == 0.5)
+        time.ranAlone(detected: true)
+        #expect(time.controlShare == 0.75)
         #expect(time.aloneRuns == 4)
+    }
+
+    /// A baseline of 100 s, 10 s of it outside the tests: a run alone against narrowed tests is guessed at 10 s, one
+    /// against the whole selection at 100 s, until three of each kind were seen.
+    static let estimateTimeouts = TimeoutPolicy.make(baselineSeconds: 100, suiteSeconds: ["A": 60, "B": 30], factor: 1, constant: 0)
+
+    /// The time left after each result, by the kind of each run alone that is left: mutants 0, 1, 2 and 4 run against
+    /// the whole selection (one test reached them), 3 and 5 against suite A. After three runs of a kind, what they cost
+    /// (next to nothing here) stands for that kind; before, the guess (#616).
+    @Test func theTimeLeftCountsEachRunAloneByWhatItRuns() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.followsSelection = true
+            project.suites = [0: "A", 1: "A", 2: "A", 3: "A", 4: "A", 5: "A"]
+            project.reachedByOneTest = [0, 1, 2, 4]
+            project.behaviours = Dictionary(uniqueKeysWithValues: (0..<6).map { ($0, .passes) })
+            let recorder = ProgressRecorder(heartbeat: .manual)
+            let url = directory.appendingPathComponent("progress.jsonl")
+            try recorder.open(url, append: false)
+            let executor = try run(project, mutants: 6, recorder: recorder, timeouts: Self.estimateTimeouts, in: directory)
+            recorder.finish(exitCode: 0)
+            #expect((0..<6).allSatisfy { executor.results[$0]?.status == .survived }, "\((0..<6).map { executor.results[$0]?.status.rawValue ?? "-" }) \(project.log)")
+            let left = try ProgressRecorderTests.events(url).filter { $0["event"] as? String == "mutant" }.map { $0["remainingSeconds"] as? Int }
+            // 3 whole and 2 narrowed are left; then 2 and 2; then the whole runs were seen three times
+            #expect(left == [320, 220, 20, 10, 10, 0], "\(left) \(project.log)")
+        }
+    }
+
+    /// With runs without mutants between mutants, the guess for a run alone counts the run without mutants that
+    /// follows it when it does not pass, by the share of runs alone so far that did not pass; without them, it does not.
+    @Test func theTimeLeftCountsTheRunsWithoutMutantsAfterRunsAloneThatDidNotPass() throws {
+        for (confirmation, expected) in [(KillConfirmation.auto, 240), (.none, 120)] {
+            try withTemporaryDirectory { directory in
+                let project = Project()
+                project.followsSelection = true
+                project.suites = [0: "A", 1: "A", 2: "A", 3: "A"]
+                project.reachedByOneTest = [3]
+                project.behaviours = [0: .fails, 1: .passes, 2: .passes, 3: .passes]
+                let recorder = ProgressRecorder(heartbeat: .manual)
+                let url = directory.appendingPathComponent("progress.jsonl")
+                try recorder.open(url, append: false)
+                _ = try run(project, mutants: 4, confirmation: confirmation, recorder: recorder, timeouts: Self.estimateTimeouts, in: directory)
+                recorder.finish(exitCode: 0)
+                let left = try ProgressRecorderTests.events(url).filter { $0["event"] as? String == "mutant" }.map { $0["remainingSeconds"] as? Int }
+                // After the detection of mutant 0: two narrowed runs and one of every test are left
+                #expect(left.first == expected, "\(confirmation) \(left) \(project.log)")
+            }
+        }
+    }
+
+    /// What the estimate counts as runs alone: with shared processes, a mutant that a worker runs alone now moves from
+    /// those that wait for a shared process; without them, every queue runs alone. A held mutant that has a result, is
+    /// rechecked, or is queued again is not counted.
+    @Test func theRunsAloneThatTheEstimateCounts() {
+        let m = (0..<8).map(NextStepTests.mutant)
+        let whole: (Mutant) -> Bool = { [0, 2, 4, 6].contains($0.id) }
+        let counts: MutantExecutor.WaitingCounts = (shared: 5, confirm: 1, alone: 2, recheck: 1)
+        // Shared processes: alone 1 queued (0), held 2 (whole) and 3; 4 has a result, 5 is rechecked, 1 is queued
+        let sharing = MutantExecutor.aloneWaiting(counts, sharedGiven: true, directOnly: false, waitingAlone: [m[0], m[1]], shared: [m[6]], confirm: [m[7]],
+                                                  held: [m[2], m[3], m[4], m[5], m[1]], settled: { $0 == 4 }, rechecking: { $0 == 5 }, whole: whole)
+        #expect(sharing.counts == (shared: 3, confirm: 1, alone: 4, recheck: 1))
+        #expect(sharing.whole == 2)
+        // No more move than wait for a shared process
+        let few = MutantExecutor.aloneWaiting((shared: 1, confirm: 0, alone: 0, recheck: 0), sharedGiven: true, directOnly: false, waitingAlone: [],
+                                              shared: [], confirm: [], held: [m[2], m[3]], settled: { _ in false }, rechecking: { _ in false }, whole: whole)
+        #expect(few.counts == (shared: 0, confirm: 0, alone: 1, recheck: 0))
+        // Without shared processes, or given up for processes started by the tool: the counts stand, and the queues for a
+        // shared process and a new process run alone too
+        for (given, directOnly) in [(false, false), (true, true)] {
+            let alone = MutantExecutor.aloneWaiting(counts, sharedGiven: given, directOnly: directOnly, waitingAlone: [m[0], m[1]], shared: [m[6]],
+                                                    confirm: [m[7]], held: [m[2], m[3], m[4], m[5], m[1]], settled: { $0 == 4 }, rechecking: { $0 == 5 },
+                                                    whole: whole)
+            #expect(alone.counts == counts)
+            #expect(alone.whole == 3)
+        }
     }
 
     /// The mutants that the estimate counts as waiting for a run alone: not those queued for a recheck, and the
