@@ -52,6 +52,44 @@ struct ScoreHistoryTests {
         #expect(ScoreHistory.change(of: ScoreHistory.entry(for: unknown, targets: []), after: [first]) == nil)
     }
 
+    /// A resumed run whose check for state left by earlier runs cannot be repeated (#491) has a verdict for every
+    /// mutant and is not interrupted, but is not a whole run: it is not compared, nor compared with (#652).
+    @Test func aRunWhoseLastCheckCannotBeRepeatedIsNotCompared() throws {
+        let a = ScoreHistory.entry(for: Self.report(killed: 6, survived: 4), targets: [])
+        var resumed = Self.report(killed: 9, survived: 1)
+        resumed.checksNotRepeated = ["worker 1"]
+        let b = ScoreHistory.entry(for: resumed, targets: [])
+        let c = ScoreHistory.entry(for: Self.report(killed: 8, survived: 2), targets: [])
+        #expect(!b.complete)
+        #expect(ScoreHistory.change(of: b, after: [a]) == nil)
+        let change = try #require(ScoreHistory.change(of: c, after: [a, b]))
+        #expect(abs(change.points - 20) < 1e-9)
+        #expect(change.previous.score == 0.6)
+        // Its score and counts stay in its entry
+        #expect(b.score == 0.9 && b.counts["Killed"] == 9 && b.counts["Survived"] == 1 && b.mutants == 10)
+
+        // Written to the file and read back
+        let directory = Scratch.unique("xcmutate-history-652")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("history.jsonl")
+        for entry in [a, b] { try ScoreHistory.append(entry, to: file) }
+        let read = ScoreHistory.read(try String(contentsOf: file, encoding: .utf8))
+        #expect(read.entries == [a, b] && read.unreadable == 0)
+        #expect(try #require(ScoreHistory.change(of: c, after: read.entries)).previous.score == 0.6)
+
+        // A merge of shards, one of which was resumed after such a check: the worker's name carries the shard
+        var shards = (1...2).map { ShardTests.shard($0, of: 2, survived: Set(ShardTests.keys.prefix(4))) }
+        shards[1].checksNotRepeated = ["worker 1"]
+        var merged = try ShardMerge.merge(ShardTests.named(shards))
+        merged.scope = "all"
+        merged.reproduction = RunReport.Reproduction(mutantArguments: ["--operators", "boundary"], projectArguments: [], directory: "")
+        #expect(merged.checksNotRepeated == ["worker 1 (shard 2/2)"])
+        let mergedEntry = ScoreHistory.entry(for: merged, targets: [])
+        #expect(!mergedEntry.complete)
+        #expect(mergedEntry.score == 0.9 && mergedEntry.mutants == 40)
+        #expect(try #require(ScoreHistory.change(of: c, after: [a, mergedEntry])).previous.score == 0.6)
+    }
+
     @Test func samplesSayWhetherTheirIntervalsOverlap() throws {
         var before = Self.report(killed: 30, survived: 20)
         before.sampling = RunReport.Sampling(limit: 50, candidates: 500)
