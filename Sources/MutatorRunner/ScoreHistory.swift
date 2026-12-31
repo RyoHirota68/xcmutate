@@ -260,7 +260,7 @@ public enum ScoreHistory {
             if flock(descriptor, operation | LOCK_NB) == 0 { return true }
             let error = errno
             if error == EINTR { continue }
-            if error == EWOULDBLOCK {
+            if error == EAGAIN {  // EWOULDBLOCK: another process holds it
                 guard Date() < deadline else {
                     throw FileError(description: "another process held its lock for the whole wait of \(String(format: "%g", timeout)) seconds")
                 }
