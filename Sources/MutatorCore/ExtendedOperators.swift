@@ -383,7 +383,8 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             // when the `do` holds the whole loop, and so may the statements after the `do`
             if let doStatement = parent.as(DoStmtSyntax.self), doStatement.body.id == item.id, !doStatement.catchClauses.isEmpty {
                 after += doStatement.catchClauses.map(Syntax.init)
-                afterACatch = true
+                // (inside the loop body, the statements after the `do` are already counted)
+                if !insideLoop { afterACatch = true }
             }
             if parent.is(ForStmtSyntax.self) || parent.is(WhileStmtSyntax.self) || parent.is(RepeatStmtSyntax.self) { insideLoop = false }
             item = parent
