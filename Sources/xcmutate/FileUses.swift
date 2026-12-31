@@ -1,3 +1,4 @@
+import ArgumentParser
 import Foundation
 import MutatorRunner
 
@@ -99,7 +100,8 @@ enum FileUses {
 
     /// The first pair of uses that cannot share a file, as a message for a usage error, or nil. Two inputs may share
     /// one; one use is never in conflict with itself (`--history` is read and appended to by design).
-    static func conflict(among uses: [FileUse], involving role: String? = nil) -> String? {
+    /// `command`: what the message says writes over its input (`the run`, `the merge`).
+    static func conflict(among uses: [FileUse], involving role: String? = nil, command: String = "the run") -> String? {
         let identities = uses.map { identity(of: $0.url) }
         for i in uses.indices {
             guard let first = identities[i] else { continue }
@@ -115,7 +117,7 @@ enum FileUses {
                 let path = first.canonical
                 if a.access == .read || b.access == .read {
                     let (input, output) = a.access == .read ? (a, b) : (b, a)
-                    return "\(output.described) and \(input.described) name the same file (\(path)): the run would write over its input; give \(output.role) another path"
+                    return "\(output.described) and \(input.described) name the same file (\(path)): \(command) would write over its input; give \(output.role) another path"
                 }
                 return "\(a.described) and \(b.described) name the same file (\(path)): only one of them would be left; give one of them another path"
             }
@@ -170,12 +172,47 @@ extension Run {
         // they are left out
         let destinations = try Self.reportDestinations(reporter: reporter, report: report, jsonOutput: jsonOutput,
                                                        workURL: workURL ?? URL(fileURLWithPath: "/"), cwd: cwd)
-        for destination in destinations {
-            guard let path = destination.path, workURL != nil || !destination.byDefault else { continue }
+        return uses + FileUses.reports(destinations, includingDefaults: workURL != nil, source: source(ofKey:))
+    }
+}
+
+extension FileUses {
+    /// The reports that are written to files, each with the option that sent it there and its format; standard output
+    /// is no file. `includingDefaults`: also the reports at their default paths (`report/<name>` under the work
+    /// directory). `source`: where the config file gave `report` or `reporter`, by its key.
+    static func reports(_ destinations: [Run.ReportDestination], includingDefaults: Bool, source: (String) -> String? = { _ in nil }) -> [FileUse] {
+        destinations.compactMap { destination in
+            guard let path = destination.path, includingDefaults || !destination.byDefault else { return nil }
             let key = destination.option.hasPrefix("--report ") ? "report" : destination.option.hasPrefix("--reporter ") ? "reporter" : nil
-            uses.append(FileUse(role: destination.byDefault ? "the \(destination.format) report of \(destination.option)" : destination.option,
-                                url: path, access: .write, source: key.flatMap(source(ofKey:)), format: destination.format))
+            return FileUse(role: destination.byDefault ? "the \(destination.format) report of \(destination.option)" : destination.option,
+                           url: path, access: .write, source: key.flatMap(source), format: destination.format)
         }
-        return uses
+    }
+}
+
+extension Merge {
+    /// The files that one `merge` reads and writes (#648), as `Run.fileUses` lists those of a run: the reports of the
+    /// shards and `--baseline-report` are read, `--history` and the reports are written, the reports at their default
+    /// paths under the current directory. Two shard reports at one file are left to `ShardMerge`, which also finds two
+    /// files of one shard.
+    func fileUses(cwd: URL) throws -> [FileUse] {
+        // As merge opens them: the shards and the baseline report through their paths, the history standardized
+        func url(_ path: String) -> URL { URL(fileURLWithPath: path, relativeTo: cwd) }
+        var uses = reports.map { FileUse(role: "the shard report \($0)", url: url($0), access: .read) }
+        if let baselineReport {
+            uses.append(FileUse(role: "--baseline-report", url: url(baselineReport), access: .read))
+        }
+        if let history {
+            uses.append(FileUse(role: "--history", url: url(history).standardizedFileURL, access: .write))
+        }
+        let destinations = try Run.reportDestinations(reporter: reporter, report: report, jsonOutput: nil, workURL: cwd, cwd: cwd)
+        return uses + FileUses.reports(destinations, includingDefaults: true)
+    }
+
+    /// Refuses, before any input is read or output written, an output at the path of an input or of another output.
+    func checkFileUses(cwd: URL) throws {
+        if let problem = FileUses.conflict(among: try fileUses(cwd: cwd), command: "the merge") {
+            throw ValidationError(problem)
+        }
     }
 }

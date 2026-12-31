@@ -965,6 +965,56 @@ extension CommandLineTests {
             }
         }
     }
+
+    /// `merge` refuses an output at the path of an input or of another output before it reads or writes anything
+    /// (#648): exit status 64, the inputs unchanged, no report and no line of history. Distinct paths keep the result
+    /// of the gate, and a shard given twice the merge error.
+    @Test(.enabled(if: Self.available)) func mergeRefusesOutputsAtItsInputs() throws {
+        try withTemporaryDirectory("xcmutate-cli") { directory in
+            func write(_ name: String, _ report: RunReport) throws -> Data {
+                let data = try JSONEncoder().encode(JSONReport(report: report))
+                try data.write(to: directory.appendingPathComponent(name))
+                return data
+            }
+            let survivor = ShardTests.keys.first { ShardAssignment.share(of: $0, count: 2) == 0 }!
+            let a = try write("a.json", ShardTests.shard(1, of: 2, survived: [survivor]))
+            let b = try write("b.json", ShardTests.shard(2, of: 2))
+            try FileManager.default.createSymbolicLink(at: directory.appendingPathComponent("link.json"), withDestinationURL: directory.appendingPathComponent("a.json"))
+            func contents(_ name: String) -> Data? { FileManager.default.contents(atPath: directory.appendingPathComponent(name).path) }
+            func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) }
+            for (given, message) in [
+                (["--report", "json:a.json"], "--report json and the shard report a.json name the same file"),
+                (["--report", "json:out", "--report", "markdown:out"], "--report json and --report markdown name the same file"),
+                (["--history", "out.json", "--report", "json:out.json"], "--history and --report json name the same file"),
+                (["--history", "link.json", "--fail-on-survived"], "--history and the shard report a.json name the same file"),
+                (["--baseline", "a.json", "--report", "json:link.json"], "--report json and the shard report a.json name the same file"),
+            ] {
+                let result = try run(["merge", "a.json", "b.json"] + given, in: directory)
+                #expect(result.status == 64, "\(given): \(result.output)")
+                #expect(result.output.contains(message), "\(given): \(result.output)")
+                #expect(contents("a.json") == a && contents("b.json") == b, "\(given)")
+                #expect(!exists("out") && !exists("out.json") && !exists("report"), "\(given)")
+            }
+            // A shard at the default path of the json report of --reporter json
+            try FileManager.default.createDirectory(at: directory.appendingPathComponent("report"), withIntermediateDirectories: true)
+            try a.write(to: directory.appendingPathComponent("report/mutation.json"))
+            let atDefault = try run(["merge", "report/mutation.json", "b.json", "--reporter", "json"], in: directory)
+            #expect(atDefault.status == 64, "\(atDefault.output)")
+            #expect(atDefault.output.contains("the json report of --reporter json and the shard report report/mutation.json name the same file"), "\(atDefault.output)")
+            #expect(contents("report/mutation.json") == a)
+            // Distinct paths: the reports, one line of history and the exit status of the gate
+            let valid = try run(["merge", "a.json", "b.json", "--report", "json:out.json", "--history", "history.jsonl", "--fail-on-survived"], in: directory)
+            #expect(valid.status == ExitCodes.survived, "\(valid.output)")
+            #expect(exists("out.json"))
+            #expect(contents("history.jsonl").map { String(decoding: $0, as: UTF8.self).split(separator: "\n").count } == 1)
+            #expect(try run(["merge", "a.json", "b.json", "--report", "json:out.json"], in: directory).status == 0)
+            // A shard given twice, through two paths, is still the merge's error
+            let twice = try run(["merge", "a.json", "link.json", "b.json", "--report", "json:twice.json"], in: directory)
+            #expect(twice.status == ExitCodes.infrastructure, "\(twice.output)")
+            #expect(twice.output.contains("merge: shard 1 is given twice"), "\(twice.output)")
+            #expect(!exists("twice.json"))
+        }
+    }
 }
 
 // MARK: agent-guide --task
