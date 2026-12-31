@@ -82,9 +82,11 @@ enum ConfirmationPolicy {
         !narrowed && (rechecking || passedSuitesRunFirst)
     }
 
-    /// A run made while workers ran side by side (`provisional`) that timed out, or that detected the mutant where
-    /// detections are confirmed serially (`confirmsSerially`), is decided by one more run alone at the end.
-    static func defersUntilSerial(provisional: Bool, status: MutantStatus, confirmsSerially: Bool) -> Bool {
-        provisional && (status == .timeout || (status.isDetected && confirmsSerially))
+    /// Whether a run is decided by one more run alone at the end: a Timeout seen before those runs
+    /// (`beforeSerialRuns`), with one worker as with several, since a machine that something else slows down makes a
+    /// slow mutant look like a hang and a Timeout counts as detected (#656); and a detection made while workers ran side
+    /// by side (`provisional`) where detections are confirmed serially (`confirmsSerially`).
+    static func defersUntilSerial(provisional: Bool, beforeSerialRuns: Bool, status: MutantStatus, confirmsSerially: Bool) -> Bool {
+        (beforeSerialRuns && status == .timeout) || (provisional && status.isDetected && confirmsSerially)
     }
 }

@@ -23,9 +23,9 @@ import MutatorCore
 /// another unit detects it, and otherwise runs alone, one at a time. When every unit is paused, the next mutants run
 /// alone, one by one.
 ///
-/// With several workers a Timeout is provisional: the mutant is run once more after the workers are done, alone on
-/// the first destination, and that result is the one reported (a destination that shares the CPU with others is slower,
-/// and a Timeout counts as detected).
+/// A Timeout is provisional, with one worker as with several: the mutant is run once more after every other mutant has
+/// had its run, alone on the first destination, and that result is the one reported (a destination that shares the CPU
+/// with others, or a machine that something outside the run loads, is slower, and a Timeout counts as detected; #656).
 /// How the executor runs the tests. The default (nil in `MutantExecutor.Inputs`) is `xcodebuild`; the tool's own tests
 /// put a model of a project in its place, to exercise the order of runs without a build.
 protocol MutantRunning: Sendable {
@@ -466,7 +466,8 @@ final class MutantExecutor: @unchecked Sendable {
     enum Next: Equatable {
         /// The run is the mutant's result: the driver settles it (`settleResult`).
         case settle
-        /// Seen while workers ran side by side: one more run alone at the end decides (`Schedule.provisional`).
+        /// A Timeout, or a detection seen while workers ran side by side: one more run alone at the end decides
+        /// (`Schedule.provisional`).
         case deferred
         /// A run against the whole selection decides, or the run is being cut short (`queueRecheck`,
         /// `queueFullConfirmation`).
@@ -503,7 +504,8 @@ final class MutantExecutor: @unchecked Sendable {
     }
 
     /// Call with the lock held. A run gave the mutant `status`, with the tests `selected` (nil: the whole selection).
-    /// `provisional`: workers ran side by side; `note` goes with a deferred mutant to its run alone at the end.
+    /// `provisional`: workers ran side by side; `note` goes with a deferred mutant to its run alone at the end. A Timeout
+    /// is deferred until then with one worker too (`ConfirmationPolicy.defersUntilSerial`).
     func conclude(_ mutant: Mutant, status: MutantStatus, selected: [String]?, provisional: Bool, note: String?) -> Next {
         if deferIfProvisional(mutant, status: status, provisional: provisional, note: note) { return .deferred }
         if status == .survived { return queueRecheck(mutant, selected: selected) ? .queued : .settle }
@@ -513,7 +515,8 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Call with the lock held. `ConfirmationPolicy.defersUntilSerial`: true when the mutant was deferred.
     private func deferIfProvisional(_ mutant: Mutant, status: MutantStatus, provisional: Bool, note: String?) -> Bool {
-        guard ConfirmationPolicy.defersUntilSerial(provisional: provisional, status: status, confirmsSerially: confirmsSerially) else { return false }
+        guard ConfirmationPolicy.defersUntilSerial(provisional: provisional, beforeSerialRuns: parallelPhase, status: status,
+                                                   confirmsSerially: confirmsSerially) else { return false }
         if status != .timeout { serialConfirmations += 1 }
         schedule.deferUntilSerial(mutant, note: note)
         return true
@@ -1098,6 +1101,11 @@ final class MutantExecutor: @unchecked Sendable {
     /// tool, `--launch-directly` without sessions, where every run is alone).
     static func aloneSharedProcess(sharedProcesses: Bool, directOnly: Bool) -> Bool? {
         !sharedProcesses || directOnly ? nil : false
+    }
+
+    /// The end of a note about a run made while `workers` workers ran side by side; empty with one worker.
+    static func whileWorkers(_ workers: Int) -> String {
+        workers > 1 ? " while \(workers) workers were running" : ""
     }
 
     /// How the progress line describes the run of a mutant alone: on which worker while several run side by side, in a
@@ -1737,7 +1745,8 @@ final class MutantExecutor: @unchecked Sendable {
             if let warning = Self.moreInFirstRunWarning(sentBack: sentBack, classes: classes, mutants: toRun) { warnings.append(warning) }
         }
 
-        // Results seen while several workers were running that need one more run: alone, on the first destination that is left
+        // Results that need one more run (Timeouts, and detections seen while several workers were running): alone, on the
+        // first destination that is left
         locked { parallelPhase = false }
         if workers.count > 1 {
             let end = Date()
@@ -2804,10 +2813,10 @@ final class MutantExecutor: @unchecked Sendable {
                     canaryDone = true
                     let planned = plan(mutant)
                     ledger.ran(.shared(.timedOut), seconds: hung.seconds)
-                    // A destination that shares the CPU with others is slower: with workers side by side, decided by
-                    // one more run alone at the end
+                    // A destination that shares the CPU with others, or a machine that something else loads, is slower:
+                    // decided by one more run alone at the end (#656)
                     guard conclude(mutant, status: .timeout, selected: planned.selected, provisional: workers.count > 1 && parallelPhase,
-                                   note: "did not finish in time in a shared process while \(workers.count) workers were running") == .settle else { continue }
+                                   note: "did not finish in time in a shared process" + Self.whileWorkers(workers.count)) == .settle else { continue }
                     var observation = MutantObservation(key: mutant.key, id: mutant.id, attempt: 1, exitStatus: -1, timedOut: true, summary: nil,
                                                         activated: true, runnerErrorPattern: nil, durationSeconds: hung.seconds, timeoutSeconds: hung.limit)
                     observation.sharedProcess = true
@@ -3480,7 +3489,7 @@ final class MutantExecutor: @unchecked Sendable {
                 }
                 if deferred {
                     let why = judged.status == .timeout ? "timed out" : "was detected (\(judged.status.rawValue))"
-                    progress("#\(mutant.id) \(why) while \(workers.count) workers were running; it will be run again alone at the end")
+                    progress("#\(mutant.id) \(why)\(Self.whileWorkers(workers.count)); it will be run again alone at the end")
                     return false
                 }
                 // Not written to the journal yet: whether this run is the mutant's result is decided further down (do

@@ -82,6 +82,9 @@ struct ControlRunTests {
             case oneTestStopsOnce
             /// Every run is stopped because one test does not end (the mutant makes it hang).
             case oneTestNeverEnds
+            /// The first run goes past the limit of the whole run (a machine that something else loads); every later
+            /// run passes.
+            case hangsOnce
         }
         /// How often each mutant was run.
         var runs: [Int: Int] = [:]
@@ -308,7 +311,9 @@ struct ControlRunTests {
                 failed = "\(suite ?? "A")/one()"
             case .passesAndLeavesAFile:
                 if let leftoversRoot { FileManager.default.createFile(atPath: leftoversRoot.appendingPathComponent("m\(mutant.id).out").path, contents: Data()) }
-            case .hangs:
+            case .hangsOnce where runs[mutant.id] != 1:
+                break
+            case .hangs, .hangsOnce:
                 return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: -1, timedOut: true, summary: nil, activated: true,
                                           runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
             }
@@ -479,14 +484,15 @@ struct ControlRunTests {
         "crashesWhileBRuns none recheck=true: Crash m0",
         "crashesWhileBRuns full recheck=false: Crash m0 c:T/A m0:all c m0 c m0",
         "crashesWhileBRuns full recheck=true: Crash m0 c:T/A m0:all c m0:all c m0:all",
-        "hangs auto recheck=false: Timeout m0 c:T/A",
-        "hangs auto recheck=true: Timeout m0 c:T/A",
-        "hangs all recheck=false: Timeout m0 c:T/A",
-        "hangs all recheck=true: Timeout m0 c:T/A",
-        "hangs none recheck=false: Timeout m0",
-        "hangs none recheck=true: Timeout m0",
-        "hangs full recheck=false: Timeout m0 c:T/A c m0:all",
-        "hangs full recheck=true: Timeout m0 c:T/A c m0:all",
+        // A Timeout is run once more, alone, after the other mutants (#656)
+        "hangs auto recheck=false: Timeout m0 c:T/A m0",
+        "hangs auto recheck=true: Timeout m0 c:T/A m0:all",
+        "hangs all recheck=false: Timeout m0 c:T/A m0",
+        "hangs all recheck=true: Timeout m0 c:T/A m0:all",
+        "hangs none recheck=false: Timeout m0 m0",
+        "hangs none recheck=true: Timeout m0 m0:all",
+        "hangs full recheck=false: Timeout m0 c:T/A m0:all c m0",
+        "hangs full recheck=true: Timeout m0 c:T/A m0:all c m0:all",
     ]
 
     /// A restore whose put-backs give the reasons of `reasons`, one per put-back (nil once they are used up).
@@ -1112,8 +1118,11 @@ struct ControlRunTests {
         }
     }
 
-    /// One worker and two give the same settled counters. The run counters of each match its own runs: two workers make
-    /// more of them (a run side by side that is deferred to the serial runs is a run), never fewer (#472).
+    /// One worker and two give the same settled counters and verdicts. The run counters of each match its own runs, and
+    /// two workers make every kind of run that one makes (#472). How many runs that is can differ either way: a failure
+    /// that does not come directly after a passing run of the tests without mutants is repeated, and with Timeouts run
+    /// again at the end with one worker as with several (#656), what comes directly before a run depends on the order in
+    /// which the workers finish.
     @Test func twoWorkersCountTheRunsTheyMakeAndTheResultsOfOne() throws {
         let count = Self.schedulingBehaviours.count * 2
         for confirmation in KillConfirmation.allCases where confirmation != .restore {
@@ -1128,7 +1137,10 @@ struct ControlRunTests {
                     expectRunCountersMatchTheLog(two, twoProject, label + ", two workers")
                     #expect(two.executedCount == one.executedCount, "\(label)")
                     #expect(two.breakdown.wholeSelectionStopped == one.breakdown.wholeSelectionStopped, "\(label)")
-                    #expect(two.aloneCount >= one.aloneCount && two.mutantSeconds >= one.mutantSeconds - 1e-9, "\(label)")
+                    #expect(two.aloneCount >= one.aloneCount, "\(label)")
+                    #expect((0..<count).map { two.results[$0]?.status } == (0..<count).map { one.results[$0]?.status }, "\(label)")
+                    let runsOf = { (project: Project) in Set(project.log.filter { $0.hasPrefix("m") }) }
+                    #expect(runsOf(twoProject).isSuperset(of: runsOf(oneProject)), "\(label): \(oneProject.log) / \(twoProject.log)")
                 }
             }
         }
@@ -1970,8 +1982,9 @@ struct ControlRunTests {
             project.behaviours = [0: .startsSlowlyOnce, 1: .neverStarts]
             let executor = try run(project, mutants: 2, in: directory)
             #expect((0..<2).map { executor.results[$0]?.status } == [.survived, .timeout])
-            // Each first run is followed by a run without mutants (it did not pass) and one more run of the mutant
-            #expect(project.log == ["m0", "c", "m0", "m1", "c", "m1"])
+            // Each first run is followed by a run without mutants (it did not pass) and one more run of the mutant. The
+            // Timeout is run again alone at the end, where it is repeated once too (#656)
+            #expect(project.log == ["m0", "c", "m0", "m1", "c", "m1", "c", "m1", "c", "m1"])
             #expect(executor.results[0]?.attempts == 2)
             // The time of a mutant that was stopped twice is that of both runs (the first was left out)
             #expect(abs((executor.results[1]?.durationSeconds ?? 0) - 0.2) < 0.001)
@@ -1987,8 +2000,38 @@ struct ControlRunTests {
             project.behaviours = [0: .oneTestStopsOnce, 1: .oneTestNeverEnds]
             let executor = try run(project, mutants: 2, in: directory)
             #expect((0..<2).map { executor.results[$0]?.status } == [.survived, .timeout])
-            #expect(project.log == ["m0", "c", "m0", "m1", "c", "m1"])
+            #expect(project.log == ["m0", "c", "m0", "m1", "c", "m1", "c", "m1", "c", "m1"])
             #expect(executor.results[0]?.attempts == 2)
+        }
+    }
+
+    /// #656: with one worker a Timeout is provisional too. The mutant is run once more, alone, after the other mutants,
+    /// and that run decides: a run that was slow only once (a loaded machine) is not a Timeout, which would count as a
+    /// detection.
+    @Test func aTimeoutWithOneWorkerIsRunAgainAtTheEnd() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.behaviours = [0: .hangsOnce, 1: .passes, 2: .hangs]
+            let executor = try run(project, mutants: 3, in: directory)
+            #expect((0..<3).map { executor.results[$0]?.status } == [.survived, .survived, .timeout])
+            // Each Timeout is followed by a run without mutants; the runs again come after every other mutant's run
+            #expect(project.log == ["m0", "c", "m1", "m2", "c", "m0", "m2"])
+            #expect(project.runs == [0: 2, 1: 1, 2: 2])
+        }
+    }
+
+    /// #656: a run that is interrupted before the run again at the end leaves the provisional Timeout without a
+    /// verdict (pending), as with several workers; the first run alone does not make it a Timeout.
+    @Test func aTimeoutWithOneWorkerIsPendingWhenTheRunStopsFirst() throws {
+        try withTemporaryDirectory { directory in
+            let project = Project()
+            project.behaviours = [0: .hangs, 1: .passes, 2: .passes]
+            // (The run of m2 is interrupted too, so it is no result either)
+            project.interruptAfter = "m2"
+            let executor = try run(project, mutants: 3, in: directory)
+            #expect((0..<3).map { executor.results[$0]?.status } == [nil, .survived, nil])
+            #expect(Set(executor.pending) == Set([0, 2].map { ConfigJournalAndReportTests.mutant($0).key }))
+            #expect(project.log == ["m0", "c", "m1", "m2"])
         }
     }
 

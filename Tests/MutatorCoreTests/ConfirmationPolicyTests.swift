@@ -105,13 +105,24 @@ import Testing
     }
 
     @Test func aRunWhileWorkersRanSideBySide() {
-        #expect(ConfirmationPolicy.defersUntilSerial(provisional: true, status: .timeout, confirmsSerially: false))
-        #expect(ConfirmationPolicy.defersUntilSerial(provisional: true, status: .killed, confirmsSerially: true))
-        #expect(ConfirmationPolicy.defersUntilSerial(provisional: true, status: .crash, confirmsSerially: true))
-        #expect(!ConfirmationPolicy.defersUntilSerial(provisional: true, status: .killed, confirmsSerially: false))
-        #expect(!ConfirmationPolicy.defersUntilSerial(provisional: true, status: .survived, confirmsSerially: true))
+        #expect(ConfirmationPolicy.defersUntilSerial(provisional: true, beforeSerialRuns: true, status: .timeout, confirmsSerially: false))
+        #expect(ConfirmationPolicy.defersUntilSerial(provisional: true, beforeSerialRuns: true, status: .killed, confirmsSerially: true))
+        #expect(ConfirmationPolicy.defersUntilSerial(provisional: true, beforeSerialRuns: true, status: .crash, confirmsSerially: true))
+        #expect(!ConfirmationPolicy.defersUntilSerial(provisional: true, beforeSerialRuns: true, status: .killed, confirmsSerially: false))
+        #expect(!ConfirmationPolicy.defersUntilSerial(provisional: true, beforeSerialRuns: true, status: .survived, confirmsSerially: true))
+        // The runs alone at the end decide: nothing is deferred again
         for status in [MutantStatus.timeout, .killed, .crash, .survived] {
-            #expect(!ConfirmationPolicy.defersUntilSerial(provisional: false, status: status, confirmsSerially: true))
+            #expect(!ConfirmationPolicy.defersUntilSerial(provisional: false, beforeSerialRuns: false, status: status, confirmsSerially: true))
+        }
+    }
+
+    /// #656: with one worker a Timeout is decided by one more run alone at the end too (a machine that something else
+    /// loads makes a slow mutant look like a hang); the other statuses are not deferred.
+    @Test func aTimeoutWithOneWorker() {
+        #expect(ConfirmationPolicy.defersUntilSerial(provisional: false, beforeSerialRuns: true, status: .timeout, confirmsSerially: false))
+        #expect(ConfirmationPolicy.defersUntilSerial(provisional: false, beforeSerialRuns: true, status: .timeout, confirmsSerially: true))
+        for status in [MutantStatus.killed, .crash, .survived, .runnerError, .notActivated] {
+            #expect(!ConfirmationPolicy.defersUntilSerial(provisional: false, beforeSerialRuns: true, status: status, confirmsSerially: true))
         }
     }
 }
