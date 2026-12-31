@@ -110,7 +110,7 @@ enum SwiftPMResults {
     struct SwiftTestingFile: Equatable {
         /// The cases that are whole.
         var cases: [Case] = []
-        /// The last case of a parse that stopped, or of a `<testsuite>` that holds fewer cases than its `tests`, when
+        /// The case being read when the parse stopped, or the last case of a `<testsuite>` that holds fewer cases than its `tests`, when
         /// no `<failure` of it was read: the test is known, its result is not.
         var uncertain: [Case] = []
         /// Over the `<testsuite>` headers: `tests` + `skipped` (Swift Testing's `tests` leaves the skipped ones out),
@@ -138,6 +138,8 @@ enum SwiftPMResults {
             var suiteStart: Int?
             var suiteCount: (tests: Int, skipped: Int)?
             var countsKnown = true
+            /// A `<testcase>` was started and not ended.
+            var caseOpen = false
             var tests = 0, skipped = 0, issues = 0
             func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
                 switch element {
@@ -148,7 +150,9 @@ enum SwiftPMResults {
                     } else {
                         countsKnown = false; suiteCount = nil
                     }
-                case "testcase": all.append(Case(classname: attributes["classname"] ?? "", name: attributes["name"] ?? "?", failure: nil, skipped: false,
+                case "testcase":
+                    caseOpen = true
+                    all.append(Case(classname: attributes["classname"] ?? "", name: attributes["name"] ?? "?", failure: nil, skipped: false,
                                                  seconds: attributes["time"].flatMap(Double.init)))
                 case "failure", "error": if !all.isEmpty { all[all.count - 1].failure = attributes["message"] ?? element }
                 case "skipped": if !all.isEmpty { all[all.count - 1].skipped = true }
@@ -156,9 +160,10 @@ enum SwiftPMResults {
                 }
             }
             func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
+                if element == "testcase" { caseOpen = false }
                 if element == "testsuite" { endSuite() }
             }
-            /// A `<testsuite>` that ends (or that the parse left open): its count against its cases.
+            /// A `<testsuite>` that ends: its count against its cases.
             func endSuite() {
                 guard let start = suiteStart else { return }
                 // Fewer cases than it counts: cut (more is not something a cut does, and stays as it reads). Its `tests`
@@ -178,9 +183,10 @@ enum SwiftPMResults {
         if !parsed {
             reader.file.incomplete = true
             // The case that was being read when the parse stopped (inside its failure's message, before `<failure` was read)
-            if let last = reader.all.indices.last, reader.all[last].failure == nil { reader.uncertainIndices.insert(last) }
+            if reader.caseOpen, reader.all[reader.all.count - 1].failure == nil { reader.uncertainIndices.insert(reader.all.count - 1) }
         }
-        reader.endSuite()
+        // (A `<testsuite>` that the parse left open needs no count against its cases: the file is incomplete, and the
+        // cases that it closed are whole)
         var file = reader.file
         for (index, c) in reader.all.enumerated() {
             if reader.uncertainIndices.contains(index) { file.uncertain.append(c) } else { file.cases.append(c) }
@@ -227,12 +233,14 @@ enum SwiftPMResults {
         let records = swiftTestingRecords(inLog: log)
         let ran = records.runs.reduce(0, +)
         guard read.incomplete || (read.belowCounts && ran > read.cases.count + read.uncertain.count) else { return .asRead(cases(data)) }
-        // A crash of Swift Testing's process: the cases read so far are what ran, as before
-        if swiftTestingProcessDied(inLog: crashLog ?? log) { return .asRead(cases(data)) }
+        // A crash of Swift Testing's process: the cases read so far are what ran, as before. So too a process that
+        // ended without a line that its run ended (`exit(1)` in a test): the run did not end, which the file as it
+        // reads tells with the test that did not end
+        if swiftTestingProcessDied(inLog: crashLog ?? log) || records.runs.isEmpty { return .asRead(cases(data)) }
         guard let tests = read.tests, let skipped = read.skipped, let issues = read.issues else {
             return .noEvidence("Swift Testing's result file is incomplete, and its headers give no counts")
         }
-        guard !records.runs.isEmpty, ran == tests else {
+        guard ran == tests else {
             return .noEvidence("Swift Testing's result file is incomplete, and its lines that the run ended count \(ran) tests, its headers \(tests)")
         }
         if let record = records.failed.first(where: { $0.issues == nil }) {
@@ -270,8 +278,8 @@ enum SwiftPMResults {
             let found = swiftTestingFunction(record).map { (candidates[$0] ?? []).subtracting(whole).subtracting(used) } ?? []
             guard found.count == 1, let key = found.first, let slash = key.lastIndex(of: "/") else {
                 let inFile = swiftTestingFunction(record).map { f in read.cases.contains { $0.name == f && $0.failure == nil } } ?? false
-                let why = found.count > 1 ? "has a name that \(found.count) tests have"
-                    : inFile ? "has its name only in tests that it holds as passed or skipped" : "matches no test by its name"
+                let why = found.isEmpty ? (inFile ? "has its name only in tests that it holds as passed or skipped" : "matches no test by its name")
+                    : "has a name that \(found.count) tests have"
                 return .noEvidence("Swift Testing's result file is incomplete, and its failed test \(record) is not in it and \(why)")
             }
             used.insert(key)

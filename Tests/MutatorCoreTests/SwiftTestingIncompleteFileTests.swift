@@ -222,9 +222,6 @@ struct SwiftTestingIncompleteFileTests {
         // A failed test whose record was lost: its issue is in the header and not in the records
         let lost = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after 0.001 seconds with 1 issue.\n", with: "")
         #expect(try Self.reason(Self.macFile, lost, known: Self.macKnown)?.contains("count 4 issues, its headers 5") == true)
-        // A process that did not end: no line that the run ended
-        let unended = Self.macLog.replacingOccurrences(of: "✘ Test run with 8 tests in 2 suites failed after 0.001 seconds with 5 issues.\n", with: "")
-        #expect(try Self.reason(Self.macFile, unended, known: Self.macKnown)?.contains("count 0 tests, its headers 8") == true)
         // On Linux, a target whose process did not end
         let target = Self.linuxLog.replacingOccurrences(of: "✘ Test run with 2 tests in 0 suites failed after 0.001 seconds with 1 issue.\n", with: "")
         #expect(try Self.reason(Self.linuxFile, target, known: Self.linuxKnown)?.contains("count 6 tests, its headers 8") == true)
@@ -382,5 +379,115 @@ struct SwiftTestingIncompleteFileTests {
     @Test func theNoteOfAnIncompleteFileIsTheDetail() {
         let log = "✘ Test run with 8 tests\nxcmutate: Swift Testing's result file is incomplete, and its failed test aFails() is not in it and matches no test by its name; no verdict without it; log: /tmp/m.log\n"
         #expect(RunnerErrorPatterns.match(in: log) == "Swift Testing's result file is incomplete, and its failed test aFails() is not in it and matches no test by its name; no verdict without it; log: /tmp/m.log")
+    }
+
+    /// A test that ends the process with `exit(1)`: no line that the run ended, and the file reads as it is, as before
+    /// (the console tells which test did not end).
+    @Test func aProcessThatEndedBeforeItsRunDidReadsAsBefore() throws {
+        let log = Self.macLog.split(separator: "\n").filter { !$0.contains("Test run with") }.joined(separator: "\n")
+        guard case .asRead(let cases) = SwiftPMResults.swiftTesting(try Self.file(Self.macFile), log: log, knownTests: Self.macKnown) else {
+            Issue.record("not read as it is"); return
+        }
+        #expect(cases != nil)
+    }
+
+    static func suites(_ body: String) -> Data { Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n\(body)".utf8) }
+
+    @Test func theCountsOfEachSuiteAreReadAgainstItsCases() {
+        // Whole
+        let whole = SwiftPMResults.readSwiftTesting(Self.suites(#"<testsuite name="T" tests="1" skipped="0" failures="0"><testcase classname="A" name="f()"/></testsuite></testsuites>"#))
+        #expect(!whole.incomplete && !whole.belowCounts && whole.uncertain.isEmpty && whole.cases.count == 1 && whole.tests == 1)
+        // A header without counts gives none
+        let noCounts = SwiftPMResults.readSwiftTesting(Self.suites(#"<testsuite name="T"><testcase classname="A" name="f()"/></testsuite></testsuites>"#))
+        #expect(noCounts.tests == nil && noCounts.skipped == nil && noCounts.issues == nil)
+        // The first of two closed suites is cut (Linux): its last case, without `<failure`, is uncertain
+        let firstCut = SwiftPMResults.readSwiftTesting(Self.suites(#"""
+            <testsuite name="T" tests="2" skipped="0" failures="0"><testcase classname="A" name="f()"/></testsuite>
+            <testsuite name="T" tests="1" skipped="0" failures="0"><testcase classname="B" name="g()"/></testsuite></testsuites>
+            """#))
+        #expect(firstCut.incomplete)
+        #expect(firstCut.uncertain.map(\.identifier) == ["A/f()"])
+        #expect(firstCut.cases.map(\.identifier) == ["B/g()"])
+        // A cut suite without cases leaves the case of the suite before it as it is
+        let empty = SwiftPMResults.readSwiftTesting(Self.suites(#"""
+            <testsuite name="T" tests="1" skipped="0" failures="0"><testcase classname="A" name="f()"/></testsuite>
+            <testsuite name="T" tests="1" skipped="0" failures="0"></testsuite></testsuites>
+            """#))
+        #expect(empty.incomplete)
+        #expect(empty.uncertain.isEmpty)
+        #expect(empty.cases.map(\.identifier) == ["A/f()"])
+    }
+
+    @Test func aParseThatStopsIsIncompleteAndItsLastCaseUncertainUnlessItsFailureWasRead() {
+        // Cut after a whole suite: incomplete, though each suite holds its count
+        let afterSuite = SwiftPMResults.readSwiftTesting(Self.suites(#"<testsuite name="T" tests="1" skipped="0" failures="0"><testcase classname="A" name="f()"/></testsuite><testsu"#))
+        #expect(afterSuite.incomplete)
+        #expect(afterSuite.uncertain.isEmpty)
+        #expect(afterSuite.cases.map(\.identifier) == ["A/f()"])
+        // Cut in its failure's message: the suite holds its count, the case is uncertain
+        let inFailure = SwiftPMResults.readSwiftTesting(Self.suites(#"<testsuite name="T" tests="1" skipped="0" failures="1"><testcase classname="A" name="f()" time="0.1"><failure message="a"#))
+        #expect(inFailure.incomplete)
+        #expect(inFailure.uncertain.map(\.identifier) == ["A/f()"])
+        #expect(inFailure.cases.isEmpty)
+        // Cut after its failure: the case is whole
+        let afterFailure = SwiftPMResults.readSwiftTesting(Self.suites(#"<testsuite name="T" tests="2" skipped="0" failures="1"><testcase classname="A" name="f()" time="0.1"><failure message="a"/></testcase><testca"#))
+        #expect(afterFailure.incomplete)
+        #expect(afterFailure.uncertain.isEmpty)
+        #expect(afterFailure.cases.map(\.identifier) == ["A/f()"])
+    }
+
+    /// A whole file that Swift Testing's lines count more tests for (another process): it reads as it is.
+    @Test func aWholeFileReadsAsItIsWhateverTheLinesCount() throws {
+        let file = #"<testsuites><testsuite name="T" tests="2" skipped="0" failures="1"><testcase classname="A" name="f()"><failure message="x"/></testcase><testcase classname="A" name="g()"/></testsuite></testsuites>"#
+        let log = "✘ Test f() failed after 0.001 seconds with 1 issue.\n✘ Test run with 3 tests in 0 suites failed after 0.001 seconds with 1 issue."
+        guard case .asRead(let cases) = SwiftPMResults.swiftTesting(try Self.file(file), log: log, knownTests: [:]) else {
+            Issue.record("not read as it is"); return
+        }
+        #expect(cases?.count == 2)
+    }
+
+    static let cutInFailure = #"""
+        <testsuites><testsuite name="T" tests="2" skipped="0" failures="2"><testcase classname="A" name="g()"/><testcase classname="A" name="f()" time="0.1"><failure message="a
+        """#
+
+    @Test func theUncertainCaseNamesAFailedTestWithoutTheTestsOfARunWithoutMutants() throws {
+        let log = "✘ Test f() failed after 0.001 seconds with 2 issues.\n✘ Test run with 2 tests in 0 suites failed after 0.001 seconds with 2 issues."
+        guard case .rebuilt(let cases, let passed, let skipped) = SwiftPMResults.swiftTesting(try Self.file(Self.cutInFailure), log: log, knownTests: [:]) else {
+            Issue.record("not rebuilt"); return
+        }
+        #expect(cases.filter { $0.failure != nil }.map(\.identifier) == ["A/f()"])
+        #expect(passed == 0 && skipped == 0)
+    }
+
+    @Test func aTestNamesOneFailedRecordOnly() throws {
+        // Two records of f(), one test f()
+        let log = "✘ Test f() failed after 0.001 seconds with 1 issue.\n✘ Test f() failed after 0.001 seconds with 1 issue.\n✘ Test run with 2 tests in 0 suites failed after 0.001 seconds with 2 issues."
+        #expect(try Self.reason(Self.cutInFailure, log, known: ["A": ["A.f()", "A.g()"]])?.contains("f() is not in it and matches no test by its name") == true)
+        // ... where f() is a whole failed case of the file: not a passed or skipped one
+        let failedCase = #"""
+            <testsuites><testsuite name="T" tests="2" skipped="0" failures="2"><testcase classname="A" name="f()"><failure message="x"/></testcase><testcase classname="A" name="g()" time="0.1"><failure message="a
+            """#
+        #expect(try Self.reason(failedCase, log, known: ["A": ["A.f()", "A.g()"]])?.contains("f() is not in it and matches no test by its name") == true)
+        // A display name without its function matches nothing
+        let display = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after", with: #"✘ Test "A fails" failed after"#)
+        #expect(try Self.reason(Self.macFile, display, known: Self.macKnown)?.contains(#""A fails" is not in it and matches no test by its name"#) == true)
+    }
+
+    @Test func aCrashOfSwiftTestingIsALineOfItsProcessWithASignal() {
+        let helper = "error: Process '/usr/bin/swiftpm-testing-helper --test-bundle-path /w/All.xctest --testing-library swift-testing' exited with unexpected signal code 5"
+        #expect(SwiftPMResults.swiftTestingProcessDied(inLog: "a\n\(helper)\n"))
+        #expect(!SwiftPMResults.swiftTestingProcessDied(inLog: helper.replacingOccurrences(of: "unexpected signal code 5", with: "code 1")))
+        #expect(!SwiftPMResults.swiftTestingProcessDied(inLog: helper.replacingOccurrences(of: "error: Process '", with: "")))
+        #expect(!SwiftPMResults.swiftTestingProcessDied(inLog: "error: Process 'xctest -XCTest A/testB /w/All.xctest' exited with unexpected signal code 5"))
+    }
+
+    @Test func aRunThatPassedIsCounted() {
+        #expect(SwiftPMResults.swiftTestingRecords(inLog: "◇ Test run started.\n✔ Test run with 3 tests in 1 suite passed after 0.001 seconds.").runs == [3])
+    }
+
+    @Test func anXCTestCrashInTheLogKeepsItsVerdictWhenTheFileGivesNoEvidence() throws {
+        let log = Self.macLog + "\nerror: Process 'xctest -XCTest ATests/testX /w/All.xctest' exited with unexpected signal code 5"
+        let summary = try #require(SwiftPMResults.summary(xctest: [], crashedXCTests: [], testing: try Self.file(Self.macFile), log: log, knownTests: [:]))
+        #expect(summary.hasCrash)
     }
 }
