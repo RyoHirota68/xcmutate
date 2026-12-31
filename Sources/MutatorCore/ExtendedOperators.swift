@@ -76,18 +76,44 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
     /// "Another value" that can be built from the return type annotation. nil if the type is unknown, generic, or Bool.
     static func defaultValue(forType raw: String) -> String? {
         let type = raw.replacingSpaces()
-        if type.hasSuffix("?") || type.hasPrefix("Optional<") { return "nil" }
+        if type.hasSuffix("?") || genericType(type, named: "Optional") { return "nil" }
         if type.hasSuffix("!") { return nil }
-        if type.hasPrefix("[") && type.hasSuffix("]") {
+        if type.hasPrefix("[") && closes(type, at: type.startIndex, open: "[", close: "]") {
             return topLevelColon(in: String(type.dropFirst().dropLast())) ? "[:]" : "[]"
         }
-        if type.hasPrefix("Array<") || type.hasPrefix("Set<") { return "[]" }
-        if type.hasPrefix("Dictionary<") { return "[:]" }
+        if genericType(type, named: "Array") || genericType(type, named: "Set") { return "[]" }
+        if genericType(type, named: "Dictionary") { return "[:]" }
         if type == "String" { return "\"\"" }
         let numeric: Set<String> = ["Int", "Int8", "Int16", "Int32", "Int64", "UInt", "UInt8", "UInt16", "UInt32", "UInt64",
                                     "Double", "Float", "CGFloat", "TimeInterval", "Decimal"]
         if numeric.contains(type) { return "0" }
         return nil
+    }
+
+    /// `Name<…>` and nothing after the closing `>`: `Array<Int>`, not the member type `Array<Int>.Index`.
+    private static func genericType(_ type: String, named name: String) -> Bool {
+        guard type.hasPrefix(name + "<") else { return false }
+        return closes(type, at: type.index(type.startIndex, offsetBy: name.count), open: "<", close: ">")
+    }
+
+    /// Whether the bracket at `start` is closed by the last character of `type` (and not earlier). The `>` of `->`
+    /// does not close an angle bracket.
+    private static func closes(_ type: String, at start: String.Index, open: Character, close: Character) -> Bool {
+        var depth = 0
+        var previous: Character?
+        var index = start
+        while index < type.endIndex {
+            let c = type[index]
+            if c == open {
+                depth += 1
+            } else if c == close && !(c == ">" && previous == "-") {
+                depth -= 1
+                if depth == 0 { return type.index(after: index) == type.endIndex }
+            }
+            previous = c
+            index = type.index(after: index)
+        }
+        return false
     }
 
     private static func topLevelColon(in text: String) -> Bool {
