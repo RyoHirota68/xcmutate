@@ -331,6 +331,7 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         var declared: [String: Bool] = [:]  // name: whether it is a `let`; only those not assigned before the switch
         var seen: Set<String> = []          // every name declared so far, with or without a value
         var pendingAssigned: Set<String> = []  // assigned before the switch, by a declaration not found yet
+        var localFunctions: [String: Set<String>] = [:]  // a function declared before the switch: the names its body uses
         var after: [Syntax] = []
         var insideLoop = true
         var item = switchNode
@@ -349,6 +350,8 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
                             if let isLet = uninitialized[name], !pendingAssigned.contains(name) { declared[name] = isLet }
                             pendingAssigned.remove(name)
                         }
+                    } else if let function = statement.item.as(FunctionDeclSyntax.self), let body = function.body {
+                        localFunctions[function.name.text, default: []].formUnion(referencedNames(in: Syntax(body)))
                     } else if let name = assignedName(statement) {
                         pendingAssigned.insert(name)
                     }
@@ -358,7 +361,13 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             item = parent
         }
         guard !declared.isEmpty else { return false }
-        let read = after.reduce(into: Set<String>()) { $0.formUnion(referencedNames(in: $1)) }
+        var read = after.reduce(into: Set<String>()) { $0.formUnion(referencedNames(in: $1)) }
+        // A call of a local function uses what its body uses (and what the functions it calls use)
+        while true {
+            let more = localFunctions.filter { read.contains($0.key) }.values.reduce(read) { $0.union($1) }
+            if more == read { break }
+            read = more
+        }
         let assignedAfter = after.reduce(into: Set<String>()) { $0.formUnion(assignedNames(in: $1)) }
         return declared.contains { name, isLet in
             guard read.contains(name) else { return false }

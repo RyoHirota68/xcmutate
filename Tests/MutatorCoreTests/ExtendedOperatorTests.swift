@@ -546,7 +546,21 @@ struct ExtendedOperatorTests {
         return value
     }
     print(load([.number(1), .open, .number(2), .close]), outside([0, 1]), assignedFirst([0, 2]), notRead([0, 3]), qualified([0, 4]))
-    print(outerAssigned([0, 12]), outerVar([0, 13]), holder())
+    func viaFunction(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            func show() { n += value }
+            func outer() { show() }
+            switch x {
+            case 0: continue
+            default: value = x
+            }
+            outer()
+        }
+        return n
+    }
+    print(outerAssigned([0, 12]), outerVar([0, 13]), holder(), viaFunction([0, 14]))
     print(optional([0, 5]), assignedBefore([0, 6]), shadowed([0, 7]), assignedAgain([0, 8]), shorthand([nil, 9]), captured([0, 10]))
 
     """
@@ -557,7 +571,7 @@ struct ExtendedOperatorTests {
         // own `value`, assignedAgain (123) assigns the `let` again after the switch, shorthand (136) reads it with
         // `guard let cached`, captured (149) with `[value]`; outerAssigned (164) and outerVar (180) declare the inner
         // `let` again under the name of an outer variable (assigned before the loop, or a `var`), and Holder's deinit
-        // (196) is read up to the deinit only.
+        // (196) is read up to the deinit only, viaFunction (217) reads it through the local functions it calls.
         // Made: assignedFirst assigns it before the continue, notRead does not read it after the switch, qualified
         // reads only `box.value`, optional's `var last: Int?` starts as nil, assignedBefore assigns it before the loop
         // (and the continue of shorthand's guard is not inside a switch)
@@ -571,7 +585,7 @@ struct ExtendedOperatorTests {
             let original = try compileSwift(source, in: directory, name: "original", arguments: ["-swift-version", "5"])
             try #require(original.status == 0, "the original must compile:\n\(original.output)")
             // Each skipped continue, as break: the compiler refuses it
-            for line in [14, 28, 108, 123, 136, 149, 164, 180, 196] {
+            for line in [14, 28, 108, 123, 136, 149, 164, 180, 196, 217] {
                 var lines = source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
                 lines[line - 1] = lines[line - 1].replacingOccurrences(of: "continue", with: "break")
                 let mutated = try compileSwift(lines.joined(separator: "\n"), in: directory, name: "skipped\(line)", arguments: ["-swift-version", "5"])
