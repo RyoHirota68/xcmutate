@@ -509,7 +509,6 @@ struct Xcode {
             if !withMutant { state.addTestingTests(SwiftPMResults.testsOfCompleteFile(testing)) }
             let knownTests = state.testingTests
             let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText, knownTests: knownTests)
-            if summary == nil { noteSwiftTestingWithoutEvidence(testing: testing, log: log, text: logText, knownTests: knownTests) }
             // Tests that pass with a process of their own and fail in one (state that one test leaves for another):
             // the run without mutants is made again with --parallel, as before XCTest's lines were read
             let xctestFailed: Bool = {
@@ -526,6 +525,9 @@ struct Xcode {
             }
             if let summary {
                 try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+            } else {
+                // Not before the run without mutants is made again with --parallel above: the log keeps this run's text
+                noteSwiftTestingWithoutEvidence(testing: testing, log: log, text: logText, knownTests: knownTests)
             }
             // (Only with the module in XCTest's names, as macOS writes them: -[Module.Suite test])
             if case .complete(let cases, _) = reading, cases.allSatisfy({ $0.classname.contains(".") }) {
