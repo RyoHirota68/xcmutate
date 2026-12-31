@@ -5,8 +5,9 @@ import Testing
 /// `continue` → `break` inside a `switch` runs the statements after the `switch`. When a variable declared without a
 /// value before the `switch` is then read on a path that has not assigned it (or a `let` is assigned twice), the whole
 /// function does not compile and every mutant of it is lost as CompileError (#622): such a mutant is not made.
-/// Each `continue` of the program says whether its mutant is made (`// made`) or not (`// skipped`); each function
-/// differs from a made one in one thing only.
+/// Each `continue` of the program says whether its mutant is made (`// made`) or not: `// skipped` (the `break` reads a
+/// variable before it is initialized) or `// skipped-once` (the `break` assigns a `let` twice). Each function differs
+/// from a made one in one thing only.
 @Suite("loop-control: a break that would leave a variable uninitialized")
 struct LoopControlInitializationTests {
     static let program = """
@@ -201,7 +202,7 @@ struct LoopControlInitializationTests {
             case 0:
                 label = "zero"
                 text += label
-                continue // skipped
+                continue // skipped-once
             default: break
             }
             label = "n"
@@ -217,7 +218,7 @@ struct LoopControlInitializationTests {
             case 0:
                 label = "zero"
                 text += label
-                continue // skipped
+                continue // skipped-once
             default: break
             }
             if x > 5 { label = "big" } else { label = "small" }
@@ -303,7 +304,7 @@ struct LoopControlInitializationTests {
             case 0:
                 label = "zero"
                 text += label
-                continue // skipped
+                continue // skipped-once
             default: break
             }
             label = "n"
@@ -336,6 +337,34 @@ struct LoopControlInitializationTests {
             default: value = x
             }
             #endif
+            n += value
+        }
+        return n
+    }
+    func declaredInsideIfConfig(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            #if false
+            let value = 0
+            #else
+            let value: Int
+            #endif
+            switch x {
+            case 0: continue // skipped
+            default: value = x
+            }
+            n += value
+        }
+        return n
+    }
+    func backticked(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let `value`: Int
+            switch x {
+            case 0: continue // skipped
+            default: `value` = x
+            }
             n += value
         }
         return n
@@ -458,6 +487,7 @@ struct LoopControlInitializationTests {
           shadowedInTheCase([0, 11]), shadowedByThePattern([0, 12]), letAssignedAgain([0, 13]),
           letAssignedAgainInABranch([0, 14]), varAssignedAgain([0, 15]), readByShorthand([nil, 16]), readByACapture([0, 17]),
           readByALocalFunction([0, 18]), outerVariableAssigned([0, 19]), outerVar([0, 20]), insideIfConfig([0, 21]),
+          declaredInsideIfConfig([0, 29]), backticked([0, 30]),
           loopsInsideASwitch([0, 22], 0), loopInAClosure([0, 23]), loopInANestedFunction([0, 24]), loopInAGetter([0, 25]),
           readAfterAFor([0, 26]), readAfterAWhile([0, 27]), readAfterARepeat([0, 28]))
 
@@ -472,7 +502,7 @@ struct LoopControlInitializationTests {
     @Test func aContinueIsTurnedIntoBreakOnlyWhereTheFunctionStillCompiles() {
         let made = generate(Self.program, options: GeneratorOptions(operators: [.loopControl])).mutants
             .filter { $0.original == "continue" }.map(\.start.line)
-        #expect(Self.marked("made").count == 18 && Self.marked("skipped").count == 15)
+        #expect(Self.marked("made").count == 18 && Self.marked("skipped").count == 14 && Self.marked("skipped-once").count == 3)
         #expect(made == Self.marked("made"))
     }
 
@@ -483,11 +513,13 @@ struct LoopControlInitializationTests {
         try withTemporaryDirectory { directory in
             let original = try compileSwift(Self.program, in: directory, name: "original", arguments: ["-swift-version", "5"])
             try #require(original.status == 0, "the original must compile:\n\(original.output)")
-            for line in Self.marked("skipped") {
+            let expected = Self.marked("skipped").map { ($0, "before being initialized") }
+                + Self.marked("skipped-once").map { ($0, "may only be initialized once") }
+            for (line, message) in expected {
                 var lines = Self.program.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
                 lines[line - 1] = lines[line - 1].replacingOccurrences(of: "continue", with: "break")
                 let mutated = try compileSwift(lines.joined(separator: "\n"), in: directory, name: "skipped\(line)", arguments: ["-swift-version", "5"])
-                #expect(mutated.status != 0 && mutated.output.contains("initialized"), "line \(line):\n\(mutated.output)")
+                #expect(mutated.status != 0 && mutated.output.contains(message), "line \(line):\n\(mutated.output)")
             }
             let result = FileProcessor(options: GeneratorOptions(operators: [.loopControl])).process(source: Self.program, file: "main.swift", firstID: 0)
             expectValidInstrumentation(result)

@@ -315,8 +315,11 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             guard let list = item.parent?.as(CodeBlockItemListSyntax.self) else { continue }
             for statement in list {
                 if statement.id == item.id { break }
-                if let variable = statement.item.as(VariableDeclSyntax.self) {
-                    declaredInCase.formUnion(variable.bindings.flatMap { boundNames(in: Syntax($0.pattern)) })
+                if statement.item.is(VariableDeclSyntax.self) || statement.item.is(IfConfigDeclSyntax.self) {
+                    // A declaration inside `#if` stays in scope after `#endif` (every clause counts)
+                    for variable in statementsOpeningIfConfig(statement).compactMap({ $0.item.as(VariableDeclSyntax.self) }) {
+                        declaredInCase.formUnion(variable.bindings.flatMap { boundNames(in: Syntax($0.pattern)) })
+                    }
                 } else if let name = assignedName(statement) {
                     assignedInCase.insert(name)
                 }
@@ -332,6 +335,10 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         var seen: Set<String> = []          // every name declared so far, with or without a value
         var pendingAssigned: Set<String> = []  // assigned before the switch, by a declaration not found yet
         var localFunctions: [String: Set<String>] = [:]  // a function declared before the switch: the names its body uses
+        func record(_ function: FunctionDeclSyntax) {
+            guard let body = function.body else { return }
+            localFunctions[name(of: function.name), default: []].formUnion(referencedNames(in: Syntax(body)))
+        }
         var after: [Syntax] = []
         var insideLoop = true
         var item = switchNode
@@ -345,14 +352,22 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
                 let index = statements.firstIndex { $0.id == item.id } ?? statements.count
                 if insideLoop { after += statements.dropFirst(index + 1).map(Syntax.init) }
                 for statement in statements[..<index].reversed() {
-                    if let variable = statement.item.as(VariableDeclSyntax.self) {
-                        let uninitialized = Dictionary(uninitializedNames(variable), uniquingKeysWith: { first, _ in first })
-                        for name in variable.bindings.flatMap({ boundNames(in: Syntax($0.pattern)) }) where !seen.contains(name) {
+                    if statement.item.is(VariableDeclSyntax.self) || statement.item.is(IfConfigDeclSyntax.self) {
+                        // The declarations of every clause of an `#if` count (an assignment inside one does not)
+                        let inner = statementsOpeningIfConfig(statement)
+                        let variables = inner.compactMap { $0.item.as(VariableDeclSyntax.self) }
+                        var uninitialized: [String: Bool] = [:]
+                        for variable in variables {
+                            for (name, isLet) in uninitializedNames(variable) where uninitialized[name] == nil { uninitialized[name] = isLet }
+                        }
+                        let names = Set(variables.flatMap { $0.bindings.flatMap { boundNames(in: Syntax($0.pattern)) } })
+                        for name in names where !seen.contains(name) {
                             seen.insert(name)
                             if let isLet = uninitialized[name], !pendingAssigned.contains(name) { declared[name] = isLet }
                         }
-                    } else if let function = statement.item.as(FunctionDeclSyntax.self), let body = function.body {
-                        localFunctions[function.name.text, default: []].formUnion(referencedNames(in: Syntax(body)))
+                        for function in inner.compactMap({ $0.item.as(FunctionDeclSyntax.self) }) { record(function) }
+                    } else if let function = statement.item.as(FunctionDeclSyntax.self) {
+                        record(function)
                     } else if let name = assignedName(statement) {
                         pendingAssigned.insert(name)
                     }
@@ -392,15 +407,29 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         }
     }
 
+    /// The statement, or for an `#if` the statements of all its clauses (nested `#if`s opened too).
+    private static func statementsOpeningIfConfig(_ statement: CodeBlockItemSyntax) -> [CodeBlockItemSyntax] {
+        guard let ifConfig = statement.item.as(IfConfigDeclSyntax.self) else { return [statement] }
+        return ifConfig.clauses.flatMap { clause -> [CodeBlockItemSyntax] in
+            guard let statements = clause.elements?.as(CodeBlockItemListSyntax.self) else { return [] }
+            return statements.flatMap(statementsOpeningIfConfig)
+        }
+    }
+
+    /// A name as written without backticks (`` `value` `` and `value` are one name).
+    private static func name(of token: TokenSyntax) -> String {
+        token.identifier?.name ?? token.text
+    }
+
     /// The names that a pattern binds.
     private static func boundNames(in pattern: Syntax) -> Set<String> {
-        Set(pattern.tokens(viewMode: .sourceAccurate).filter { $0.parent?.is(IdentifierPatternSyntax.self) == true }.map(\.text))
+        Set(pattern.tokens(viewMode: .sourceAccurate).filter { $0.parent?.is(IdentifierPatternSyntax.self) == true }.map(name(of:)))
     }
 
     /// The name of a statement `name = …`.
     private static func assignedName(_ statement: CodeBlockItemSyntax) -> String? {
         guard let infix = statement.item.as(InfixOperatorExprSyntax.self), infix.operator.is(AssignmentExprSyntax.self) else { return nil }
-        return infix.leftOperand.as(DeclReferenceExprSyntax.self)?.baseName.text
+        return infix.leftOperand.as(DeclReferenceExprSyntax.self).map { name(of: $0.baseName) }
     }
 
     /// The names assigned (`name = …`) anywhere in a statement.
@@ -410,7 +439,7 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             guard let reference = token.parent?.as(DeclReferenceExprSyntax.self), reference.baseName.id == token.id,
                   let infix = reference.parent?.as(InfixOperatorExprSyntax.self), infix.leftOperand.id == reference.id,
                   infix.operator.is(AssignmentExprSyntax.self) else { continue }
-            names.insert(token.text)
+            names.insert(name(of: token))
         }
         return names
     }
@@ -422,12 +451,12 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         for token in node.tokens(viewMode: .sourceAccurate) {
             if let reference = token.parent?.as(DeclReferenceExprSyntax.self), reference.baseName.id == token.id {
                 if let member = reference.parent?.as(MemberAccessExprSyntax.self), member.declName.id == reference.id { continue }
-                names.insert(token.text)
+                names.insert(name(of: token))
             } else if let pattern = token.parent?.as(IdentifierPatternSyntax.self),
                       let binding = pattern.parent?.as(OptionalBindingConditionSyntax.self), binding.initializer == nil {
-                names.insert(token.text)
+                names.insert(name(of: token))
             } else if let capture = token.parent?.as(ClosureCaptureSyntax.self), capture.name.id == token.id, capture.initializer == nil {
-                names.insert(token.text)
+                names.insert(name(of: token))
             }
         }
         return names
