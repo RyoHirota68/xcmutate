@@ -1359,6 +1359,23 @@ struct SwiftPMListingCrashTests {
         #expect(SwiftPMResults.listingFailure(inLog: Self.log(indent: "    ")) == nil)
         // Another command than the listing
         #expect(SwiftPMResults.listingFailure(inLog: "error: signalled(11): /usr/bin/swift-frontend -frontend -c x.swift output:\n    boom\n") == nil)
+        // Lines like SwiftPM's before the listing's own: another command, and no number of a signal. They are passed
+        // over, and the listing's line is still read
+        let other = "error: signalled(11): /usr/bin/swift-frontend -frontend -c x.swift output:\n    boom\n"
+        #expect(SwiftPMResults.listingFailure(inLog: other + Self.log())?.signal == 4)
+        #expect(SwiftPMResults.listingFailure(inLog: "error: signalled(x): a --dump-tests-json output:\n" + Self.log())?.signal == 4)
+        // The output ends at the first line that is not indented, also an empty one: a trap message indented after it
+        // belongs to something else
+        let after = Self.log().replacingOccurrences(of: "    SystemPackage/FilePathParsing.swift:43: Assertion failed\n", with: "")
+            .replacingOccurrences(of: "warning: 'src'", with: "\n    Other.swift:1: Fatal error: not the listing\nwarning: 'src'")
+        #expect(SwiftPMResults.listingFailure(inLog: after)?.trap == "*** Program crashed: Illegal instruction at 0x00007f2c1e8a5c2f ***")
+    }
+
+    /// Unchanged by the listing: a run with only Swift Testing's result file, no XCTest's and no crash, has a summary.
+    @Test func aRunWithOnlySwiftTestingsResultFileHasASummary() throws {
+        let xunit = try SwiftPMRunnerTests.write(nil, SwiftPMRunnerTests.passingTesting)
+        let summary = SwiftPMResults.summary(xctest: nil, crashedXCTests: [], testing: SwiftPMResults.swiftTestingFile(for: xunit), log: "")
+        #expect(summary != nil && summary?.hasCrash == false && (summary?.totalTestCount ?? 0) > 0)
     }
 
     @Test func aCrashWhileListingIsACrash() throws {
