@@ -1126,6 +1126,10 @@ import Testing
             #expect(stopped?.stage == "baseline")
             #expect(stopped?.message.hasPrefix("tests fail with all mutants off (status ") == true, "\(stopped?.message ?? "")")
             #expect(stopped?.message.contains("): aFails() (Swift Testing's result file is incomplete, and its failed test aFails() is not in it and matches no test by its name; log: /tmp/b.log)") == true, "\(stopped?.message ?? "")")
+            // The last note decides: the run with --parallel that followed gave no evidence for another reason
+            fake.testLog += "\(Xcode.unreadableNote) (the process of A/b() ended before the test did); no verdict without them\n"
+            let later = refusal { _ = try baseline(session, selection, fake) }
+            #expect(later?.message == "the run without mutants gives no result: XCTest's lines do not tell what ran (the process of A/b() ended before the test did)")
         }
     }
 
