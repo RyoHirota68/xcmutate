@@ -323,36 +323,40 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             }
         }
         assignedInCase.subtract(declaredInCase)
-        // From the switch outward: variables declared without a value before it (up to the function), the names that
-        // plain assignments before it give a value, and the statements after it that the break would run (up to the
-        // loop body)
-        var declared: [String: Bool] = [:]  // name: whether it is a `let`
-        var assignedBefore: Set<String> = []
+        // From the switch outward: variables declared without a value before it (up to the declaration that holds the
+        // loop), and the statements after it that the break would run (up to the loop body). A name means the innermost
+        // declaration of it that is in scope, so each statement list is read from the switch backward: a plain
+        // assignment (`name = …`) belongs to the first declaration of its name found before it, and a declaration
+        // hides those of the same name further out
+        var declared: [String: Bool] = [:]  // name: whether it is a `let`; only those not assigned before the switch
+        var seen: Set<String> = []          // every name declared so far, with or without a value
+        var pendingAssigned: Set<String> = []  // assigned before the switch, by a declaration not found yet
         var after: [Syntax] = []
         var insideLoop = true
         var item = switchNode
         while let parent = item.parent {
-            if parent.is(ClosureExprSyntax.self) || parent.is(FunctionDeclSyntax.self) || parent.is(InitializerDeclSyntax.self)
-                || parent.is(AccessorDeclSyntax.self) || parent.is(SourceFileSyntax.self) { break }
+            if parent.is(ClosureExprSyntax.self) || parent.is(AccessorBlockSyntax.self) || parent.is(SourceFileSyntax.self)
+                || (parent.isProtocol(DeclSyntaxProtocol.self) && !parent.is(VariableDeclSyntax.self) && !parent.is(IfConfigDeclSyntax.self)) { break }
             if let list = parent.as(CodeBlockItemListSyntax.self) {
-                var before = true
-                for statement in list {
-                    if statement.id == item.id { before = false; continue }
-                    if before {
-                        if let variable = statement.item.as(VariableDeclSyntax.self) {
-                            for (name, isLet) in uninitializedNames(variable) { declared[name] = isLet }
-                        } else if let name = assignedName(statement) {
-                            assignedBefore.insert(name)
+                let statements = Array(list)
+                let index = statements.firstIndex { $0.id == item.id } ?? statements.count
+                if insideLoop, index < statements.count { after += statements[(index + 1)...].map(Syntax.init) }
+                for statement in statements[..<index].reversed() {
+                    if let variable = statement.item.as(VariableDeclSyntax.self) {
+                        let uninitialized = Dictionary(uninitializedNames(variable), uniquingKeysWith: { first, _ in first })
+                        for name in variable.bindings.flatMap({ boundNames(in: Syntax($0.pattern)) }) where !seen.contains(name) {
+                            seen.insert(name)
+                            if let isLet = uninitialized[name], !pendingAssigned.contains(name) { declared[name] = isLet }
+                            pendingAssigned.remove(name)
                         }
-                    } else if insideLoop {
-                        after.append(Syntax(statement))
+                    } else if let name = assignedName(statement) {
+                        pendingAssigned.insert(name)
                     }
                 }
             }
             if parent.is(ForStmtSyntax.self) || parent.is(WhileStmtSyntax.self) || parent.is(RepeatStmtSyntax.self) { insideLoop = false }
             item = parent
         }
-        for name in assignedBefore { declared[name] = nil }
         guard !declared.isEmpty else { return false }
         let read = after.reduce(into: Set<String>()) { $0.formUnion(referencedNames(in: $1)) }
         let assignedAfter = after.reduce(into: Set<String>()) { $0.formUnion(assignedNames(in: $1)) }

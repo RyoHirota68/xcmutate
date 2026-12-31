@@ -493,7 +493,60 @@ struct ExtendedOperatorTests {
         }
         return n
     }
+    func outerAssigned(_ xs: [Int]) -> Int {
+        var value: Int
+        value = 0
+        var n = value
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0: continue
+            default: value = x
+            }
+            n += value
+        }
+        return n
+    }
+    func outerVar(_ xs: [Int]) -> String {
+        var label: String
+        var text = ""
+        for x in xs {
+            let label: String
+            switch x {
+            case 0:
+                label = "zero"
+                text += label
+                continue
+            default: break
+            }
+            label = "n"
+            text += label
+        }
+        label = text
+        return label
+    }
+    final class Holder {
+        var xs: [Int] = [0, 11]
+        var n = 0
+        deinit {
+            for x in xs {
+                let value: Int
+                switch x {
+                case 0: continue
+                default: value = x
+                }
+                n += value
+            }
+        }
+    }
+    func holder() -> Int {
+        let value: Int
+        value = 1
+        _ = Holder()
+        return value
+    }
     print(load([.number(1), .open, .number(2), .close]), outside([0, 1]), assignedFirst([0, 2]), notRead([0, 3]), qualified([0, 4]))
+    print(outerAssigned([0, 12]), outerVar([0, 13]), holder())
     print(optional([0, 5]), assignedBefore([0, 6]), shadowed([0, 7]), assignedAgain([0, 8]), shorthand([nil, 9]), captured([0, 10]))
 
     """
@@ -502,7 +555,9 @@ struct ExtendedOperatorTests {
         let ms = mutants(Self.uninitializedAfterSwitch, [.loopControl])
         // Skipped: load (line 14) and outside (28) read the variable after the switch, shadowed (108) assigns only its
         // own `value`, assignedAgain (123) assigns the `let` again after the switch, shorthand (136) reads it with
-        // `guard let cached`, captured (149) with `[value]`.
+        // `guard let cached`, captured (149) with `[value]`; outerAssigned (164) and outerVar (180) declare the inner
+        // `let` again under the name of an outer variable (assigned before the loop, or a `var`), and Holder's deinit
+        // (196) is read up to the deinit only.
         // Made: assignedFirst assigns it before the continue, notRead does not read it after the switch, qualified
         // reads only `box.value`, optional's `var last: Int?` starts as nil, assignedBefore assigns it before the loop
         // (and the continue of shorthand's guard is not inside a switch)
@@ -516,11 +571,11 @@ struct ExtendedOperatorTests {
             let original = try compileSwift(source, in: directory, name: "original", arguments: ["-swift-version", "5"])
             try #require(original.status == 0, "the original must compile:\n\(original.output)")
             // Each skipped continue, as break: the compiler refuses it
-            for line in [14, 28, 108, 123, 136, 149] {
+            for line in [14, 28, 108, 123, 136, 149, 164, 180, 196] {
                 var lines = source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
                 lines[line - 1] = lines[line - 1].replacingOccurrences(of: "continue", with: "break")
                 let mutated = try compileSwift(lines.joined(separator: "\n"), in: directory, name: "skipped\(line)", arguments: ["-swift-version", "5"])
-                #expect(mutated.status != 0 && mutated.output.contains(line == 123 ? "may only be initialized once" : "before being initialized"), "line \(line):\n\(mutated.output)")
+                #expect(mutated.status != 0 && mutated.output.contains([123, 180].contains(line) ? "may only be initialized once" : "before being initialized"), "line \(line):\n\(mutated.output)")
             }
             // The mutants that are made compile, embedded together
             let result = FileProcessor(options: GeneratorOptions(operators: [.loopControl])).process(source: source, file: "main.swift", firstID: 0)
