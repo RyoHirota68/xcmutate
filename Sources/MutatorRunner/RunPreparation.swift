@@ -655,7 +655,9 @@ extension RunSession {
                 }
                 throw RunError.stage("baseline", "the run without mutants gives no result: " + reason, log: baselineLog.path)
             }
-            throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)\(baselineOutcome.timedOut ? ", timed out" : ""))" + failures + filterNote, log: baselineLog.path)
+            // Failed tests that are not named, and why (#633)
+            let incomplete = baselineSummary?.failuresIncomplete.map { " (\($0))" } ?? ""
+            throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)\(baselineOutcome.timedOut ? ", timed out" : ""))\(incomplete)" + failures + filterNote, log: baselineLog.path)
         }
         // A run with 0 tests is not treated as "passed" (e.g. when --select-tests auto or the --only-testing arguments match no test)
         guard summary.totalTestCount > 0 else {

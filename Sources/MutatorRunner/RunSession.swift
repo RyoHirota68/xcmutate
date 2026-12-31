@@ -1265,6 +1265,16 @@ public final class RunSession {
         RunEnd.checksNotRepeatable(recorded: stopped.map(\.workers)).map { "worker \($0 + 1)" }
     }
 
+    /// The failed tests of the run without mutants after the last mutant, for its warning: as for a mutant, and failed
+    /// tests that are not named said as such (#633).
+    static func finalFailures(_ summary: TestSummary?, crashes: [TestSummary.Failure]) -> String {
+        guard let summary else { return "unknown" }
+        if summary.failuresIncomplete != nil, crashes.isEmpty {
+            return MutantExecutor.failedTestsText(summary.failures.filter(\.namesATest).map(\.test), incomplete: true)
+        }
+        return MutantExecutor.failureWords(failed: summary.failures.map(\.test), crashes: crashes)
+    }
+
     /// Where the final baseline ran, for its warnings: nothing for the first worker, which is the run's destination.
     static func finalBaselinePlace(worker index: Int, description: String) -> String {
         index == 0 ? "" : " on worker \(index + 1) (\(description))"

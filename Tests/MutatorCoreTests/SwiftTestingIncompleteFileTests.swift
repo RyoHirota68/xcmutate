@@ -234,6 +234,8 @@ struct SwiftTestingIncompleteFileTests {
         #expect(summary.failuresIncomplete?.hasPrefix("Swift Testing's result file is incomplete, and its failed test aFails()") == true)
         // The tests that are not named stand in one entry that names no test, whose message names no test either
         #expect(summary.failures.filter { !$0.namesATest }.map(\.message) == ["2 failed Swift Testing tests not named"])
+        // First, so that a list cut to its first entries keeps it
+        #expect(summary.failures.first?.test == "?")
         #expect(!summary.hasCrash)
         let judged = Judgement.classify(exitStatus: 1, timedOut: false, summary: summary, activated: true, timeout: 60, runnerErrorPattern: nil, baseline: Self.baseline)
         #expect(judged.status == .killed)

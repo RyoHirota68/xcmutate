@@ -1416,8 +1416,9 @@ enum SwiftPMResults {
         // Failed tests that are not named (#633): one entry that names no test, so that none of them reads as a test
         // that detected the mutant, counted as many times as there are such tests
         let failed = Set(failures.map(\.test)).count + unnamed
+        // (First, so that a list cut to its first entries keeps it)
         if unnamed > 0 {
-            failures.append(TestSummary.Failure(test: "?", message: "\(unnamed) failed Swift Testing \(unnamed == 1 ? "test" : "tests") not named"))
+            failures.insert(TestSummary.Failure(test: "?", message: "\(unnamed) failed Swift Testing \(unnamed == 1 ? "test" : "tests") not named"), at: 0)
         }
         // The tests of an incomplete Swift Testing file that are counted by its headers only (#621)
         let skipped = all.filter(\.skipped).count + skippedOutside
