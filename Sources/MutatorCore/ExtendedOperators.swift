@@ -335,6 +335,7 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         }
         var after: [Syntax] = []
         var insideLoop = true
+        var afterACatch = false  // a `do` around the loop has a catch, which may go on with the statements after the `do`
         var item = switchNode
         while let parent = item.parent {
             // The walk stops at the closure or the declaration that holds the loop (an accessor block's body is held by
@@ -344,7 +345,7 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             if let list = parent.as(CodeBlockItemListSyntax.self) {
                 let statements = Array(list)
                 let index = statements.firstIndex { $0.id == item.id } ?? statements.count
-                if insideLoop { after += statements.dropFirst(index + 1).map(Syntax.init) }
+                if insideLoop || afterACatch { after += statements.dropFirst(index + 1).map(Syntax.init) }
                 for statement in statements[..<index].reversed() {
                     if statement.item.is(VariableDeclSyntax.self) || statement.item.is(IfConfigDeclSyntax.self) {
                         // The declarations of every clause of an `#if` count, whichever clause is active: a name left
@@ -379,9 +380,10 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
                 }
             }
             // A `catch` of a `do` whose body holds the switch runs after it too (when a later statement throws), also
-            // when the `do` holds the whole loop
-            if let doStatement = parent.as(DoStmtSyntax.self), doStatement.body.id == item.id {
+            // when the `do` holds the whole loop, and so may the statements after the `do`
+            if let doStatement = parent.as(DoStmtSyntax.self), doStatement.body.id == item.id, !doStatement.catchClauses.isEmpty {
                 after += doStatement.catchClauses.map(Syntax.init)
+                afterACatch = true
             }
             if parent.is(ForStmtSyntax.self) || parent.is(WhileStmtSyntax.self) || parent.is(RepeatStmtSyntax.self) { insideLoop = false }
             item = parent
