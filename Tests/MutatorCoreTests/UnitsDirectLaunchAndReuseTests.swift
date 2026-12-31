@@ -819,6 +819,139 @@ struct ReuseTests {
         #expect(decide(Self.files(["App/Cart.swift": Self.product + "// x"])).reusable.isEmpty)
     }
 
+    // Issue #658: a helper written next to other tests. `testBoundary` kills `x >= 0` of `positive` with the value of
+    // `sample()`, which the other file declares beside an unrelated test
+    static let boundaryTests = """
+    import XCTest
+    @testable import App
+    final class BoundaryTests: XCTestCase {
+        func testBoundary() { XCTAssertFalse(positive(sample())) }
+    }
+    """
+    static func fixtureTests(_ helper: String = "func sample() -> Int { 0 }", test: String = "func testUnrelated() { XCTAssertTrue(true) }") -> String {
+        "import XCTest\nfinal class FixtureTests: XCTestCase {\n    \(test)\n}\n\(helper)\n"
+    }
+    static func mixed(_ changes: [String: String?] = [:]) -> [String: String] {
+        var changed: [String: String?] = ["AppTests/BoundaryTests.swift": boundaryTests, "AppTests/FixtureTests.swift": fixtureTests()]
+        for (path, text) in changes { changed[path] = text }
+        return files(changed).compactMapValues { $0 }
+    }
+
+    /// A file that declares tests and also something other files can use counts, whole, as shared test code: a
+    /// change of its helper can change what a test elsewhere checks (the killing test's own files are unchanged), so
+    /// no Killed is taken over and none is carried into the next store. A file with tests and only private helpers
+    /// keeps the fast path: a change there runs again only the mutants that its own tests killed.
+    @Test func aHelperDeclaredNextToTestsIsSharedTestCode() {
+        let state = Self.state(Self.mixed())
+        #expect(TestDeclarations.scan(source: Self.fixtureTests()).sharedDeclarations == ["func sample"])
+        // Its tests are still indexed
+        #expect(state.files(ofTest: "FixtureTests/testUnrelated()")?.keys.sorted() == ["AppTests/FixtureTests.swift"])
+        #expect(state.files(ofTest: "BoundaryTests/testBoundary()")?.keys.sorted() == ["AppTests/BoundaryTests.swift"])
+        let declarations = ["boundary": "d1", "k2": "d2"]
+        let store = Reuse.updated(nil, environment: "env", state: state,
+                                  results: [Self.killed("boundary", by: ["BoundaryTests/testBoundary()"]), Self.killed("k2", by: ["PriceTests/rounding()"])],
+                                  declarations: declarations, commit: nil, confirmation: .auto)
+        #expect(store.supportRule == ReuseState.supportRule)
+        let all: Set<String> = ["BoundaryTests/testBoundary()", "FixtureTests/testUnrelated()", "CartTests/testTotal()", "PriceTests/rounding()", "PriceTests/more()"]
+        func decide(_ files: [String: String]) -> Reuse.Decision {
+            Reuse.decide(store: store, environment: "env", state: Self.state(files), declarations: declarations, baselineTests: all, confirmation: .auto)
+        }
+        // Unchanged input: taken over
+        #expect(decide(Self.mixed()).reusable.keys.sorted() == ["boundary", "k2"])
+        // The helper changed, added (a second one) or removed: nothing is taken over
+        let shared = "shared test code changed since the earlier run"
+        for (what, helper) in [("changed", "func sample() -> Int { -1 }"), ("added", "func sample() -> Int { 0 }\nfunc other() -> Int { 1 }"), ("removed", "")] {
+            let changed = Self.mixed(["AppTests/FixtureTests.swift": Self.fixtureTests(helper)])
+            let decision = decide(changed)
+            #expect(decision.reusable.isEmpty, "\(what)")
+            #expect(decision.refusal?.contains(shared) == true, "\(what): \(decision.refusal ?? "")")
+            // The store of that run drops the stale entries and keeps only what the run itself killed
+            let next = Reuse.updated(store, environment: "env", state: Self.state(changed), results: [Self.killed("k2", by: ["PriceTests/rounding()"])],
+                                     declarations: declarations, commit: nil, confirmation: .auto)
+            #expect(next.entries.keys.sorted() == ["k2"], "\(what)")
+        }
+        // A helper added to a file that had only tests
+        let before = Self.state(Self.files(["AppTests/BoundaryTests.swift": Self.boundaryTests, "AppTests/FixtureTests.swift": Self.fixtureTests("")]))
+        #expect(before.supportState != state.supportState)
+        // A test-only edit of the mixed file is a change of the whole file
+        #expect(decide(Self.mixed(["AppTests/FixtureTests.swift": Self.fixtureTests(test: "func testUnrelated() { XCTAssertTrue(1 == 1) }")])).reusable.isEmpty)
+        // A static helper of a Swift Testing suite is visible to other files
+        let suite = "import Testing\n@Suite struct Samples {\n    static func sample() -> Int { 0 }\n    @Test func unrelated() {}\n}\n"
+        let suiteChanged = suite.replacingOccurrences(of: "{ 0 }", with: "{ -1 }")
+        #expect(Self.state(Self.mixed(["AppTests/FixtureTests.swift": suite])).supportState
+                != Self.state(Self.mixed(["AppTests/FixtureTests.swift": suiteChanged])).supportState)
+        // A private helper is not: a change of that file runs again only what its own tests killed
+        let privateHelper = Self.mixed(["AppTests/FixtureTests.swift": Self.fixtureTests("private func sample() -> Int { 0 }")])
+        let privateChanged = Self.mixed(["AppTests/FixtureTests.swift": Self.fixtureTests("private func sample() -> Int { -1 }")])
+        #expect(Self.state(privateHelper).supportState == Self.state(privateChanged).supportState)
+        #expect(Self.state(privateHelper).supportState == Self.state(Self.files(["AppTests/FixtureTests.swift": Self.fixtureTests("")])).supportState)
+        // An unrelated file with tests only: the fast path as before
+        #expect(decide(Self.mixed(["AppTests/PriceTests.swift": Self.priceTests + "\n"])).reusable.keys.sorted() == ["boundary"])
+        // A resource and the superclass of a killing test: as before
+        #expect(decide(Self.mixed(["AppTests/Fixtures/data.json": "[]"])).refusal?.contains(shared) == true)
+        let inherited = Reuse.updated(nil, environment: "env", state: state, results: [Self.killed("k1", by: ["CartTests/testTotal()"])],
+                                      declarations: ["k1": "d1"], commit: nil, confirmation: .auto)
+        #expect(Reuse.decide(store: inherited, environment: "env", state: Self.state(Self.mixed(["AppTests/BaseCase.swift": Self.baseCase + "\n"])),
+                             declarations: ["k1": "d1"], baselineTests: all, confirmation: .auto).reusable.isEmpty)
+        #expect(Reuse.decide(store: inherited, environment: "env", state: state, declarations: ["k1": "d1"], baselineTests: all,
+                             confirmation: .auto).reusable.keys.sorted() == ["k1"])
+    }
+
+    /// A store written before the rule of #658 has the support state of the older rule: not one of its entries is
+    /// taken over or carried over, and the refusal says why.
+    @Test func aStoreOfTheOlderSupportRuleIsNotTakenOver() throws {
+        let state = Self.state(Self.mixed())
+        let killers = try #require(state.files(ofTest: "BoundaryTests/testBoundary()"))
+        let files = String(decoding: try JSONEncoder().encode(killers), as: UTF8.self)
+        // The support state as the older rule computed it: the helpers that declare no tests, without the rule marker
+        var older = PortableSHA256()
+        for path in ["AppTests/Fixtures/data.json", "AppTests/Helpers.swift"] {
+            let data = Data((Self.mixed()[path] ?? "").utf8)
+            older.update(data: Data(path.utf8))
+            older.update(data: Data([0]))
+            older.update(data: Data(ReuseState.sha256(data).utf8))
+        }
+        let olderSupport = older.finalize().map { String(format: "%02x", $0) }.joined()
+        #expect(olderSupport != state.supportState)
+        let json = """
+        {"version": 1, "toolVersion": "\(ToolInfo.version)", "environment": "env", "productState": "\(state.productState)",
+         "supportState": "\(olderSupport)", "entries": {"boundary": {"declaration": "d1", "recordedAt": "2026-01-01T00:00:00Z",
+         "confirmation": "auto", "killers": [{"test": "BoundaryTests/testBoundary()", "files": \(files)}]}}}
+        """
+        let legacy = try JSONDecoder().decode(ReuseStore.self, from: Data(json.utf8))
+        #expect(legacy.supportRule == nil)
+        let decision = Reuse.decide(store: legacy, environment: "env", state: state, declarations: ["boundary": "d1"],
+                                    baselineTests: ["BoundaryTests/testBoundary()"], confirmation: .auto)
+        #expect(decision.reusable.isEmpty)
+        #expect(decision.refusal?.contains("did not count helpers declared in files with tests") == true, "\(decision.refusal ?? "")")
+        let next = Reuse.updated(legacy, environment: "env", state: state, results: [], declarations: ["boundary": "d1"], commit: nil, confirmation: .auto)
+        #expect(next.entries.isEmpty)
+        #expect(next.supportRule == ReuseState.supportRule)
+
+        // Without a file of tests and shared declarations the two rules hash the same files: the rule marker alone
+        // keeps such a store from being taken over
+        let plain = Self.state(Self.files())
+        var olderPlain = PortableSHA256()
+        for path in ["AppTests/Fixtures/data.json", "AppTests/Helpers.swift"] {
+            olderPlain.update(data: Data(path.utf8))
+            olderPlain.update(data: Data([0]))
+            olderPlain.update(data: Data(ReuseState.sha256(Data((Self.files()[path] ?? "").utf8)).utf8))
+        }
+        #expect(olderPlain.finalize().map { String(format: "%02x", $0) }.joined() != plain.supportState)
+        // What the rule hashes: its marker and a separator first, then each file (path, separator, content hash), so
+        // that another rule gives another support state for the same files
+        var current = PortableSHA256()
+        current.update(data: Data("support-rule=\(ReuseState.supportRule)".utf8))
+        current.update(data: Data([0]))
+        for path in ["AppTests/Fixtures/data.json", "AppTests/Helpers.swift"] {
+            current.update(data: Data(path.utf8))
+            current.update(data: Data([0]))
+            current.update(data: Data(ReuseState.sha256(Data((Self.files()[path] ?? "").utf8)).utf8))
+        }
+        #expect(current.finalize().map { String(format: "%02x", $0) }.joined() == plain.supportState)
+        #expect(ReuseState.supportRule == 2)
+    }
+
     @Test func theStoreFollowsTheLatestRun() {
         let state = Self.state(Self.files())
         let declarations = ["k1": "d1", "k2": "d2"]
