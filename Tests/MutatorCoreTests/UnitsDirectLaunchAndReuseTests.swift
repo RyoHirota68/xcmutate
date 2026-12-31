@@ -927,6 +927,17 @@ struct ReuseTests {
         let next = Reuse.updated(legacy, environment: "env", state: state, results: [], declarations: ["boundary": "d1"], commit: nil, confirmation: .auto)
         #expect(next.entries.isEmpty)
         #expect(next.supportRule == ReuseState.supportRule)
+
+        // Without a file of tests and shared declarations the two rules hash the same files: the rule marker alone
+        // keeps such a store from being taken over
+        let plain = Self.state(Self.files())
+        var olderPlain = PortableSHA256()
+        for path in ["AppTests/Fixtures/data.json", "AppTests/Helpers.swift"] {
+            olderPlain.update(data: Data(path.utf8))
+            olderPlain.update(data: Data([0]))
+            olderPlain.update(data: Data(ReuseState.sha256(Data((Self.files()[path] ?? "").utf8)).utf8))
+        }
+        #expect(olderPlain.finalize().map { String(format: "%02x", $0) }.joined() != plain.supportState)
     }
 
     @Test func theStoreFollowsTheLatestRun() {

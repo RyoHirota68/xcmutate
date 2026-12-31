@@ -250,7 +250,7 @@ public enum Reuse {
             return Decision(refusal: "files outside the tests changed since the earlier run (any such change can alter any result)")
         }
         guard store.supportState == state.supportState else {
-            guard store.supportRule == ReuseState.supportRule else {
+            guard store.supportRule != nil else {
                 return Decision(refusal: "the earlier run was made by a version that did not count helpers declared in files with tests as shared test code")
             }
             return Decision(refusal: "shared test code changed since the earlier run: test-side files that declare no tests (helpers, resources), or files with tests that also declare something other files can use (a helper function, a type, an extension, a static member of a suite)")
