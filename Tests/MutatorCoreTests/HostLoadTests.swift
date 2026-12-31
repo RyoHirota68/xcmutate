@@ -14,6 +14,15 @@ struct HostLoadTests {
     MemAvailable:      35840 kB
     Buffers:            1024 kB
     """
+    static let stat = """
+    cpu  9000 0 3000 80000 100 0 50 0 0 0
+    cpu0 2250 0 750 20000 25 0 12 0 0 0
+    cpu1 2250 0 750 20000 25 0 12 0 0 0
+    cpu2 2250 0 750 20000 25 0 13 0 0 0
+    cpu3 2250 0 750 20000 25 0 13 0 0 0
+    intr 123456 0 0
+    ctxt 99999
+    """
     static let corePattern = "|/usr/lib/systemd/systemd-coredump %P %u %g %s %t 9223372036854775808 %h %d %F\n"
 
     @Test func readsTheLoadTheMemoryAndTheCrashHandler() throws {
@@ -36,6 +45,13 @@ struct HostLoadTests {
         #expect(HostLoad(load: 1, processors: 4, availableMB: 799, totalMB: 16000).overloaded)
     }
 
+    /// The processors of the machine, not those that a container may use: the load average is the machine's.
+    @Test func countsTheProcessorsOfTheMachine() {
+        #expect(HostLoad.processors(stat: Self.stat) == 4)
+        #expect(HostLoad.processors(stat: "cpu  1 2 3\nintr 1\n") == 0)
+        #expect(HostLoad.parse(loadavg: "1.0 1.0 1.0", meminfo: Self.meminfo, corePattern: nil, processors: 0) == nil)
+    }
+
     @Test func onlyAPipedCorePatternIsACrashHandler() {
         #expect(HostLoad.crashHandler(corePattern: Self.corePattern) == "/usr/lib/systemd/systemd-coredump")
         #expect(HostLoad.crashHandler(corePattern: "|/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -- %E") == "/usr/share/apport/apport")
@@ -52,9 +68,11 @@ struct HostLoadTests {
         try "249.31 180.02 90.50 12/4000 5555\n".write(to: proc.appendingPathComponent("loadavg"), atomically: true, encoding: .utf8)
         try Self.meminfo.write(to: proc.appendingPathComponent("meminfo"), atomically: true, encoding: .utf8)
         try Self.corePattern.write(to: proc.appendingPathComponent("sys/kernel/core_pattern"), atomically: true, encoding: .utf8)
+        try Self.stat.write(to: proc.appendingPathComponent("stat"), atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: proc) }
         #if os(Linux)
         #expect(HostLoad.read(proc: proc.path)?.availableMB == 35)
+        #expect(HostLoad.read(proc: proc.path)?.processors == 4)
         #expect(HostLoad.read(proc: proc.path)?.crashHandler == "/usr/lib/systemd/systemd-coredump")
         #expect(HostLoad.crashHandler(proc: proc.path) == "/usr/lib/systemd/systemd-coredump")
         #expect(HostLoad.read(proc: proc.appendingPathComponent("missing").path) == nil)

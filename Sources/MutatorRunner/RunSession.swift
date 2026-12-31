@@ -745,9 +745,10 @@ public final class RunSession {
         warnings += accepted.warnings
         acceptance = accepted.acceptance
 
-        // swift test on Linux, where the kernel hands crashing processes to a program of the host
+        // swift test on Linux, where the kernel hands crashing processes to a program of the host. Only the mutants
+        // that ran here: not results taken over with --reuse (not among the executor's) or --resume
         if config.xcode.runner == .swiftpm {
-            let statuses = selected.compactMap { results[$0.id]?.status }
+            let statuses = executor.results.filter { !executor.resumedIDs.contains($0.key) }.compactMap { results[$0.key]?.status }
             if let warning = HostLoad.crashHandlerWarning(handler: HostLoad.crashHandler(),
                                                           crashes: statuses.filter { $0 == .crash }.count,
                                                           timeouts: statuses.filter { $0 == .timeout }.count,

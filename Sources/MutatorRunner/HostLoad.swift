@@ -7,7 +7,8 @@ import Foundation
 struct HostLoad: Equatable {
     /// The load average over the last minute (`/proc/loadavg`).
     var load: Double
-    /// The processors that this process may use.
+    /// The processors of the machine (`cpu<n>` lines of `/proc/stat`): the load average counts the processes of the
+    /// whole machine, also in a container whose share of the processors is smaller.
     var processors: Int
     /// `MemAvailable` and `MemTotal` of `/proc/meminfo`, in MB.
     var availableMB: Int
@@ -20,9 +21,8 @@ struct HostLoad: Equatable {
     static func read(proc: String = "/proc") -> HostLoad? {
         #if os(Linux)
         func text(_ path: String) -> String? { try? String(contentsOfFile: proc + "/" + path, encoding: .utf8) }
-        guard let loadavg = text("loadavg"), let meminfo = text("meminfo") else { return nil }
-        return parse(loadavg: loadavg, meminfo: meminfo, corePattern: text("sys/kernel/core_pattern"),
-                     processors: ProcessInfo.processInfo.activeProcessorCount)
+        guard let loadavg = text("loadavg"), let meminfo = text("meminfo"), let stat = text("stat") else { return nil }
+        return parse(loadavg: loadavg, meminfo: meminfo, corePattern: text("sys/kernel/core_pattern"), processors: processors(stat: stat))
         #else
         return nil
         #endif
@@ -37,6 +37,13 @@ struct HostLoad: Equatable {
         #endif
     }
 
+    /// The `cpu0`, `cpu1`, … lines of `/proc/stat` (the first line, `cpu`, is their sum).
+    static func processors(stat: String) -> Int {
+        stat.split(separator: "\n").filter { line in
+            line.hasPrefix("cpu") && line.dropFirst(3).first.map { $0.isNumber } == true
+        }.count
+    }
+
     static func parse(loadavg: String, meminfo: String, corePattern: String?, processors: Int) -> HostLoad? {
         guard let first = loadavg.split(separator: " ").first, let load = Double(first) else { return nil }
         func kilobytes(_ name: String) -> Int? {
@@ -45,8 +52,8 @@ struct HostLoad: Equatable {
             }
             return nil
         }
-        guard let available = kilobytes("MemAvailable"), let total = kilobytes("MemTotal"), total > 0 else { return nil }
-        return HostLoad(load: load, processors: max(processors, 1), availableMB: available / 1024, totalMB: total / 1024,
+        guard processors > 0, let available = kilobytes("MemAvailable"), let total = kilobytes("MemTotal"), total > 0 else { return nil }
+        return HostLoad(load: load, processors: processors, availableMB: available / 1024, totalMB: total / 1024,
                         crashHandler: corePattern.flatMap(crashHandler(corePattern:)))
     }
 

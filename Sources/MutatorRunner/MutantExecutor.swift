@@ -152,6 +152,8 @@ final class MutantExecutor: @unchecked Sendable {
     /// (Settable for the tests of `warnStateLeft`, which add a warning of another kind for a mutant.)
     var warnings: [RunWarning] = []
     private(set) var resumedCount = 0
+    /// The mutants whose results were taken over from the journal of the earlier run (`--resume`), not run here.
+    private(set) var resumedIDs: Set<Int> = []
     /// The detections of the earlier run that this run runs again (#491).
     private var rerunIDs: Set<Int> = []
     private(set) var narrowedCount = 0
@@ -1696,6 +1698,7 @@ final class MutantExecutor: @unchecked Sendable {
                 // The warnings that the earlier run gave about the mutant's runs (they are in its report, not in its result)
                 warnings.append(contentsOf: earlier.warnings ?? [])
                 resumedCount += 1
+                resumedIDs.insert(mutant.id)
                 continue
             }
             toRun.append(mutant)
