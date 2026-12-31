@@ -1886,6 +1886,9 @@ struct Merge: ParsableCommand {
 
     func run() throws {
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        // Before anything is read or written: no output at the path of a shard report, the baseline report or another
+        // output (#648)
+        try checkFileUses(cwd: cwd)
         var inputs: [(name: String, report: RunReport)] = []
         for path in reports {
             let url = URL(fileURLWithPath: path, relativeTo: cwd)

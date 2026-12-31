@@ -110,4 +110,56 @@ import Testing
         let withOutput = try Run.reportOutputs(reporter: ["json"], report: ["json:\(other)"], jsonOutput: file, workURL: work, cwd: directory)
         #expect(withOutput.compactMap(\.path?.path) == [file, other])
     }
+
+    /// `merge` lists its inputs and outputs as a run does (#648): the shard reports and the baseline report (also by
+    /// its alias, through links), the history, and the reports, also at their default paths under the current directory.
+    @Test func mergeListsItsInputsAndOutputs() throws {
+        // A directory URL, as the current directory is: relative paths are resolved under it
+        let directory = URL(fileURLWithPath: try temporaryDirectory().path, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func path(_ name: String) -> String { directory.appendingPathComponent(name).path }
+        try FileManager.default.createDirectory(atPath: path("report"), withIntermediateDirectories: true)
+        for name in ["a.json", "b.json", "base.json", "report/mutation.json"] { try Data("{}".utf8).write(to: URL(fileURLWithPath: path(name))) }
+        try FileManager.default.createSymbolicLink(atPath: path("link.json"), withDestinationPath: "a.json")
+        try FileManager.default.linkItem(atPath: path("a.json"), toPath: path("hard.json"))
+        func conflict(_ arguments: [String]) throws -> String? {
+            let merge = try #require(try XCMutate.parseAsRoot(["merge"] + arguments) as? Merge)
+            do {
+                try merge.checkFileUses(cwd: directory)
+                return nil
+            } catch {
+                return XCMutate.message(for: error)
+            }
+        }
+        let overInput = "the merge would write over its input"
+        let onlyOne = "only one of them would be left; give one of them another path"
+        for (given, pair, kind) in [
+            (["a.json", "b.json", "--report", "json:a.json"], "--report json and the shard report a.json", overInput),
+            (["a.json", "b.json", "--report", "json:out", "--report", "markdown:out"], "--report json and --report markdown", onlyOne),
+            (["a.json", "b.json", "--history", "out.json", "--report", "json:out.json"], "--history and --report json", onlyOne),
+            (["a.json", "--baseline", "base.json", "--report", "html:./base.json"], "--report html and --baseline-report", overInput),
+            (["a.json", "--baseline-report", "base.json", "--history", "base.json"], "--history and --baseline-report", overInput),
+            (["report/mutation.json", "b.json", "--reporter", "json"], "the json report of --reporter json and the shard report report/mutation.json", overInput),
+            (["a.json", "b.json", "--history", "link.json"], "--history and the shard report a.json", overInput),
+            (["a.json", "b.json", "--report", "sarif:hard.json"], "--report sarif and the shard report a.json", overInput),
+            (["link.json", "b.json", "--report", "markdown:\(path("a.json"))"], "--report markdown and the shard report link.json", overInput),
+        ] {
+            let message = try conflict(given)
+            #expect(message?.contains("\(pair) name the same file") == true, "\(given): \(message ?? "")")
+            #expect(message?.contains(kind) == true, "\(given): \(message ?? "")")
+        }
+        #expect(try conflict(["a.json", "b.json", "--report", "json:a.json"])?.contains("give --report json another path") == true)
+        // What may be: distinct paths, two reports of one format, standard output, special files, a shard given twice
+        // (ShardMerge refuses it), the shards and the baseline report at one file
+        for given in [["a.json", "b.json", "--report", "json:out.json", "--report", "markdown:out.md", "--history", "h.jsonl", "--baseline", "base.json", "--reporter", "json"],
+                      ["a.json", "b.json", "--report", "json:out.json", "--report", "json:./out.json"],
+                      ["a.json", "b.json", "--report", "json:-"],
+                      ["a.json", "b.json", "--report", "markdown:/dev/null", "--report", "json:/dev/null", "--history", "/dev/null"],
+                      ["a.json", "a.json", "--report", "json:out.json"],
+                      ["a.json", "b.json", "--baseline", "link.json"]] {
+            #expect(try conflict(given) == nil, "\(given)")
+        }
+        // An unknown format is still the usage error of the reports
+        #expect(try conflict(["a.json", "--report", "pdf:out"])?.contains("Unknown report format: pdf") == true)
+    }
 }
