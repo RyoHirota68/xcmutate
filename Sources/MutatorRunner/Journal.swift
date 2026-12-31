@@ -243,7 +243,9 @@ struct JournalLine: Codable {
 ///
 /// - Each record is one JSON line, appended and fsync'ed. A mutant's result is one record (`SettledMutant`), however
 ///   many runs it took.
-/// - On load, a truncated last line (the process died while writing) is cut off; everything before it is kept.
+/// - Loading only reads (`load`). A truncated last line (the process died while writing it) is cut off by `repairTail`,
+///   which `--resume` calls once the journal is known to be the one it continues; a complete line that cannot be read
+///   is not skipped and not cut off: the journal is not continued, and the file stays as it is.
 /// - `--resume` continues from the journal only if its fingerprint (tool version, repository state, options and
 ///   the list of mutants) equals that of the new run.
 final class Journal {
@@ -292,41 +294,43 @@ final class Journal {
         self.url = url
     }
 
-    /// Reads an existing journal, cutting off a damaged tail. Returns false if there is no usable journal.
-    /// - Parameter repair: false to leave the file as it is (a journal that another run may be appending to, read
-    ///   only to see whose it is: its last line may be half written).
+    /// How the reading of a journal ended.
+    enum LoadOutcome: Equatable {
+        /// No file, or an empty one.
+        case missing
+        /// Every line was read, and the file ends with a whole line.
+        case complete
+        /// The bytes after the last line break are not a whole line: the process stopped while writing its last
+        /// record. Everything before `validEnd` was read.
+        case unfinishedLastLine(validEnd: Int)
+        /// A line that ends with a line break cannot be read (line `line`, from 1, at byte `offset`). It was written
+        /// whole, so it is not a write that stopped partway; what follows it is not read.
+        case damagedLine(line: Int, offset: Int)
+        /// The file cannot be read.
+        case unreadable(String)
+    }
+
+    /// The outcome of the last `load`.
+    private(set) var loadOutcome: LoadOutcome = .missing
+
+    /// Cuts a file to a length (`repairTail`); settable for the test of a repair that fails.
+    var truncate: (URL, UInt64) throws -> Void = { url, length in
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: length)
+    }
+
+    /// Reads an existing journal, from the start and into state of its own, without changing the file (a journal that
+    /// another run may be appending to can be read: its last line may be half written). Returns false if there is no
+    /// header; `loadOutcome` says how the reading ended.
     @discardableResult
-    func load(repair: Bool = true) -> Bool {
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return false }
-        var validEnd = 0
-        var offset = 0
-        let decoder = JSONDecoder()
-        while offset < data.count {
-            guard let newline = data[offset...].firstIndex(of: UInt8(ascii: "\n")) else { break }
-            guard let line = try? decoder.decode(JournalLine.self, from: data[offset..<newline]) else { break }
-            if let h = line.header { header = h }
-            if let s = line.selection { selection = s }
-            if let b = line.baseline { baseline = b }
-            if let c = line.compileError { compileErrors[c.key] = c }
-            if let o = line.observation { olderObservationKeys.insert(o.key) }
-            if let s = line.settled { settled[s.key] = s; settledBeforeChecks.remove(s.key) }
-            if line.finished == true { finished = true; openChecks = nil }
-            if let started = line.checksStarted { closeOpenChecks(); openChecks = started; settledBeforeChecks = Self.standing(started, settled: settled) }
-            if let c = line.stoppedCheck { closedChecks.append(c); openChecks = nil }
-            offset = newline + 1
-            validEnd = offset
-        }
-        if repair, validEnd < data.count, let handle = try? FileHandle(forWritingTo: url) {
-            try? handle.truncate(atOffset: UInt64(validEnd))
-            try? handle.close()
-        }
+    func load() -> Bool {
+        resetState()
+        loadOutcome = scan()
         return header != nil
     }
 
-    /// Starts a new journal (discarding an old one).
-    func start(fingerprint: String, components: [String: String]? = nil) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: url.path, contents: nil)
+    private func resetState() {
         header = nil
         selection = nil
         baseline = nil
@@ -337,6 +341,55 @@ final class Journal {
         closedChecks = []
         openChecks = nil
         settledBeforeChecks = []
+    }
+
+    private func scan() -> LoadOutcome {
+        guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            return .unreadable(error.localizedDescription)
+        }
+        guard !data.isEmpty else { return .missing }
+        var offset = 0
+        var number = 0
+        let decoder = JSONDecoder()
+        while offset < data.count {
+            guard let newline = data[offset...].firstIndex(of: UInt8(ascii: "\n")) else { return .unfinishedLastLine(validEnd: offset) }
+            number += 1
+            guard let line = try? decoder.decode(JournalLine.self, from: data[offset..<newline]) else { return .damagedLine(line: number, offset: offset) }
+            if let h = line.header { header = h }
+            if let s = line.selection { selection = s }
+            if let b = line.baseline { baseline = b }
+            if let c = line.compileError { compileErrors[c.key] = c }
+            if let o = line.observation { olderObservationKeys.insert(o.key) }
+            if let s = line.settled { settled[s.key] = s; settledBeforeChecks.remove(s.key) }
+            if line.finished == true { finished = true; openChecks = nil }
+            if let started = line.checksStarted { closeOpenChecks(); openChecks = started; settledBeforeChecks = Self.standing(started, settled: settled) }
+            if let c = line.stoppedCheck { closedChecks.append(c); openChecks = nil }
+            offset = newline + 1
+        }
+        return .complete
+    }
+
+    /// Before a resumed run appends: cuts off the last line that the earlier run did not finish writing
+    /// (`unfinishedLastLine`), so that the next record starts on a line of its own. Nothing to do after a complete
+    /// reading.
+    /// - Throws: when the file cannot be cut; nothing may be appended then, since a record would join the half line.
+    func repairTail() throws {
+        guard case .unfinishedLastLine(let validEnd) = loadOutcome else { return }
+        try truncate(url, UInt64(validEnd))
+        loadOutcome = .complete
+    }
+
+    /// Starts a new journal (discarding an old one).
+    func start(fingerprint: String, components: [String: String]? = nil) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        close()
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        resetState()
+        loadOutcome = .complete
         // The copies of logs that a stopped run kept for --resume belong to the journal that is discarded now
         try? FileManager.default.removeItem(at: url.deletingLastPathComponent().appendingPathComponent("stopped-logs"))
         let h = JournalLine.Header(tool: ToolInfo.name, toolVersion: ToolInfo.version, fingerprint: fingerprint,
@@ -409,6 +462,12 @@ final class Journal {
     }
 
     private func append(_ line: JournalLine) throws {
+        // A record after a half line or a damaged one would join it or hide behind it (`repairTail`, `start`)
+        switch loadOutcome {
+        case .complete, .missing: break
+        case .unfinishedLastLine, .damagedLine, .unreadable:
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path, NSLocalizedDescriptionKey: "the journal \(url.path) was not repaired: nothing is appended to it"])
+        }
         if handle == nil {
             handle = try FileHandle(forWritingTo: url)
             try handle?.seekToEnd()

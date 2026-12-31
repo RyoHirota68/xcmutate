@@ -32,7 +32,15 @@ extension RunSession {
         // One reading of the repository for the fingerprint and for what it says changed
         let (fingerprint, fingerprintComponents) = RunFingerprint.snapshot(copyRoot: layout.copyRoot, parts: fingerprintParts(selected), ignoring: config.fingerprintIgnoredPaths, interruptedBy: stop)
         if config.resume {
-            guard journal.load(), let header = journal.header else {
+            // Read only: nothing in the file changes before it is known to be the journal that this run continues
+            let found = journal.load()
+            if case .unreadable(let reason) = journal.loadOutcome {
+                throw RunError.stage("resume", "the journal \(journal.url.path) cannot be read (\(reason)); run without --resume to start anew", log: nil)
+            }
+            if case .damagedLine(let line, let offset) = journal.loadOutcome, !found {
+                throw RunError.stage("resume", Self.damagedJournal(journal.url, line: line, offset: offset), log: nil)
+            }
+            guard found, let header = journal.header else {
                 throw RunError.stage("resume", "no journal of an earlier run in \(journal.url.path); run without --resume", log: nil)
             }
             guard header.fingerprint == fingerprint else {
@@ -43,12 +51,25 @@ extension RunSession {
             guard !journal.hasOlderObservations else {
                 throw RunError.stage("resume", "the journal of the run that was started at \(header.startedAt) (tool \(header.toolVersion)) records one observation per line, a form this version does not continue: a line may be half of a mutant's result. Run without --resume to start anew", log: nil)
             }
+            // A whole line that cannot be read is not skipped: a later result, or the start of the checks (#474), may
+            // be behind it, and a verdict is not put together from what is around it
+            if case .damagedLine(let line, let offset) = journal.loadOutcome {
+                throw RunError.stage("resume", Self.damagedJournal(journal.url, line: line, offset: offset), log: nil)
+            }
+            // The one damage that is repaired: the earlier run stopped while writing its last line (the mutant of that
+            // line is run again)
+            do {
+                try journal.repairTail()
+            } catch {
+                throw RunError.stage("resume", "the last line of the journal \(journal.url.path) was not written to its end, and it could not be cut off (\(error.localizedDescription)); nothing was added to the journal. Run without --resume to start anew", log: nil)
+            }
             progress("resuming the run started at \(header.startedAt): \(journal.settled.count) mutants already observed, \(journal.compileErrors.count) known compile errors")
             // What the journal recorded about the checks of the earlier runs, before this run adds its own
             let earlierChecks = journal.stoppedChecks
             return JournalStart(checksNotRepeated: Self.checksNotRepeated(earlierChecks), stateLeaks: earlierChecks.flatMap { $0.stateLeaks ?? [] })
         }
-        // A run that was stopped before its end left results that --resume would use; starting anew discards them
+        // A run that was stopped before its end left results that --resume would use; starting anew discards them.
+        // Only read: the file is replaced below, not repaired first
         let earlier = Journal(url: journal.url)
         if earlier.load(), let header = earlier.header, !earlier.finished, earlier.recordedCount > 0 {
             if header.fingerprint == fingerprint {
@@ -63,6 +84,11 @@ extension RunSession {
         for note in WorkDirectoryInfo.giveUp(config.giveUpUnfinished, root: config.root, now: config.workDirectory) { progress("note: " + note) }
         try journal.start(fingerprint: fingerprint, components: fingerprintComponents)
         return JournalStart()
+    }
+
+    /// The refusal of a journal with a whole line that cannot be read: the file is left as it is for inspection.
+    static func damagedJournal(_ url: URL, line: Int, offset: Int) -> String {
+        "line \(line) of the journal \(url.path) (at byte \(offset)) ends with a line break but cannot be read: it is not a last line that a stopped run did not finish writing, and the lines after it are not read. The journal was not continued and is left as it is. Run without --resume to start anew (that replaces the journal; copy it first to keep it)"
     }
 
     /// Makes the work copy of the files that git knows (the user's tree is not changed), clones `--package-cache` into

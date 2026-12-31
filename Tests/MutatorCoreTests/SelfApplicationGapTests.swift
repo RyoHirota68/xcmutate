@@ -216,8 +216,9 @@ import Testing
         }
     }
 
-    /// 12: a damaged line in the middle: what comes before it is kept, the rest is cut off (and reading ends).
-    @Test func item12_aDamagedLineInTheMiddleCutsTheJournalThere() throws {
+    /// 12: a damaged line in the middle: what comes before it is read, reading ends there and says where, and the file
+    /// is left as it is (#649: it was cut off there, which a refused --resume did to the record of the earlier run).
+    @Test func item12_aDamagedLineInTheMiddleEndsTheReadingThere() throws {
         try withTemporaryDirectory { directory in
             let url = directory.appendingPathComponent("observations.jsonl")
             let journal = Journal(url: url)
@@ -231,14 +232,16 @@ import Testing
             try later.record(compileError: "key", detail: "d", attribution: .direct)
             later.close()
             let tail = try Data(contentsOf: later.url)
-            try (good + Data("{\"observation\": damaged\n".utf8) + tail).write(to: url)
+            let damaged = good + Data("{\"observation\": damaged\n".utf8) + tail
+            try damaged.write(to: url)
 
             let reloaded = Journal(url: url)
             #expect(reloaded.load())
             #expect(reloaded.header?.fingerprint == "f")
             #expect(reloaded.baseline?.testCount == 3)
             #expect(reloaded.compileErrors.isEmpty)
-            #expect(try Data(contentsOf: url) == good)
+            #expect(reloaded.loadOutcome == .damagedLine(line: 3, offset: good.count))
+            #expect(try Data(contentsOf: url) == damaged)
             // An empty file and a file without a header are not journals
             try Data().write(to: url)
             #expect(!Journal(url: url).load())

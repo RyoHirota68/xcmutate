@@ -169,6 +169,157 @@ import Testing
         }
     }
 
+    // MARK: - A damaged journal (#649)
+
+    /// The result of one mutant, as a line of the journal.
+    static func settledLine(_ key: String) throws -> String {
+        let settled = ConfigJournalAndReportTests.settled(ConfigJournalAndReportTests.observation(key, id: 0))
+        return String(decoding: try JSONEncoder().encode(JournalLine(settled: settled)), as: UTF8.self)
+    }
+
+    /// Appends `text` to the file at `url` as it is.
+    static func append(_ text: String, to url: URL) throws {
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(text.utf8))
+    }
+
+    /// A refused resume: the stage and the message, with the journal's bytes unchanged.
+    func expectRefusal(_ resuming: RunConfiguration, journal url: URL, _ check: (String) -> Void) throws {
+        let before = try Data(contentsOf: url)
+        let (second, selected) = try session(resuming)
+        do {
+            _ = try second.startJournal(selected: selected)
+            Issue.record("the resume was not refused")
+        } catch let RunError.stage(stage, message, _) {
+            #expect(stage == "resume")
+            check(message)
+        }
+        second.journal.close()
+        #expect(try Data(contentsOf: url) == before)
+    }
+
+    /// A resume of a journal whose last line was not written to its end cuts that line off and continues; its mutant
+    /// has no result.
+    @Test func aResumeRepairsAnUnfinishedLastLineAndContinues() throws {
+        try withRepository { _, config in
+            let (first, selected) = try session(config)
+            _ = try first.startJournal(selected: selected)
+            first.journal.close()
+            let url = first.journal.url
+            try Self.append(try Self.settledLine("done") + "\n", to: url)
+            let whole = try Data(contentsOf: url)
+            try Self.append(String(try Self.settledLine("torn").prefix(30)), to: url)
+            var resuming = config
+            resuming.resume = true
+            let (second, _) = try session(resuming)
+            _ = try second.startJournal(selected: selected)
+            #expect(try Data(contentsOf: url) == whole)
+            #expect(Set(second.journal.settled.keys) == ["done"])
+            try second.journal.record(checksStarted: [0])
+            second.journal.close()
+            let again = Journal(url: url)
+            #expect(again.load() && again.loadOutcome == .complete && again.stoppedChecks.count == 1)
+        }
+    }
+
+    /// The journal of a run with other sources, whose last line was not written to its end: the resume is refused for
+    /// the fingerprint, and the half line stays.
+    @Test func aRefusedResumeLeavesAnUnfinishedLastLine() throws {
+        try withRepository { root, config in
+            let (first, selected) = try session(config)
+            _ = try first.startJournal(selected: selected)
+            first.journal.close()
+            try Self.append(String(try Self.settledLine("torn").prefix(30)), to: first.journal.url)
+            try (Self.source + "// changed\n").write(to: root.appendingPathComponent("Calc.swift"), atomically: true, encoding: .utf8)
+            var resuming = config
+            resuming.resume = true
+            try expectRefusal(resuming, journal: first.journal.url) { message in
+                #expect(message.contains("the sources, the options or the tool version changed since the run that was started at"))
+            }
+        }
+    }
+
+    /// A header that cannot be read: refused as damaged (not as a missing journal), and left as it is.
+    @Test func aResumeOfAJournalWithADamagedHeaderIsRefused() throws {
+        try withRepository { _, config in
+            let (first, _) = try session(config)
+            let url = first.journal.url
+            try (#"{"header":{"tool":"xcmutate","#.data(using: .utf8)! + Data("\n".utf8) + Data((try Self.settledLine("k") + "\n").utf8)).write(to: url)
+            var resuming = config
+            resuming.resume = true
+            try expectRefusal(resuming, journal: url) { message in
+                #expect(message == RunSession.damagedJournal(url, line: 1, offset: 0))
+                #expect(message.contains("line 1 of the journal") && message.contains("Run without --resume to start anew"))
+            }
+        }
+    }
+
+    /// A whole line in the middle that cannot be read, followed by the start of the checks (#474): the resume does not
+    /// skip it to take over results or checks, and leaves the file as it is.
+    @Test func aResumeOfAJournalWithADamagedLineInTheMiddleIsRefused() throws {
+        try withRepository { _, config in
+            let (first, selected) = try session(config)
+            _ = try first.startJournal(selected: selected)
+            first.journal.close()
+            let url = first.journal.url
+            let offset = try Data(contentsOf: url).count
+            try Self.append(#"{"settled":{"key":"k1","# + "\n", to: url)
+            try Self.append(try Self.settledLine("k2") + "\n" + #"{"checksStarted":{"workers":[0]}}"# + "\n", to: url)
+            var resuming = config
+            resuming.resume = true
+            try expectRefusal(resuming, journal: url) { message in
+                #expect(message == RunSession.damagedJournal(url, line: 2, offset: offset))
+            }
+        }
+    }
+
+    /// The half line cannot be cut off: the resume stops, and nothing is added to the journal.
+    @Test func aResumeWhoseRepairFailsWritesNothing() throws {
+        try withRepository { _, config in
+            let (first, selected) = try session(config)
+            _ = try first.startJournal(selected: selected)
+            first.journal.close()
+            let url = first.journal.url
+            try Self.append(String(try Self.settledLine("torn").prefix(30)), to: url)
+            let before = try Data(contentsOf: url)
+            var resuming = config
+            resuming.resume = true
+            let (second, _) = try session(resuming)
+            struct Refused: Error {}
+            second.journal.truncate = { _, _ in throw Refused() }
+            do {
+                _ = try second.startJournal(selected: selected)
+                Issue.record("the resume did not stop")
+            } catch let RunError.stage(stage, message, _) {
+                #expect(stage == "resume")
+                #expect(message.contains("could not be cut off") && message.contains("nothing was added to the journal"))
+            }
+            #expect(throws: (any Error).self) { try second.journal.record(checksStarted: [0]) }
+            second.journal.close()
+            #expect(try Data(contentsOf: url) == before)
+        }
+    }
+
+    /// A run started anew replaces a damaged journal without repairing it first: the repair would fail here, and the
+    /// run starts all the same.
+    @Test func aNewRunReplacesAJournalWithoutRepairingIt() throws {
+        try withRepository { _, config in
+            let (first, selected) = try session(config)
+            _ = try first.startJournal(selected: selected)
+            first.journal.close()
+            try Self.append(String(try Self.settledLine("torn").prefix(30)), to: first.journal.url)
+            let (second, _) = try session(config)
+            second.journal.truncate = { _, _ in Issue.record("the journal was repaired") }
+            _ = try second.startJournal(selected: selected)
+            try second.journal.record(checksStarted: [0])
+            second.journal.close()
+            let fresh = Journal(url: second.journal.url)
+            #expect(fresh.load() && fresh.loadOutcome == .complete && fresh.recordedCount == 0 && fresh.stoppedChecks.count == 1)
+        }
+    }
+
     /// Appends one line of the older form (one observation by itself) to the journal at `url`.
     static func appendOlderObservation(to url: URL) throws {
         let line = #"{"observation":{"key":"k1","id":0,"attempt":1,"exitStatus":0,"timedOut":false,"activated":true,"durationSeconds":1,"timeoutSeconds":10}}"# + "\n"
