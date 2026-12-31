@@ -638,16 +638,54 @@ public struct TestSummary: Codable, Sendable, Equatable {
         /// `Module/function()`.
         public var targetInTest: Bool? = nil
 
-        /// Whether the failure is a crash of the process that ran the test.
-        public var isCrash: Bool {
-            let m = message.lowercased()
-            return m.contains("crash") || m.contains("unexpected exit") || m.contains("signal ") || m.contains("exited with")
+        /// Whether the runner recorded the failure as a crash of the process that ran the test, set where the
+        /// failure is made: `swift test`'s entries for a process that died, or a result bundle's record of a crash
+        /// (`runnerRecordsACrash`). Nil in a summary of an earlier version, which is read as a result bundle's (#640).
+        public var crashed: Bool? = nil
+
+        public init(test: String, message: String, target: String? = nil, targetInTest: Bool? = nil, crashed: Bool? = nil) {
+            self.test = test
+            self.message = message
+            self.target = target
+            self.targetInTest = targetInTest
+            self.crashed = crashed
+        }
+
+        /// Equal when they say the same, whether or not `crashed` was written: a summary without it reads as the
+        /// field would say.
+        public static func == (a: Failure, b: Failure) -> Bool {
+            a.test == b.test && a.message == b.message && a.target == b.target && a.targetInTest == b.targetInTest && a.isCrash == b.isCrash
+        }
+
+        /// Whether the failure is a crash of the process that ran the test. Only the runner's record says so: a
+        /// test's own message that speaks of a crash ("… - crash count") is an ordinary failure (#640).
+        public var isCrash: Bool { crashed ?? Self.runnerRecordsACrash(test: test, message: message) }
+
+        /// Whether the text of a failure in a result bundle is the runner's record of a crash, for an entry of
+        /// `test`. Every text that a test writes there begins with words of its own (`XCTAssertEqual failed: …`,
+        /// `failed - …` for `XCTFail`, `Issue recorded: …` for Swift Testing), so only the beginning of the text is
+        /// read: `Crash: <process> …` (what Xcode writes for a test whose process crashed), `Test crashed with
+        /// signal …`, `crashed: …` (`swift test`'s, in a summary of an earlier version), or `<host> (<pid>)
+        /// encountered an error (…)` that speaks of a crash. An entry that stands for the host rather than a test
+        /// (`namesATest`) is a crash when its text speaks of one. The one reading of such texts: for a result
+        /// bundle, and for a summary without `crashed`.
+        public static func runnerRecordsACrash(test: String, message: String) -> Bool {
+            if message.hasPrefix("Crash: ") || message.hasPrefix("Test crashed with signal") || message.hasPrefix("crashed: ") { return true }
+            let words = message.lowercased()
+            let speaksOfACrash = words.contains("crash") || words.contains("unexpected exit") || words.contains("signal ")
+            // The host's name: no ":" and no " - ", which every text of a test has before what it quotes
+            if speaksOfACrash, message.range(of: #"^(?:(?! - )[^:\n])+ \(\d+\) encountered an error"#, options: .regularExpression) != nil {
+                return true
+            }
+            return !Self.namesATest(test) && (speaksOfACrash || words.contains("exited with"))
         }
 
         /// False for an entry that stands for the process, not for a test: "<host> (<pid>) encountered an error".
         /// (The identifier of a test is `Suite/test()`, or a function name for a Swift Testing test outside a
         /// suite; neither holds a space followed by a process id in parentheses.)
-        public var namesATest: Bool {
+        public var namesATest: Bool { Self.namesATest(test) }
+
+        static func namesATest(_ test: String) -> Bool {
             if test.isEmpty || test == "?" { return false }
             if test.hasSuffix("encountered an error") { return false }
             return test.range(of: #" \(\d+\) "#, options: .regularExpression) == nil
@@ -684,9 +722,10 @@ public struct TestSummary: Codable, Sendable, Equatable {
     /// The summary of `xcresulttool get test-results summary`.
     static func summary(resultBundle json: [String: Any]) -> TestSummary {
         let failures = (json["testFailures"] as? [[String: Any]] ?? []).map { f in
-            Failure(test: (f["testIdentifierString"] as? String) ?? (f["testName"] as? String) ?? "?",
-                    message: (f["failureText"] as? String) ?? "",
-                    target: (f["targetName"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+            let test = (f["testIdentifierString"] as? String) ?? (f["testName"] as? String) ?? "?"
+            let message = (f["failureText"] as? String) ?? ""
+            return Failure(test: test, message: message, target: (f["targetName"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                           crashed: Failure.runnerRecordsACrash(test: test, message: message))
         }
         return TestSummary(
             result: json["result"] as? String ?? "unknown",

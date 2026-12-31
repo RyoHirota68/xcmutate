@@ -87,7 +87,7 @@ Reviews and adversarial tests of the tool found wrong results of the following k
 
 `scripts/verify-fixture-guards.sh` puts the same shapes on an iOS simulator, together with mutants that crash the host several times in a row and a loop that never ends. All 26 expected verdicts match in each of ten modes. Two of them depend on the mode: a mutant that fails an XCTest test before it crashes the host in a later test is Crash in a run to the end, and Killed with `--shared-process` against all tests, where it is run alone in a run that stops right after its first failing XCTest test. Both are detections. Such a run stops a Swift Testing test only when its outermost suite has ended, so a crash later in the same suite is still reached and the mutant stays Crash.
 
-Not every finding led to a change in behavior. Two are documented limits instead: a crash is recognized by words in the failure message ([reports.md](reports.md#how-a-verdict-is-reached)), and a file that the parser rejects is named and fails a gate but is not mutated ([operators.md](operators.md#positions-that-are-never-mutated)).
+Not every finding led to a change in behavior. One is a documented limit instead: a file that the parser rejects is named and fails a gate but is not mutated ([operators.md](operators.md#positions-that-are-never-mutated)). A crash is recognized only by the runner's record of one ([reports.md](reports.md#how-a-verdict-is-reached)): with Xcode 27.2, a package whose tests crash and whose assertions quote "Crash: xctest", "Test crashed with signal" and "crash count exited with signal 11" gave a crash only for the test whose process crashed (`DefectRegressionTests`).
 
 ## Mechanical checks of the instrumentation
 
