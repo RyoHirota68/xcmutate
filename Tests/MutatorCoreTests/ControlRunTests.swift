@@ -2835,15 +2835,15 @@ struct ControlRunTests {
         #expect(fromConfirm == RemainingTime.Estimate(seconds: 10 * 10 + 3 * 20 + 2 * 200, reliable: true))
     }
 
-    /// The share of runs alone that a run without mutants follows: the detections among the runs alone so far (not the
+    /// The share of runs alone that a run without mutants follows: the runs alone so far that did not pass (not the
     /// detections in shared processes, which no such run follows), and all of them before the first.
     @Test func theShareOfRunsFollowedByARunWithoutMutants() {
         var time = RemainingTime()
         #expect(time.controlShare == 1)
-        time.ranAlone(detected: true)
-        time.ranAlone(detected: false)
-        time.ranAlone(detected: true)
-        time.ranAlone(detected: true)
+        time.ranAlone(passed: false)
+        time.ranAlone(passed: true)
+        time.ranAlone(passed: false)
+        time.ranAlone(passed: false)
         #expect(time.controlShare == 0.75)
         #expect(time.aloneRuns == 4)
     }

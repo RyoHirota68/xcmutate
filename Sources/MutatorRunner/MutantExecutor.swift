@@ -1194,7 +1194,16 @@ final class MutantExecutor: @unchecked Sendable {
 
     /// Whether the mutant's run alone is against the whole selection: its tests are not narrowed (a run of the suites
     /// that detected other mutants of its declaration first does not change that).
-    private func runsAgainstWhole(_ mutant: Mutant) -> Bool { narrowedSelection(mutant) == nil }
+    /// Call with the lock held: a mutant left by paused units is decided when a worker takes it (`leftByPausedRunsWhole`).
+    private func runsAgainstWhole(_ mutant: Mutant) -> Bool { narrowedSelection(mutant) == nil || leftByPausedRunsWhole(mutant) }
+
+    /// Call with the lock held. A mutant that paused units left to a run alone runs against all selected tests
+    /// (`pausedRunReach`), decided again on every take.
+    private func leftByPausedRunsWhole(_ mutant: Mutant) -> Bool {
+        guard let left = leftByPaused[mutant.id], let setup = inputs.shared else { return false }
+        return Self.pausedRunReach(mutant.id, classes: classes, units: setup.units.count, owedBy: left, begunIn: begunIn[mutant.id] ?? [],
+                                   reaching: reaching(mutant, units: setup.units.count)) == .all
+    }
 
     private func isEven(_ id: Int) -> Bool {
         unnarrowedLock.lock()
@@ -1924,13 +1933,7 @@ final class MutantExecutor: @unchecked Sendable {
             let assignment = schedule.next(conditions)
             // Decided again on every take (the entry stays): a run put back without a result is taken again, and what
             // the units showed may have changed since
-            if let mutant = Self.takenAlone(assignment) {
-                if let left = leftByPaused[mutant.id], let setup = inputs.shared,
-                   Self.pausedRunReach(mutant.id, classes: classes, units: setup.units.count, owedBy: left, begunIn: begunIn[mutant.id] ?? [],
-                                       reaching: reaching(mutant, units: setup.units.count)) == .all {
-                    markUnnarrowed(mutant.id)
-                }
-            }
+            if let mutant = Self.takenAlone(assignment), leftByPausedRunsWhole(mutant) { markUnnarrowed(mutant.id) }
             if case let .paused(mutant, sentBackBeforePause) = assignment {
                 // While shared processes are paused: the next mutant that waits for one, to be run alone. The units
                 // whose pause it counts for: those it owes, or (every unit paused) those whose tests reach it
@@ -2243,6 +2246,13 @@ final class MutantExecutor: @unchecked Sendable {
             justNotPassed[worker.index] = mutant
             lastFailedSuites[worker.index] = inputs.selector?.suiteIdentifiers(ofFailedTests: failed) ?? []
         }
+    }
+
+    /// Call with the lock held. A run alone ended: `noteRun`, and the share of runs alone that a run without mutants
+    /// follows (`RemainingTime.controlShare`): every run that did not pass, also one whose result waits or that is repeated.
+    private func noteAloneRun(_ worker: Worker, passed: Bool, mutant: Mutant, failed: [String] = []) {
+        noteRun(worker, passed: passed, mutant: mutant, failed: failed)
+        remaining.ranAlone(passed: passed)
     }
 
     /// The timeout of one run of these suites (nil: the whole selection) in a process of its own.
@@ -3297,8 +3307,8 @@ final class MutantExecutor: @unchecked Sendable {
             planned = plan(mutant)
         }
         // The kind of run for the estimate, now that its tests are chosen: every test, or the suites run first of a
-        // mutant that would run them all
-        let wholeRun = runsAgainstWhole(mutant)
+        // mutant that would run them all (what paused units left was decided when the mutant was taken)
+        let wholeRun = narrowedSelection(mutant) == nil
         let scope = ControlScope(selected: planned.selected)
         // The mutant's tests must have passed without mutants on this destination before it is judged there
         guard ensureClean(worker, scope: scope) else {
@@ -3381,7 +3391,7 @@ final class MutantExecutor: @unchecked Sendable {
                         // the destination no longer takes such processes. Whether direct launch is given up is decided
                         // as before (`settleLostLaunch`, `giveUpAfterBackground`)
                         if lost != nil || noResult { locked { _ = xcodebuildControlNext.insert(worker.index) } }
-                        locked { noteRun(worker, passed: false, mutant: mutant) }
+                        locked { noteAloneRun(worker, passed: false, mutant: mutant) }
                         let clean = ensureClean(worker, scope: scope)
                         locked { _ = xcodebuildControlNext.remove(worker.index) }
                         guard clean else {
@@ -3412,7 +3422,7 @@ final class MutantExecutor: @unchecked Sendable {
                 if run.0.stoppedBeforeTests == true || run.0.stoppedInTest == true, !startRepeated, !runStop.isStopped {
                     startRepeated = true
                     progress("#\(mutant.id): \(run.0.stoppedInTest == true ? "one test did not end within the time allowed for a single test" : "no test had started when the limit for starting the host was reached"); running it once more before that counts")
-                    locked { noteRun(worker, passed: false, mutant: mutant) }
+                    locked { noteAloneRun(worker, passed: false, mutant: mutant) }
                     guard ensureClean(worker, scope: scope) else {
                         setBackAfterRun()
                         return false
@@ -3439,7 +3449,7 @@ final class MutantExecutor: @unchecked Sendable {
                 // After a crash of Swift Testing's process, the tests that were running stand with the failed ones in
                 // choosing the suites of the next run without mutants (a name without its suite chooses none)
                 let suspects = judged.status == .crash ? observation.summary?.runningAtCrash ?? [] : []
-                locked { noteRun(worker, passed: judged.status == .survived || judged.status == .notActivated, mutant: mutant, failed: judged.killedBy + suspects) }
+                locked { noteAloneRun(worker, passed: judged.status == .survived || judged.status == .notActivated, mutant: mutant, failed: judged.killedBy + suspects) }
                 let deferred = locked { () -> Bool in
                     let kind = aloneKind(mutant, selected: planned.selected)
                     guard deferIfProvisional(mutant, status: judged.status, provisional: provisional, note: note) else { return false }
@@ -3578,7 +3588,6 @@ final class MutantExecutor: @unchecked Sendable {
             ledger.ran(.alone(aloneKind(mutant, selected: planned.selected)), seconds: outcome.duration)
             // With the run of the suites run first, and the runs without mutants before each
             let spent = Date().timeIntervalSince(aloneStart) + (firstRunSpent.removeValue(forKey: mutant.id) ?? 0)
-            remaining.ranAlone(detected: outcome.status.isDetected)
             if schedule.isRechecking(mutant.id) {
                 remaining.recheck.add(spent)
             } else if wholeRun {
