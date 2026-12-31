@@ -1118,8 +1118,11 @@ struct ControlRunTests {
         }
     }
 
-    /// One worker and two give the same settled counters. The run counters of each match its own runs: two workers make
-    /// more of them (a run side by side that is deferred to the serial runs is a run), never fewer (#472).
+    /// One worker and two give the same settled counters and verdicts. The run counters of each match its own runs, and
+    /// two workers make every kind of run that one makes (#472). How many runs that is can differ either way: a failure
+    /// that does not come directly after a passing run of the tests without mutants is repeated, and with Timeouts run
+    /// again at the end with one worker as with several (#656), what comes directly before a run depends on the order in
+    /// which the workers finish.
     @Test func twoWorkersCountTheRunsTheyMakeAndTheResultsOfOne() throws {
         let count = Self.schedulingBehaviours.count * 2
         for confirmation in KillConfirmation.allCases where confirmation != .restore {
@@ -1134,7 +1137,10 @@ struct ControlRunTests {
                     expectRunCountersMatchTheLog(two, twoProject, label + ", two workers")
                     #expect(two.executedCount == one.executedCount, "\(label)")
                     #expect(two.breakdown.wholeSelectionStopped == one.breakdown.wholeSelectionStopped, "\(label)")
-                    #expect(two.aloneCount >= one.aloneCount && two.mutantSeconds >= one.mutantSeconds - 1e-9, "\(label)")
+                    #expect(two.aloneCount >= one.aloneCount, "\(label)")
+                    #expect((0..<count).map { two.results[$0]?.status } == (0..<count).map { one.results[$0]?.status }, "\(label)")
+                    let runsOf = { (project: Project) in Set(project.log.filter { $0.hasPrefix("m") }) }
+                    #expect(runsOf(twoProject).isSuperset(of: runsOf(oneProject)), "\(label): \(oneProject.log) / \(twoProject.log)")
                 }
             }
         }
