@@ -135,6 +135,29 @@ import Testing
         #expect(ChangedPaths.outsideReason((1...7).map { "f\($0)" }, since: "abc").contains("f5 and 2 more"))
     }
 
+    /// The tool's own files at the top level (the map, the work directory), untracked and not ignored by git, are
+    /// no change outside the root.
+    @Test func theToolsOwnFilesOutsideThePackageDoNotCount() throws {
+        let repository = try Repository(outside: .readme)
+        defer { repository.remove() }
+        try repository.write("{}\n", "impact.json")
+        try repository.write("x\n", ".build/xcmutate/journal.json")
+        let own = [repository.top.appendingPathComponent("impact.json").path, repository.top.appendingPathComponent(".build/xcmutate").path]
+        let ignoring = ChangedPaths.forImpact(since: repository.base, root: repository.package.path, ignoring: own, interruptedBy: nil)
+        #expect(ignoring.files == Self.packageChanges && ignoring.problem == nil, "\(ignoring)")
+        let counting = ChangedPaths.forImpact(since: repository.base, root: repository.package.path, interruptedBy: nil)
+        #expect(counting.problem?.contains(".build/xcmutate/journal.json, impact.json") == true, "\(counting)")
+
+        // test-scope leaves out its --impact-map
+        let map = ImpactMap(tool: "0", commit: repository.base, dirty: false, suites: ["ShopTests/AddedTests", "ShopTests/CartTests"],
+                            files: ["Sources/Shop/Cart.swift": ["ShopTests/CartTests"]])
+        try JSONEncoder().encode(map).write(to: repository.top.appendingPathComponent("impact.json"))
+        try FileManager.default.removeItem(at: repository.top.appendingPathComponent(".build"))
+        let command = try TestScopeCommand.parse(["--root", repository.package.path, "--since", repository.base, "--impact-map", "impact.json"])
+        let plan = try command.scope(cwd: URL(fileURLWithPath: repository.top.path, isDirectory: true)).output.plan
+        #expect(plan.basis == .map, "\(plan.fallbackReasons)")
+    }
+
     @Test func theRunnerListsEveryChangeAtTheTopLevel() throws {
         let repository = try Repository(outside: .code)
         defer { repository.remove() }

@@ -945,7 +945,8 @@ public final class RunSession {
         guard let ancestor = try? Subprocess.capture(["git", "-C", root, "merge-base", "--is-ancestor", map.commit, "HEAD"], timeout: 60, interruptedBy: stop), ancestor.status == 0 else {
             return (nil, map.commit, [], [], ["the map's commit \(map.commit.prefix(10)) is not an ancestor of HEAD in this clone (fetch the history, or make a new map)"], digest)
         }
-        let (files, problem) = ChangedPaths.forImpact(since: map.commit, root: root, interruptedBy: stop)
+        // The map, and what the run reads and writes, may lie outside the root without being ignored by git
+        let (files, problem) = ChangedPaths.forImpact(since: map.commit, root: root, ignoring: [url.path] + ownPaths + configPaths, interruptedBy: stop)
         if let problem { return (nil, map.commit, files, [], [problem], digest) }
         let targets = TestSelector.testTargets(xctestrun: xctestrun).filter { !$0.isUITest }.map(\.name)
         switch map.selection(changed: files, source: { try? String(contentsOf: self.config.root.appendingPathComponent($0), encoding: .utf8) }, testTargets: targets) {
