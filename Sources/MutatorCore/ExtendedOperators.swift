@@ -353,17 +353,21 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
                 if insideLoop { after += statements.dropFirst(index + 1).map(Syntax.init) }
                 for statement in statements[..<index].reversed() {
                     if statement.item.is(VariableDeclSyntax.self) || statement.item.is(IfConfigDeclSyntax.self) {
-                        // The declarations of every clause of an `#if` count (an assignment inside one does not)
+                        // The declarations of every clause of an `#if` count, whichever clause is active: a name left
+                        // without a value in one clause counts, as a `let` if one clause makes it a `let`, and it hides
+                        // no outer declaration of its name (the active clause may not declare it). An assignment inside
+                        // an `#if` does not count
+                        let isIfConfig = statement.item.is(IfConfigDeclSyntax.self)
                         let inner = statementsOpeningIfConfig(statement)
                         let variables = inner.compactMap { $0.item.as(VariableDeclSyntax.self) }
                         var uninitialized: [String: Bool] = [:]
                         for variable in variables {
-                            for (name, isLet) in uninitializedNames(variable) where uninitialized[name] == nil { uninitialized[name] = isLet }
+                            for (name, isLet) in uninitializedNames(variable) { uninitialized[name] = (uninitialized[name] ?? false) || isLet }
                         }
                         let names = Set(variables.flatMap { $0.bindings.flatMap { boundNames(in: Syntax($0.pattern)) } })
                         for name in names where !seen.contains(name) {
-                            seen.insert(name)
-                            if let isLet = uninitialized[name], !pendingAssigned.contains(name) { declared[name] = isLet }
+                            if !isIfConfig { seen.insert(name) }
+                            if let isLet = uninitialized[name], !pendingAssigned.contains(name) { declared[name] = (declared[name] ?? false) || isLet }
                         }
                         for function in inner.compactMap({ $0.item.as(FunctionDeclSyntax.self) }) { record(function) }
                     } else if let function = statement.item.as(FunctionDeclSyntax.self) {
@@ -394,14 +398,14 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
     }
 
     /// The names of a declaration that it leaves without a value: no initializer, not a `var` of type `T?` or `T!` (which
-    /// starts as `nil`), not computed (accessors), not wrapped (attributes).
+    /// starts as `nil`), not computed (accessors). A wrapped variable (an attribute) counts: whether its wrapper gives it
+    /// a value (`init()`) is not known from the declaration.
     private static func uninitializedNames(_ variable: VariableDeclSyntax) -> [(String, Bool)] {
-        guard variable.attributes.isEmpty else { return [] }
         let isLet = variable.bindingSpecifier.tokenKind == .keyword(.let)
         return variable.bindings.flatMap { binding -> [(String, Bool)] in
             guard binding.initializer == nil, binding.accessorBlock == nil else { return [] }
             // Only the sugared `T?` and `T!` start as nil (`Optional<T>` spelled out does not)
-            if !isLet, let type = binding.typeAnnotation?.type,
+            if !isLet, variable.attributes.isEmpty, let type = binding.typeAnnotation?.type,
                type.is(OptionalTypeSyntax.self) || type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) { return [] }
             return boundNames(in: Syntax(binding.pattern)).map { ($0, isLet) }
         }
