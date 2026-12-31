@@ -46,6 +46,13 @@ struct RunCompletenessTests {
             report.pendingKeys = ["App/Cart.swift::Cart.total()::boundary::99"]
             return report
         }, agentReasons: ["interrupted"], sarifSuccessful: false, historyComplete: false, gateExits: []),
+        // A report that lists mutants as not run without saying it was cut short (what `merge` refuses in a shard):
+        // the agent report and SARIF count it as interrupted, and history does not compare it
+        Case(description: "mutants not run in a run that says it was not interrupted", make: {
+            var report = whole()
+            report.pendingKeys = ["App/Cart.swift::Cart.total()::boundary::99"]
+            return report
+        }, agentReasons: ["interrupted"], sarifSuccessful: false, historyComplete: false, gateExits: []),
         Case(description: "stopped when the gate was decided", make: {
             var report = whole()
             report.interrupted = true
@@ -116,6 +123,14 @@ struct RunCompletenessTests {
         #expect(SARIFReport(report: report, workspace: nil).complete == c.sarifSuccessful)
         #expect(ScoreHistory.entry(for: report, targets: []).complete == c.historyComplete)
         #expect(Gate(failUnder: 50).evaluate(report).map(\.exitCode) == c.gateExits)
+    }
+
+    /// Five files are named in full; from six on, the rest is "…".
+    @Test(arguments: [(5, false), (6, true)])
+    func skippedFilesAreNamedUpToFive(_ count: Int, _ shortened: Bool) {
+        let files = (1...count).map { "App/F\($0).swift (parse error)" }
+        let message = RunReport.Unexamined.skippedFiles(files).message
+        #expect(message == "\(count) files could not be mutated: " + files.prefix(5).joined(separator: ", ") + (shortened ? ", …" : ""))
     }
 
     /// The gate's diagnostic and SARIF's notes are the texts of the same facts, in the same order.
