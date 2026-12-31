@@ -207,7 +207,7 @@ public enum WorkDirectoryInfo {
     /// Read without repairing: another run may be appending to it.
     static func journalState(_ directory: URL) -> JournalState? {
         let journal = Journal(url: directory.appendingPathComponent("journal/observations.jsonl"))
-        guard journal.load(repair: false), let header = journal.header else { return nil }
+        guard journal.load(), let header = journal.header else { return nil }
         return JournalState(startedAt: header.startedAt, root: header.components?["root"], finished: journal.finished,
                             observed: journal.recordedCount)
     }

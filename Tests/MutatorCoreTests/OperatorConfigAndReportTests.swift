@@ -637,8 +637,16 @@ struct ConfigJournalAndReportTests {
         try handle.write(contentsOf: Data(#"{"settled":{"key":"k3","id":3,"obs"#.utf8))
         try handle.close()
 
+        let torn = try Data(contentsOf: url)
         let reloaded = Journal(url: url)
         #expect(reloaded.load())
+        // Reading leaves the file as it is; the half line is known
+        #expect(try Data(contentsOf: url) == torn)
+        guard case .unfinishedLastLine(let validEnd) = reloaded.loadOutcome else {
+            Issue.record("not an unfinished last line: \(reloaded.loadOutcome)")
+            return
+        }
+        #expect(torn[validEnd...] == Data(#"{"settled":{"key":"k3","id":3,"obs"#.utf8))
         #expect(reloaded.header?.fingerprint == "abc")
         #expect(reloaded.header?.toolVersion == ToolInfo.version)
         #expect(reloaded.baseline == BaselineEvidence(testCount: 3, passedTests: 3, skippedTests: 0))
@@ -646,15 +654,21 @@ struct ConfigJournalAndReportTests {
         #expect(Set(reloaded.settled.keys) == ["k1", "k2"])
         #expect(reloaded.settled["k1"] == Self.settled(Self.observation("k1", id: 1, failed: 1)))
         #expect(!reloaded.hasOlderObservations)
-        // The damaged tail was cut off, so appending continues with whole lines.
+        // The mutant of the half line has no result, so it is run again
+        #expect(reloaded.settled["k3"] == nil)
+        // The first record cuts the damaged tail off, so appending continues with whole lines.
         try reloaded.record(Self.settled(Self.observation("k3", id: 3)))
+        #expect(reloaded.loadOutcome == .complete)
+        #expect(try Data(contentsOf: url).prefix(validEnd) == torn[..<validEnd])
         reloaded.close()
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(text.hasSuffix("\n"))
         #expect(text.split(separator: "\n").count == 6)
         let again = Journal(url: url)
         #expect(again.load())
+        #expect(again.loadOutcome == .complete)
         #expect(again.settled.count == 3)
+        #expect(again.settled["k3"] == Self.settled(Self.observation("k3", id: 3)))
 
         // Starting again discards the earlier run.
         try again.start(fingerprint: "def")
@@ -663,6 +677,107 @@ struct ConfigJournalAndReportTests {
         #expect(fresh.load())
         #expect(fresh.header?.fingerprint == "def")
         #expect(fresh.settled.isEmpty)
+    }
+
+    /// A whole line that cannot be read is not a write that stopped partway: reading stops there, says where, and
+    /// does not change the file; the journal is not repaired and nothing is appended to it.
+    @Test func aJournalWithADamagedWholeLineIsReadOnlyToThatLine() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("journal/observations.jsonl")
+        let journal = Journal(url: url)
+        try journal.start(fingerprint: "abc")
+        try journal.record(Self.settled(Self.observation("k1", id: 1, failed: 1)))
+        journal.close()
+        let before = try Data(contentsOf: url)
+        var text = String(decoding: before, as: UTF8.self)
+        text += "{\"settled\":{\"key\":\"k2\"\n"
+        text += #"{"settled":{"key":"k3"}}"# + "\n" + #"{"checksStarted":{"workers":[0]}}"# + "\n"
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        let damaged = try Data(contentsOf: url)
+
+        let reloaded = Journal(url: url)
+        #expect(reloaded.load())
+        #expect(reloaded.loadOutcome == .damagedLine(line: 3, offset: before.count))
+        #expect(Set(reloaded.settled.keys) == ["k1"])
+        #expect(reloaded.stoppedChecks.isEmpty)
+        try reloaded.repairTail()
+        #expect(throws: JournalWriteRefused.self) { try reloaded.record(Self.settled(Self.observation("k4", id: 4))) }
+        #expect(try Data(contentsOf: url) == damaged)
+        // A second reading starts from nothing again
+        #expect(reloaded.load())
+        #expect(reloaded.loadOutcome == .damagedLine(line: 3, offset: before.count))
+        #expect(Set(reloaded.settled.keys) == ["k1"])
+        // Starting anew replaces it
+        try reloaded.start(fingerprint: "def")
+        try reloaded.record(Self.settled(Self.observation("k4", id: 4)))
+        reloaded.close()
+        let fresh = Journal(url: url)
+        #expect(fresh.load() && fresh.loadOutcome == .complete && Set(fresh.settled.keys) == ["k4"])
+    }
+
+    /// No file and an empty file are both no journal, told apart from a complete one; a second reading of the same
+    /// journal starts from nothing; and starting anew while records are open writes to the new file.
+    @Test func aJournalIsReadAnewAndStartedAnew() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("journal/observations.jsonl")
+        let journal = Journal(url: url)
+        #expect(!journal.load() && journal.loadOutcome == .missing)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: url)
+        #expect(!journal.load() && journal.loadOutcome == .missing)
+
+        // Started anew with its handle open: the new header and record are what the file holds
+        try journal.start(fingerprint: "abc")
+        try journal.record(Self.settled(Self.observation("k1", id: 1)))
+        try journal.recordFinished()
+        try journal.start(fingerprint: "def")
+        try journal.record(Self.settled(Self.observation("k2", id: 2)))
+        journal.close()
+        let reader = Journal(url: url)
+        #expect(reader.load() && reader.loadOutcome == .complete)
+        #expect(reader.header?.fingerprint == "def" && Set(reader.settled.keys) == ["k2"] && !reader.finished)
+
+        // The first reading saw a finished journal with k1; the second, of the file as it is now, sees nothing of it
+        let other = dir.appendingPathComponent("other.jsonl")
+        let first = Journal(url: other)
+        try first.start(fingerprint: "abc")
+        try first.record(Self.settled(Self.observation("k1", id: 1)))
+        try first.recordFinished()
+        first.close()
+        let reread = Journal(url: other)
+        #expect(reread.load() && reread.finished && Set(reread.settled.keys) == ["k1"])
+        try FileManager.default.removeItem(at: other)
+        try FileManager.default.copyItem(at: url, to: other)
+        #expect(reread.load())
+        #expect(reread.header?.fingerprint == "def" && Set(reread.settled.keys) == ["k2"] && !reread.finished)
+    }
+
+    /// A repair that fails leaves the half line, and no record is written after it.
+    @Test func aFailedRepairOfTheLastLineWritesNothing() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("journal/observations.jsonl")
+        let journal = Journal(url: url)
+        try journal.start(fingerprint: "abc")
+        journal.close()
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(#"{"settled":{"key""#.utf8))
+        try handle.close()
+        let torn = try Data(contentsOf: url)
+
+        struct Refused: Error {}
+        let reloaded = Journal(url: url)
+        reloaded.truncate = { _, _ in throw Refused() }
+        #expect(reloaded.load())
+        #expect(throws: Refused.self) { try reloaded.repairTail() }
+        #expect(throws: JournalWriteRefused.self) { try reloaded.record(Self.settled(Self.observation("k1", id: 1))) }
+        #expect(throws: JournalWriteRefused.self) { try reloaded.recordFinished() }
+        #expect(reloaded.loadOutcome != .complete)
+        reloaded.close()
+        #expect(try Data(contentsOf: url) == torn)
     }
 
     @Test func fingerprintChangesWithSourcesAndOptions() throws {
