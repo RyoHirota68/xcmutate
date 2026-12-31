@@ -780,6 +780,10 @@ struct ControlRunTests {
         #expect(selector.failedOnlyOutsideReach(of: 1, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"]))
         // Nothing to compare: not outside
         #expect(!selector.failedOnlyOutsideReach(of: 0, failed: []))
+        // Other failed tests that are not named may be outside the reach as well (#633): only the named ones decide
+        #expect(selector.failedOnlyOutsideReach(of: 0, failed: [], othersUnnamed: true))
+        #expect(selector.failedOnlyOutsideReach(of: 0, failed: ["ObservableThrottleTest/test_ThrottleTimeSpan()"], othersUnnamed: true))
+        #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["ObservableTakeTest/testTake_Complete_After()"], othersUnnamed: true))
         #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["a test host crash"]))
         #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["NotASuite/testA()"]))
         #expect(!selector.failedOnlyOutsideReach(of: 0, failed: ["Module.ObservableThrottleTest/test_ThrottleTimeSpan()"]))

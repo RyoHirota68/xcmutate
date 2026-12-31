@@ -1317,6 +1317,8 @@ enum SwiftPMResults {
         case .complete(let cases, let outside):
             guard var summary = summary(xctest: cases, crashedXCTests: [], testing: testingFile, log: log, knownTests: knownTests) else { return nil }
             guard !outside.isEmpty else { return summary }
+            // Added to the count, which holds failed tests that are not named (#633)
+            let counted = Set(summary.failures.map(\.test))
             // XCTest's line for such a failure: `<file>:<line>: error: <Suite> : <message>`
             for suite in outside {
                 let message = log.split(separator: "\n").lazy.compactMap { line -> String? in
@@ -1325,7 +1327,7 @@ enum SwiftPMResults {
                 }.first
                 summary.failures.append(TestSummary.Failure(test: suite, message: message.map { "outside its tests: \($0)" } ?? "a failure outside its tests", crashed: false))
             }
-            summary.failedTests = Set(summary.failures.map(\.test)).count
+            summary.failedTests += Set(summary.failures.map(\.test)).subtracting(counted).count
             summary.result = "Failed"
             return summary
         case .crashed(let cases, let open):

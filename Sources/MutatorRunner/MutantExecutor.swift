@@ -3539,8 +3539,10 @@ final class MutantExecutor: @unchecked Sendable {
         let (rechecking, confirmingAgainstAll) = locked { (schedule.isRechecking(mutant.id), schedule.isConfirmingAgainstAll(mutant.id)) }
         let outsideReach = ConfirmationPolicy.repeatsFailureOutsideReach(
             narrowed: planned.selected != nil, confirmingAgainstAll: confirmingAgainstAll,
-            // (Not told by a list that does not name every failed test, #633)
-            failedOnlyOutsideReach: outcome.map { !$0.killedByIncomplete && inputs.selector?.failedOnlyOutsideReach(of: mutant.id, failed: $0.killedBy) == true } == true)
+            // (A failed test that is not named may be outside the reach too, #633)
+            failedOnlyOutsideReach: outcome.map {
+                inputs.selector?.failedOnlyOutsideReach(of: mutant.id, failed: $0.killedBy, othersUnnamed: $0.killedByIncomplete) == true
+            } == true)
         // The mutant passed a run of some of the tests before this run of all of them: its narrowed tests (this is the
         // recheck), or the suites run first
         let afterOwnRun = locked {

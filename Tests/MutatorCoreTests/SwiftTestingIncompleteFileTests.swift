@@ -299,10 +299,6 @@ struct SwiftTestingIncompleteFileTests {
         // The lines that the run ended count another number of tests than the headers
         let more = Self.macLog.replacingOccurrences(of: "✘ Test run with 8 tests", with: "✘ Test run with 9 tests")
         #expect(try Self.reason(Self.macFile, more, known: Self.macKnown)?.contains("count 9 tests, its headers 8") == true)
-        // A failed case of the file without a record
-        let noRecord = Self.macLog.replacingOccurrences(of: "↳ out: c✘ Test param(x:) with 2 test cases failed after 0.001 seconds with 1 issue.",
-                                                        with: "↳ out: c✘ Test aFails() failed after 0.001 seconds with 1 issue.")
-        #expect(try Self.reason(Self.macFile, noRecord, known: Self.macKnown) == nil)
         // A record without a count of issues
         let noCount = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after 0.001 seconds with 1 issue.", with: "✘ Test aFails() failed after 0.001 seconds.")
         #expect(try Self.reason(Self.macFile, noCount, known: Self.macKnown)?.contains("its line that aFails() failed has no count of issues") == true)
@@ -413,6 +409,31 @@ struct SwiftTestingIncompleteFileTests {
         #expect(read.unnamed == 3)
         let summary = try #require(try Self.summary(Self.macFile, display, known: Self.macKnown))
         #expect(summary.failedTests == 5 && summary.totalTestCount == 8)
+    }
+
+    /// A failed case of the file without a record under its function's name, and a record of another test twice: the
+    /// counts agree, and no record is matched to a test, since one of those left is the case's own (#633).
+    @Test func aFailedCaseWithoutARecordLeavesTheRecordsUnmatched() throws {
+        let noRecord = Self.macLog.replacingOccurrences(of: "↳ out: c✘ Test param(x:) with 2 test cases failed after 0.001 seconds with 1 issue.",
+                                                        with: "↳ out: c✘ Test aFails() failed after 0.001 seconds with 1 issue.")
+        let read = try #require(try Self.partial(Self.macFile, noRecord, known: Self.macKnown))
+        #expect(read.named == ["EscTests/param(x:)", "T/t()"])
+        // aFails() twice, escapesNUL() and nulToo(): 4 records left, one of them param(x:)'s
+        #expect(read.unnamed == 3)
+        #expect(read.why.contains("param(x:) has no line that it failed under its function's name"))
+        let summary = try #require(try Self.summary(Self.macFile, noRecord, known: Self.macKnown))
+        #expect(summary.failedTests == 5 && summary.totalTestCount == 8 && summary.passedTests == 2)
+    }
+
+    /// XCTest's failure outside its tests (macOS console) next to failed Swift Testing tests that are not named: both
+    /// counted (#633).
+    @Test func aFailureOutsideXCTestsTestsAddsToTheTestsNotNamed() throws {
+        let log = Self.macLog + "\n/w/XTests.swift:3: error: XTests : setUp failed"
+        let summary = try #require(SwiftPMResults.summary(console: .complete([], outside: ["XTests"]), testing: try Self.file(Self.macFile), log: log, knownTests: [:]))
+        // 3 named and 2 not named of Swift Testing, and XTests
+        #expect(summary.failedTests == 6)
+        #expect(summary.failuresIncomplete != nil)
+        #expect(summary.failures.contains { $0.test == "XTests" })
     }
 
     /// A file that holds more failed cases than the records left for them (#633): the counts cannot be told apart, no
