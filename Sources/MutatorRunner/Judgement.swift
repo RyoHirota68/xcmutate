@@ -94,12 +94,13 @@ public enum Judgement {
         name.contains("/") && name.hasSuffix("()") && !name.contains(" ") && !name.hasPrefix("\"")
     }
 
-    /// The detail of NotActivated: the tests passed, as many as in the baseline, and the switch was not evaluated as
-    /// active. Every mutant that is run was reached in the baseline (the others are NotReached), and the canary checks
-    /// that a switch that is on reaches the test process; a test whose path depends on inputs that vary from run to
-    /// run is a cause that is left, and the detail names it as a possibility, not as a fact.
-    static let notActivatedDetail = "tests passed but the switch was never evaluated as active; the baseline reached this code, this run did not. "
-        + "That can happen when a test's inputs vary from run to run (random values, the time, the order of tests)"
+    /// The detail of NotActivated: the tests passed, as many as in the baseline, and no activation record was written.
+    /// Every mutant that is run was reached in the baseline (the others are NotReached). What is observed is only the
+    /// missing record, so the detail names the possible causes without stating one: a test whose path depends on inputs
+    /// that vary from run to run, or a record that was not written (the tool or the test setup).
+    static let notActivatedDetail = "tests passed but the switch was never evaluated as active (no activation record), although the baseline reached this code. "
+        + "Either a test's inputs vary from run to run (random values, the time, the order of tests) and this run did not reach the code, "
+        + "or the record was not written (a fault of the tool or of the test setup)"
 
     public static func classify(exitStatus: Int32, timedOut: Bool, summary: TestSummary?, activated: Bool,
                                 timeout: Double, logText: String) -> Result {

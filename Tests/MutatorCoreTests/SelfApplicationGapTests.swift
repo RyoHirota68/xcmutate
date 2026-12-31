@@ -42,8 +42,10 @@ import Testing
         #expect(Judgement.classify(observation(exit: 0, summary: summary(failed: 0), shared: true), baseline: Self.baseline).status == .survived)
         let notActivated = Judgement.classify(observation(exit: 0, summary: summary(failed: 0), activated: false, shared: true), baseline: Self.baseline)
         #expect(notActivated.status == .notActivated)
-        // The detail names inputs that vary from run to run as a possible cause (#624), not as a fact
-        #expect(notActivated.detail?.contains("the baseline reached this code, this run did not. That can happen when a test's inputs vary from run to run") == true, "\(notActivated.detail ?? "")")
+        // The detail names both possible causes (#624) and states neither: inputs that vary, or a record not written
+        let detail = notActivated.detail ?? ""
+        #expect(detail.contains("(no activation record), although the baseline reached this code. Either a test's inputs vary from run to run"), "\(detail)")
+        #expect(detail.hasSuffix("or the record was not written (a fault of the tool or of the test setup)"), "\(detail)")
     }
 
     /// 4: an observation from a shared process that timed out is a Timeout, not Killed.

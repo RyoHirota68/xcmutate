@@ -76,6 +76,6 @@ struct FinalReport {
     static func notActivatedWarning(_ results: [MutantResult]) -> RunWarning? {
         let count = results.filter { $0.status == .notActivated }.count
         guard count > 0 else { return nil }
-        return RunWarning(kind: "notActivated", message: "\(count) mutants passed without an activation record; they are not counted as survived. The baseline reached their code and their runs did not, which can happen when a test's inputs vary from run to run (random values, the time, the order of tests): such a test reaches some code in some runs only. Fixed inputs make it reach the same code in every run")
+        return RunWarning(kind: "notActivated", message: "\(count) mutants passed without an activation record, although the baseline reached their code; they are not counted as survived. Either a test's inputs vary from run to run (random values, the time, the order of tests), so that it reaches some code in some runs only, or the record was not written (a fault of the tool or of the test setup)")
     }
 }
