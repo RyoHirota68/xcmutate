@@ -631,6 +631,15 @@ struct SwiftTestingIncompleteFileTests {
         let twice = try #require(try Self.partial(failedCase, log, known: ["A": ["A.f()", "A.g()"]]))
         #expect(twice.named == ["A/f()"] && twice.unnamed == 1)
         #expect(twice.why.contains("f() is not in it and matches no test by its name"))
+        // Two lost records of f() and one test f() that a run without mutants listed: the other may be a test that it
+        // did not list, so neither record is given to A/f() (#633)
+        let lost = #"""
+            <testsuites><testsuite name="T" tests="3" skipped="0" failures="2"><testcase classname="A" name="g()" time="0.1"></testcase><testcase classname="A" name="h()" time="0.1">
+            """#
+        let lostLog = log.replacingOccurrences(of: "Test run with 2 tests", with: "Test run with 3 tests")
+        let both = try #require(try Self.partial(lost, lostLog, known: ["A": ["A.f()", "A.g()", "A.h()"]]))
+        #expect(both.named.isEmpty && both.unnamed == 2, "\(both)")
+        #expect(both.why.contains("f() is not in it and has its name in 1 more failed test that it lost"), "\(both.why)")
         // A display name without its function matches nothing
         let display = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after", with: #"✘ Test "A fails" failed after"#)
         #expect(try Self.partial(Self.macFile, display, known: Self.macKnown)?.why.contains(#""A fails" is not in it and matches no test by its name"#) == true)

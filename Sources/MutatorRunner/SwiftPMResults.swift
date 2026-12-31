@@ -305,21 +305,26 @@ enum SwiftPMResults {
         }
         for c in read.uncertain { candidates[c.name, default: []].insert("\(c.classname)/\(c.name)") }
         var named: [Case] = []
-        var used: Set<String> = []
         // A failed case of the file without its record: one of the records left is its own, under a name that does not
         // tell which, and none is matched
         var left = unpaired > 0 ? unaccounted.count : 0
+        // Two records of one function name are two failed tests: with one candidate the other may be a test that the
+        // runs without mutants did not list, so neither is matched
+        var recordsOf: [String: Int] = [:]
+        for record in unaccounted { if let f = swiftTestingFunction(record) { recordsOf[f, default: 0] += 1 } }
         for record in unaccounted where unpaired == 0 {
-            let found = swiftTestingFunction(record).map { (candidates[$0] ?? []).subtracting(whole).subtracting(used) } ?? []
-            guard found.count == 1, let key = found.first, let slash = key.lastIndex(of: "/") else {
-                let inFile = swiftTestingFunction(record).map { f in read.cases.contains { $0.name == f && $0.failure == nil } } ?? false
-                let why = found.isEmpty ? (inFile ? "has its name only in tests that it holds as passed or skipped" : "matches no test by its name")
+            let function = swiftTestingFunction(record)
+            let found = function.map { (candidates[$0] ?? []).subtracting(whole) } ?? []
+            guard found.count == 1, function.flatMap({ recordsOf[$0] }) == 1, let key = found.first, let slash = key.lastIndex(of: "/") else {
+                let inFile = function.map { f in read.cases.contains { $0.name == f && $0.failure == nil } } ?? false
+                let others = function.flatMap { recordsOf[$0] }.map { $0 - 1 } ?? 0
+                let why = others > 0 ? "has its name in \(others) more failed test\(others == 1 ? "" : "s") that it lost"
+                    : found.isEmpty ? (inFile ? "has its name only in tests that it holds as passed or skipped" : "matches no test by its name")
                     : "has a name that \(found.count) tests have"
                 partial = partial ?? "its failed test \(record) is not in it and \(why)"
                 left += 1
                 continue
             }
-            used.insert(key)
             named.append(Case(classname: String(key[..<slash]), name: String(key[key.index(after: slash)...]), failure: "failed", skipped: false))
         }
         // The records of the failed cases without theirs are among those left
