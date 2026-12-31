@@ -240,10 +240,42 @@ struct DefectRegressionTests {
         #expect(TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "My-App (12) encountered an error (Early unexpected exit)"))
         #expect(TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "Shop - Dev (4321) encountered an error (Crash: Shop - Dev at f())"))
 
+        // Each word alone, in the host's form and in an entry for the host
+        for words in ["Crash: App", "Early unexpected exit", "Exception: signal 6"] {
+            #expect(TestSummary.Failure.runnerRecordsACrash(test: "T/a()", message: "App (12) encountered an error (\(words))"), "\(words)")
+            #expect(TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: words), "\(words)")
+        }
         // An entry for the host whose text speaks of the process
         #expect(TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: "Early unexpected exit, operation never finished bootstrapping"))
         #expect(!TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: "The test runner exited with code 1"))
         #expect(!TestSummary.Failure.runnerRecordsACrash(test: "App (12) encountered an error", message: "the host ended unexpectedly"))
+    }
+
+    /// A failure that `swift test` counted outside a suite's tests (in its `setUp()`) is not a crash, whatever its
+    /// message says.
+    @Test func aFailureOutsideTheTestsIsNotACrash() throws {
+        let log = "/src/T.swift:3: error: T : crashed: the setup found a crash count\n"
+        let summary = try #require(SwiftPMResults.summary(console: .complete([.init(classname: "LogicKitTests.T", name: "testA", failure: nil, skipped: false)], outside: ["T"]),
+                                                          testing: URL(fileURLWithPath: "/nonexistent/testing.xml"), log: log))
+        #expect(summary.failures.map(\.message) == ["outside its tests: crashed: the setup found a crash count"])
+        #expect(summary.failures.map(\.crashed) == [false])
+        #expect(!summary.hasCrash)
+    }
+
+    /// Two failures are equal only when each of what they say is: the test, the message, the target, whether the
+    /// target is in the test's name, and whether it is a crash. A summary without `crashed` equals one whose field
+    /// says what its text is read as.
+    @Test func failuresAreEqualOnlyWhenEachPartIs() {
+        typealias Failure = TestSummary.Failure
+        let base = Failure(test: "T/a()", message: "XCTAssertTrue failed", target: "Unit", targetInTest: nil, crashed: false)
+        #expect(base == Failure(test: "T/a()", message: "XCTAssertTrue failed", target: "Unit"))
+        #expect(base != Failure(test: "T/b()", message: "XCTAssertTrue failed", target: "Unit", crashed: false))
+        #expect(base != Failure(test: "T/a()", message: "XCTAssertEqual failed", target: "Unit", crashed: false))
+        #expect(base != Failure(test: "T/a()", message: "XCTAssertTrue failed", target: "Other", crashed: false))
+        #expect(base != Failure(test: "T/a()", message: "XCTAssertTrue failed", target: "Unit", targetInTest: true, crashed: false))
+        #expect(base != Failure(test: "T/a()", message: "XCTAssertTrue failed", target: "Unit", crashed: true))
+        #expect(Failure(test: "T/a()", message: "Crash: xctest", crashed: true) == Failure(test: "T/a()", message: "Crash: xctest"))
+        #expect(Failure(test: "T/a()", message: "Crash: xctest", crashed: false) != Failure(test: "T/a()", message: "Crash: xctest"))
     }
 
     /// With a crash and assertions in one run, only the test that crashed is named, with its target; an entry for the
