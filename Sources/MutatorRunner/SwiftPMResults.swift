@@ -120,6 +120,11 @@ enum SwiftPMResults {
         var issues: Int?
         /// The parse stopped before the end, or a `<testsuite>` holds fewer cases than its `tests`.
         var incomplete = false
+        /// A closed `<testsuite>` holds fewer cases than its `tests` + `skipped` (a cut on Linux can lose only as many
+        /// cases as it has skipped tests). Incomplete when Swift Testing's lines count more tests than the file holds
+        /// ([swiftTesting(_:log:knownTests:)]): a toolchain whose `tests` counted the skipped tests as well would make
+        /// this true for a whole file.
+        var belowCounts = false
     }
 
     /// Reads a Swift Testing result file with its headers. Swift Testing ends the file at a NUL character in a
@@ -131,7 +136,7 @@ enum SwiftPMResults {
             var all: [Case] = []
             var uncertainIndices: Set<Int> = []
             var suiteStart: Int?
-            var suiteCount: Int?
+            var suiteCount: (tests: Int, skipped: Int)?
             var countsKnown = true
             var tests = 0, skipped = 0, issues = 0
             func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
@@ -139,7 +144,7 @@ enum SwiftPMResults {
                 case "testsuite":
                     suiteStart = all.count
                     if let t = attributes["tests"].flatMap(Int.init), let s = attributes["skipped"].flatMap(Int.init), let f = attributes["failures"].flatMap(Int.init) {
-                        tests += t + s; skipped += s; issues += f; suiteCount = t
+                        tests += t + s; skipped += s; issues += f; suiteCount = (t, s)
                     } else {
                         countsKnown = false; suiteCount = nil
                     }
@@ -156,11 +161,11 @@ enum SwiftPMResults {
             /// A `<testsuite>` that ends (or that the parse left open): its count against its cases.
             func endSuite() {
                 guard let start = suiteStart else { return }
-                // Fewer cases than it counts: cut (more is not something a cut does, and stays as it reads). Its
-                // `tests` alone, which leaves the skipped tests out (measured with Xcode 26.2 to 27.2 and Swift 6.3 and
-                // 6.4 on Linux): a toolchain that counted them in it would not make a closed file incomplete
-                if let count = suiteCount, all.count - start < count {
-                    file.incomplete = true
+                // Fewer cases than it counts: cut (more is not something a cut does, and stays as it reads). Its `tests`
+                // leaves the skipped tests out (measured with Xcode 26.2 to 27.2 and Swift 6.3 and 6.4 on Linux); fewer
+                // than `tests` alone is incomplete whichever way a toolchain counts
+                if let count = suiteCount, all.count - start < count.tests + count.skipped {
+                    if all.count - start < count.tests { file.incomplete = true } else { file.belowCounts = true }
                     if all.count > start, all[all.count - 1].failure == nil { uncertainIndices.insert(all.count - 1) }
                 }
                 suiteStart = nil
@@ -216,14 +221,14 @@ enum SwiftPMResults {
     static func swiftTesting(_ file: URL, log: String, knownTests: [String: Set<String>] = [:]) -> SwiftTestingReading {
         guard let data = FileManager.default.contents(atPath: file.path) else { return .asRead(nil) }
         let read = readSwiftTesting(data)
-        guard read.incomplete else { return .asRead(read.cases) }
+        let records = swiftTestingRecords(inLog: log)
+        let ran = records.runs.reduce(0, +)
+        guard read.incomplete || (read.belowCounts && ran > read.cases.count + read.uncertain.count) else { return .asRead(cases(data)) }
         // A crash of Swift Testing's process: the cases read so far are what ran, as before
         if swiftTestingProcessDied(inLog: log) { return .asRead(cases(data)) }
         guard let tests = read.tests, let skipped = read.skipped, let issues = read.issues else {
             return .noEvidence("Swift Testing's result file is incomplete, and its headers give no counts")
         }
-        let records = swiftTestingRecords(inLog: log)
-        let ran = records.runs.reduce(0, +)
         guard !records.runs.isEmpty, ran == tests else {
             return .noEvidence("Swift Testing's result file is incomplete, and its lines that the run ended count \(ran) tests, its headers \(tests)")
         }

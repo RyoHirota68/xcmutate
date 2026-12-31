@@ -277,6 +277,9 @@ struct SwiftTestingIncompleteFileTests {
         // A toolchain whose `tests` counted the skipped tests as well would not make a closed file incomplete
         let skippedInTests = complete.replacingOccurrences(of: #"tests="4""#, with: #"tests="5""#)
         #expect(!SwiftPMResults.readSwiftTesting(Data(skippedInTests.utf8)).incomplete)
+        guard case .asRead = SwiftPMResults.swiftTesting(try Self.file(skippedInTests), log: "✘ Test run with 5 tests in 1 suite failed after 0.001 seconds with 3 issues.", knownTests: [:]) else {
+            Issue.record("not read as it is"); return
+        }
         // A file without counts in its header reads as it is
         let noCounts = "<testsuites><testsuite name=\"TestResults\"><testcase classname=\"M\" name=\"f()\"/></testsuite></testsuites>"
         #expect(!SwiftPMResults.readSwiftTesting(Data(noCounts.utf8)).incomplete)
@@ -334,6 +337,39 @@ struct SwiftTestingIncompleteFileTests {
         let summary = try #require(SwiftPMResults.summary(xctest: [], crashedXCTests: ["ATests/testX()"], testing: file, log: Self.macLog, knownTests: [:]))
         #expect(summary.hasCrash)
         #expect(summary.totalTestCount == 7)
+    }
+
+    /// On Linux, a cut that loses no more cases than the target has skipped tests: the file holds as many cases as its
+    /// `tests`, fewer than its `tests` + `skipped`, and Swift Testing's lines count more.
+    @Test func aCutThatLosesAsManyCasesAsSkippedTestsIsIncompleteByTheLines() throws {
+        let file = #"""
+        <testsuites>
+          <testsuite name="TestResults" errors="0" tests="2" failures="2" skipped="1" time="0.001">
+            <testcase classname="EscTests" name="a()"><skipped>off</skipped></testcase>
+            <testcase classname="EscTests" name="c()" time="0.0005">
+              <failure/>
+            </testcase>
+          </testsuite>
+        </testsuites>
+        """#
+        let read = SwiftPMResults.readSwiftTesting(Data(file.utf8))
+        #expect(!read.incomplete)
+        #expect(read.belowCounts)
+        let log = """
+        ✘ Test c() failed after 0.001 seconds with 1 issue.
+        ✘ Test d() failed after 0.001 seconds with 1 issue.
+        ✘ Test run with 3 tests in 0 suites failed after 0.001 seconds with 2 issues.
+        """
+        let known: [String: Set<String>] = ["EscTests": ["EscTests.a()", "EscTests.c()", "EscTests.d()"]]
+        let summary = try #require(try Self.summary(file, log, known: known))
+        #expect(summary.totalTestCount == 3)
+        #expect(Set(summary.failures.map(\.test)) == ["EscTests/c()", "EscTests/d()"])
+        // A toolchain whose `tests` counted the skipped tests: the lines count the cases of the file, which reads as it is
+        let whole = "✘ Test c() failed after 0.001 seconds with 1 issue.\n✘ Test run with 2 tests in 0 suites failed after 0.001 seconds with 1 issue."
+        guard case .asRead(let cases) = SwiftPMResults.swiftTesting(try Self.file(file), log: whole, knownTests: known) else {
+            Issue.record("not read as it is"); return
+        }
+        #expect(cases?.count == 2)
     }
 
     @Test func theNoteOfAnIncompleteFileIsTheDetail() {
