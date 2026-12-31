@@ -3470,7 +3470,7 @@ final class MutantExecutor: @unchecked Sendable {
             if !canaryDone, outcome.status != .timeout, outcome.status != .runnerError {
                 canaryDone = true
                 if outcome.status == .notActivated || !outcome.activated {
-                    throw RunError.stage("canary", "mutant #\(mutant.id) was reached in the baseline but no activation was recorded when enabled; either TEST_RUNNER_\(inputs.session.names.active) does not reach the test process, or a test whose inputs vary from run to run (random values, the time, the order of tests) did not reach this code in this run, in which case a new run may get past this check", log: outcome.log)
+                    throw RunError.stage("canary", "mutant #\(mutant.id) was reached in the baseline but no activation was recorded when enabled; either TEST_RUNNER_\(inputs.session.names.active) does not reach the test process, or the path of a test depends on something that differs from the baseline's run (random values, the time, which tests ran before it, as with narrowed tests or a shared process) and this run did not reach the code; the tool cannot tell which, and a later run that gets past this check does not tell either", log: outcome.log)
                 }
             }
         }

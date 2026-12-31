@@ -18,7 +18,7 @@ public enum MutantStatus: String, Codable, Sendable, CaseIterable {
     case notReached = "NotReached"
     /// Removed because it does not compile (not included in the score)
     case compileError = "CompileError"
-    /// The tests passed but there is no record of it being evaluated as active although the baseline reached it (not included in the score; a test whose inputs vary from run to run, or a fault of the tool or the execution infrastructure)
+    /// The tests passed but there is no record of it being evaluated as active although the baseline reached it (not included in the score; a test whose path depends on what differs from the baseline's run, or a fault of the tool or the execution infrastructure)
     case notActivated = "NotActivated"
     /// Execution infrastructure error (simulator launch failure, etc.; still failing after one retry; not included in the score)
     case runnerError = "RunnerError"

@@ -44,7 +44,7 @@ import Testing
         #expect(notActivated.status == .notActivated)
         // The detail names both possible causes (#624) and states neither: inputs that vary, or a record not written
         let detail = notActivated.detail ?? ""
-        #expect(detail.contains("(no activation record), although the baseline reached this code. Either a test's inputs vary from run to run"), "\(detail)")
+        #expect(detail.contains("(no activation record), although the baseline reached this code. Either a test's path depends on something that differs from the baseline's run (random values, the time, which tests ran before it"), "\(detail)")
         #expect(detail.hasSuffix("or the record was not written (a fault of the tool or of the test setup)"), "\(detail)")
     }
 
