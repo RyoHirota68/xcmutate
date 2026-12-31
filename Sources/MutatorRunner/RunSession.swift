@@ -947,10 +947,10 @@ public final class RunSession {
         }
         // The map, and what the run writes, may lie outside the root without being ignored by git. Not the config
         // file: a change of it can change the build and the tests, as any other file outside the root
-        let (files, problem) = ChangedPaths.forImpact(since: map.commit, root: root, ignoring: [url.path] + ownPaths, interruptedBy: stop)
+        let (files, rootPrefix, problem) = ChangedPaths.forImpact(since: map.commit, root: root, ignoring: [url.path] + ownPaths, interruptedBy: stop)
         if let problem { return (nil, map.commit, files, [], [problem], digest) }
         let targets = TestSelector.testTargets(xctestrun: xctestrun).filter { !$0.isUITest }.map(\.name)
-        switch map.selection(changed: files, source: { try? String(contentsOf: self.config.root.appendingPathComponent($0), encoding: .utf8) }, testTargets: targets) {
+        switch map.selection(changed: files, source: { try? String(contentsOf: self.config.root.appendingPathComponent($0), encoding: .utf8) }, testTargets: targets, rootPrefix: rootPrefix) {
         case let .suites(suites, newSuites):
             if suites.isEmpty { return (nil, map.commit, files, [], ["none of the changed files is in the map or declares tests"], digest) }
             return (suites, map.commit, files, newSuites, [], digest)

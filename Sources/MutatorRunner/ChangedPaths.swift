@@ -118,12 +118,21 @@ public enum ChangedPaths {
     /// unstaged, untracked), relative to the root as the map's paths are, and why the map cannot choose the suites:
     /// git could not list the files, or files outside the root changed, of which the map knows nothing.
     /// `ignoring`: the absolute paths of the tool's own files (`excluded(_:top:)`).
-    static func forImpact(since commit: String, root: String, ignoring: [String] = [], interruptedBy stop: RunStop?) -> (files: [String], problem: String?) {
+    /// `rootPrefix`: the root's path from the top level, ending in `/` (empty at the top level), for
+    /// `ImpactMap.selection`.
+    static func forImpact(since commit: String, root: String, ignoring: [String] = [],
+                          interruptedBy stop: RunStop?) -> (files: [String], rootPrefix: String, problem: String?) {
+        func failed(_ said: String) -> (files: [String], rootPrefix: String, problem: String?) {
+            ([], "", "git could not list the files changed since \(commit.prefix(10))" + (said.isEmpty ? "" : " (git said: \(said))"))
+        }
+        guard let prefix = try? Subprocess.captureSeparately(["git", "-C", root, "rev-parse", "--show-prefix"], timeout: 60, interruptedBy: stop) else { return failed("") }
+        guard prefix.status == 0 else { return failed(prefix.errors.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let rootPrefix = String(decoding: prefix.output, as: UTF8.self).trimmingCharacters(in: .newlines)
         switch list(since: commit, through: "HEAD", root: root, ignoring: ignoring, interruptedBy: stop) {
         case let .success(listed):
-            return (listed.inside, listed.outside.isEmpty ? nil : outsideReason(listed.outside, since: commit))
+            return (listed.inside, rootPrefix, listed.outside.isEmpty ? nil : outsideReason(listed.outside, since: commit))
         case let .failure(failure):
-            return ([], "git could not list the files changed since \(commit.prefix(10))" + (failure.said.isEmpty ? "" : " (git said: \(failure.said))"))
+            return failed(failure.said)
         }
     }
 

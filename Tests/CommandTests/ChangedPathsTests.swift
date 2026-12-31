@@ -168,6 +168,25 @@ import Testing
         #expect(try configured.scope(cwd: URL(fileURLWithPath: repository.top.path, isDirectory: true)).output.plan.basis == .fallback)
     }
 
+    /// The root's own `docs/` is part of the root (it may hold resources of the tests): told apart from the top
+    /// level's documentation by the path from the top level.
+    @Test func theRootsOwnDocumentationCounts() throws {
+        let repository = try Repository(outside: .nothing)
+        defer { repository.remove() }
+        try repository.write("{}\n", "Packages/Shop/docs/fixture.json")
+        let impact = ChangedPaths.forImpact(since: repository.base, root: repository.package.path, interruptedBy: nil)
+        #expect(impact.rootPrefix == "Packages/Shop/" && impact.problem == nil && impact.files.contains("docs/fixture.json"))
+        #expect(ChangedPaths.forImpact(since: repository.base, root: repository.top.path, interruptedBy: nil).rootPrefix == "")
+        let map = ImpactMap(tool: "0", commit: repository.base, dirty: false, suites: ["ShopTests/CartTests"], files: [:])
+        guard case let .all(reasons) = map.selection(changed: ["docs/fixture.json"], source: { _ in nil }, testTargets: ["ShopTests"], rootPrefix: impact.rootPrefix) else {
+            Issue.record("expected the whole selection for a file of the root's docs/")
+            return
+        }
+        #expect(reasons.first?.hasPrefix("docs/fixture.json is not a Swift file") == true, "\(reasons)")
+        // At the top level, docs/ is documentation, as before
+        #expect(map.selection(changed: ["docs/fixture.json"], source: { _ in nil }, testTargets: ["ShopTests"]) == .suites([], newSuites: []))
+    }
+
     @Test func theRunnerListsEveryChangeAtTheTopLevel() throws {
         let repository = try Repository(outside: .code)
         defer { repository.remove() }

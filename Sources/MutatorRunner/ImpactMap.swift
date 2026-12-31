@@ -71,12 +71,15 @@ public struct ImpactMap: Codable, Sendable, Equatable {
     ///   - changed: files changed since the map's commit (committed, uncommitted and untracked), relative to the root.
     ///   - source: the current contents of a file, nil if it no longer exists.
     ///   - testTargets: the test targets of the current selection (to name a suite that the map does not know yet).
-    public func selection(changed: [String], source: (String) -> String?, testTargets: [String]) -> Selection {
+    /// `rootPrefix`: the path of the root from the top level of the repository, ending in `/` (empty at the top
+    /// level). `changed` is relative to the root; documentation and `.github/` are told by their path from the top
+    /// level, so that the root's own `docs/` (which may hold resources of the tests) counts as any other file.
+    public func selection(changed: [String], source: (String) -> String?, testTargets: [String], rootPrefix: String = "") -> Selection {
         var chosen: Set<String> = []
         var reasons: [String] = []
         var newSuites: [String] = []
         for file in changed.sorted() {
-            if Self.outsideTheBuild(file) { continue }
+            if Self.outsideTheBuild(rootPrefix + file) { continue }
             guard file.hasSuffix(".swift") else {
                 reasons.append("\(file) is not a Swift file: resources, storyboards and project settings can change what any test sees")
                 continue
