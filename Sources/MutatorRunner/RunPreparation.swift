@@ -644,7 +644,7 @@ extension RunSession {
                 let reason = line.dropFirst("xcmutate: ".count).replacingOccurrences(of: "; no verdict without them", with: "").replacingOccurrences(of: "; no verdict without it", with: "")
                 // Swift Testing's result file cut at a NUL in a failure's message (#621): tests failed, when the console names them
                 // (In the lines of the run that wrote it: after the last note that the run was made again with --parallel)
-                let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+                let lines = text.split(separator: "\n")
                 let start = lines.lastIndex { $0.hasPrefix(Xcode.parallelRerunNote) }.map { lines.index(after: $0) } ?? lines.startIndex
                 var seen: Set<String> = []
                 let failed = line.hasPrefix(Xcode.swiftTestingIncompleteNote)

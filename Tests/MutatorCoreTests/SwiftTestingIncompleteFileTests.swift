@@ -222,6 +222,9 @@ struct SwiftTestingIncompleteFileTests {
         // A failed test whose record was lost: its issue is in the header and not in the records
         let lost = Self.macLog.replacingOccurrences(of: "✘ Test aFails() failed after 0.001 seconds with 1 issue.\n", with: "")
         #expect(try Self.reason(Self.macFile, lost, known: Self.macKnown)?.contains("count 4 issues, its headers 5") == true)
+        // The lines that the run ended count another number of tests than the headers
+        let more = Self.macLog.replacingOccurrences(of: "✘ Test run with 8 tests", with: "✘ Test run with 9 tests")
+        #expect(try Self.reason(Self.macFile, more, known: Self.macKnown)?.contains("count 9 tests, its headers 8") == true)
         // A failed case of the file without a record
         let noRecord = Self.macLog.replacingOccurrences(of: "↳ out: c✘ Test param(x:) with 2 test cases failed after 0.001 seconds with 1 issue.",
                                                         with: "↳ out: c✘ Test aFails() failed after 0.001 seconds with 1 issue.")
@@ -444,6 +447,11 @@ struct SwiftTestingIncompleteFileTests {
         #expect(inFailure.incomplete)
         #expect(inFailure.uncertain.map(\.identifier) == ["A/f()"])
         #expect(inFailure.cases.isEmpty)
+        // Cut after a case that closed itself: the case is whole
+        let afterCase = SwiftPMResults.readSwiftTesting(Self.suites(#"<testsuite name="T" tests="2" skipped="0" failures="0"><testcase classname="A" name="f()"/><testca"#))
+        #expect(afterCase.incomplete)
+        #expect(afterCase.uncertain.isEmpty)
+        #expect(afterCase.cases.map(\.identifier) == ["A/f()"])
         // Cut after its failure: the case is whole
         let afterFailure = SwiftPMResults.readSwiftTesting(Self.suites(#"<testsuite name="T" tests="2" skipped="0" failures="1"><testcase classname="A" name="f()" time="0.1"><failure message="a"/></testcase><testca"#))
         #expect(afterFailure.incomplete)
