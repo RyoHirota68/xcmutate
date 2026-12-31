@@ -534,6 +534,115 @@ struct LoopControlInitializationTests {
         total = n
         return total
     }
+    func letInTheFirstClause(_ xs: [Int]) -> String {
+        var text = ""
+        for x in xs {
+            #if true
+            let label: String
+            #else
+            var label: String
+            #endif
+            switch x {
+            case 0:
+                label = "zero"
+                text += label
+                continue // skipped-once
+            default: break
+            }
+            label = "n"
+            text += label
+        }
+        return text
+    }
+    func letInAClauseOverAnOuterVar(_ xs: [Int]) -> String {
+        var label: String
+        var text = ""
+        for x in xs {
+            #if true
+            let label: String
+            #endif
+            switch x {
+            case 0:
+                label = "zero"
+                text += label
+                continue // skipped-once
+            default: break
+            }
+            label = "n"
+            text += label
+        }
+        label = text
+        return label
+    }
+    func initializedInnerHidesOuter(_ xs: [Int]) -> Int {
+        let value: Int
+        var n = 0
+        for x in xs {
+            var value = 0
+            switch x {
+            case 0: continue // made
+            default: value = x
+            }
+            n += value
+        }
+        value = n
+        return value
+    }
+    func readByALocalFunctionInIfConfig(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            let value: Int
+            #if true
+            func show() { n += value }
+            #endif
+            switch x {
+            case 0: continue // skipped
+            default: value = x
+            }
+            show()
+        }
+        return n
+    }
+    func readByAComputedVariableInIfConfig(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            #if true
+            let value: Int
+            var doubled: Int { value * 2 }
+            #endif
+            switch x {
+            case 0: continue // skipped
+            default: value = x
+            }
+            n += doubled
+        }
+        return n
+    }
+    func readByTheStorage(_ xs: [Int]) -> Int {
+        var n = 0
+        for x in xs {
+            @Given var value: Int
+            switch x {
+            case 0: continue // skipped
+            default: value = x
+            }
+            n += _value.wrappedValue
+        }
+        return n
+    }
+    func readsALongerName(_ xs: [Int]) -> Int {
+        var n = 0
+        let nvalue = 1
+        for x in xs {
+            let value: Int
+            switch x {
+            case 0: continue // made
+            default: value = x; n += value
+            }
+            n += nvalue
+        }
+        return n
+    }
     func backticked(_ xs: [Int]) -> Int {
         var n = 0
         for x in xs {
@@ -668,7 +777,10 @@ struct LoopControlInitializationTests {
           hiddenOnlyInAnInactiveClause([0, 32]), letInOneClause([0, 33]), shadowedByAnIfVar([0, 34]),
           readByAComputedVariable([0, 35]), letAssignedAgainInATuple([0, 36]), readByAProjection([0, 37]), readInACatch([0, 38]),
           readInACatchAroundTheLoop([0, 39]), readAfterACatchAroundTheLoop([0, 40]),
-          catchInsideTheLoop([0, 41]),
+          catchInsideTheLoop([0, 41]), letInTheFirstClause([0, 42]), letInAClauseOverAnOuterVar([0, 43]),
+          initializedInnerHidesOuter([0, 44]), readByALocalFunctionInIfConfig([0, 45]),
+          readByAComputedVariableInIfConfig([0, 46]), readByTheStorage([0, 48]),
+          readsALongerName([0, 49]),
           loopsInsideASwitch([0, 22], 0), loopInAClosure([0, 23]), loopInANestedFunction([0, 24]), loopInAGetter([0, 25]),
           readAfterAFor([0, 26]), readAfterAWhile([0, 27]), readAfterARepeat([0, 28]))
 
@@ -683,9 +795,35 @@ struct LoopControlInitializationTests {
     @Test func aContinueIsTurnedIntoBreakOnlyWhereTheFunctionStillCompiles() {
         let made = generate(Self.program, options: GeneratorOptions(operators: [.loopControl])).mutants
             .filter { $0.original == "continue" }.map(\.start.line)
-        #expect(Self.marked("made").count == 18 && Self.marked("skipped").count == 22 && Self.marked("skipped-once").count == 5
+        #expect(Self.marked("made").count == 20 && Self.marked("skipped").count == 25 && Self.marked("skipped-once").count == 7
             && Self.marked("cautious").count == 1)
         #expect(made == Self.marked("made"))
+    }
+
+    /// An operator declared in another file has no known precedence, so the assignment after the `switch` stays an
+    /// unfolded sequence: its left side still counts as assigned, and the `let` would be assigned twice. (The compiler
+    /// cannot check this in one file, which would declare the operator; the shape is `letAssignedAgain`'s.)
+    @Test func aLetAssignedAgainThroughAnOperatorOfAnotherFileIsNotMadeTwice() {
+        let source = """
+        func f(_ xs: [Int]) -> String {
+            var text = ""
+            for x in xs {
+                let label: String
+                switch x {
+                case 0:
+                    label = "zero"
+                    text += label
+                    continue
+                default: break
+                }
+                label = "n" <~> "m"
+                text += label
+            }
+            return text
+        }
+        """
+        let made = generate(source, options: GeneratorOptions(operators: [.loopControl])).mutants.filter { $0.original == "continue" }
+        #expect(made.isEmpty)
     }
 
     /// The compiler is the judge of the marks: each skipped `continue`, written as `break`, does not compile, and the

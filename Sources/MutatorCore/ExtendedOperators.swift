@@ -446,7 +446,8 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
     }
 
     /// The names that may be assigned anywhere in a statement: every name on the left of an `=` (`name = …`,
-    /// `(name, other) = …`, `name.member = …`, and the left of an `=` that an unknown operator left unfolded).
+    /// `(name, other) = …`, `name.member = …`). An operator of unknown precedence on the right stays unfolded inside
+    /// the right operand, so the `=` is still folded.
     private static func assignedNames(in node: Syntax) -> Set<String> {
         var names: Set<String> = []
         for token in node.tokens(viewMode: .sourceAccurate) {
@@ -456,13 +457,6 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
                 if let infix = parent.as(InfixOperatorExprSyntax.self), infix.operator.is(AssignmentExprSyntax.self),
                    infix.leftOperand.id == child.id {
                     names.insert(name(of: token)); break
-                }
-                if let sequence = parent.as(SequenceExprSyntax.self) {
-                    let elements = Array(sequence.elements)
-                    if let assignment = elements.firstIndex(where: { $0.is(AssignmentExprSyntax.self) }),
-                       let position = elements.firstIndex(where: { $0.id == child.id }), position < assignment {
-                        names.insert(name(of: token)); break
-                    }
                 }
                 child = parent
             }
@@ -486,7 +480,7 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
                 names.insert(name(of: token))
             }
         }
-        for name in names where name.count > 1 && (name.hasPrefix("$") || name.hasPrefix("_")) { names.insert(String(name.dropFirst())) }
+        for name in names where name.hasPrefix("$") || name.hasPrefix("_") { names.insert(String(name.dropFirst())) }
         return names
     }
 
