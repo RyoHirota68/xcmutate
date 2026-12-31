@@ -1313,3 +1313,99 @@ struct SwiftPMUnfinishedTests {
         #expect(traced.summary?.hasCrash == true && traced.noEvidence == nil)
     }
 }
+
+/// `--runner swiftpm` on Linux: SwiftPM lists the XCTest tests with `<package>-test-runner --dump-tests-json` before
+/// it runs them, and corelibs XCTest makes an object of every test class for the list. A mutant that traps in the
+/// initializer of a test's stored property ends that process (#623).
+@Suite("--runner swiftpm: a crash while SwiftPM lists the tests")
+struct SwiftPMListingCrashTests {
+    /// The end of the log of such a run (Swift 6.4, Linux; paths shortened). SwiftPM prints the compiler's lines of
+    /// the manifest after its error.
+    static func log(_ exit: String = "signalled(4)", indent: String = "") -> String {
+        """
+        [3/3] Write swift-version--1AB21518FC5DEDBE.txt
+        \(indent)error: \(exit): /__w/_temp/xcmutate-work/DerivedData/SwiftPM/out/Products/Debug-linux-x86_64/SystemTests-test-runner --dump-tests-json output:
+            SystemPackage/FilePathParsing.swift:43: Assertion failed
+            *** Program crashed: Illegal instruction at 0x00007f2c1e8a5c2f ***
+            Thread 0 "SystemTests-tes" crashed:
+            0  _assertionFailure(_:_:file:line:flags:) + 303 in libswiftCore.so
+            1  SystemString._hasTrailingSeparator() at /__w/_temp/xcmutate-work/src/Sources/System/FilePath/FilePathParsing.swift:43:5
+        warning: 'src': /usr/bin/swift-frontend -frontend -c -primary-file /__w/_temp/xcmutate-work/src/Package.swift -target x86_64-unknown-linux-gnu
+        """
+    }
+
+    static let baseline = BaselineEvidence(testCount: 425, passedTests: 425, skippedTests: 0)
+
+    static func observation(_ summary: TestSummary?, log: String, activated: Bool = true) -> MutantObservation {
+        var o = MutantObservation(key: "k", id: 221, attempt: 1, exitStatus: 1, timedOut: false, summary: summary, activated: activated,
+                                  runnerErrorPattern: nil, durationSeconds: 3, timeoutSeconds: 60)
+        o.driver = "swift test"
+        if summary.map({ $0.failedTests == 0 }) ?? true {
+            o.lastOutput = SwiftPMResults.lastOutput(log)
+            o.logPath = "/work/logs/mutant-221.log"
+        }
+        return o
+    }
+
+    @Test func theLineOfSwiftPMIsRead() {
+        #expect(SwiftPMResults.listingFailure(inLog: Self.log()) == SwiftPMResults.ListingFailure(
+            signal: 4, status: nil, program: "SystemTests-test-runner", trap: "SystemPackage/FilePathParsing.swift:43: Assertion failed"))
+        #expect(SwiftPMResults.listingFailure(inLog: Self.log("terminated(1)"))?.status == 1)
+        #expect(SwiftPMResults.listingFailure(inLog: Self.log("terminated(1)"))?.signal == nil)
+        // Without a message, Swift's line about the crash
+        let bare = Self.log().replacingOccurrences(of: "    SystemPackage/FilePathParsing.swift:43: Assertion failed\n", with: "")
+        #expect(SwiftPMResults.listingFailure(inLog: bare)?.trap == "*** Program crashed: Illegal instruction at 0x00007f2c1e8a5c2f ***")
+        // Indented: a line of the output of a process, not SwiftPM's own
+        #expect(SwiftPMResults.listingFailure(inLog: Self.log(indent: "    ")) == nil)
+        // Another command than the listing
+        #expect(SwiftPMResults.listingFailure(inLog: "error: signalled(11): /usr/bin/swift-frontend -frontend -c x.swift output:\n    boom\n") == nil)
+        // Lines like SwiftPM's before the listing's own: another command, and no number of a signal. They are passed
+        // over, and the listing's line is still read
+        let other = "error: signalled(11): /usr/bin/swift-frontend -frontend -c x.swift output:\n    boom\n"
+        #expect(SwiftPMResults.listingFailure(inLog: other + Self.log())?.signal == 4)
+        #expect(SwiftPMResults.listingFailure(inLog: "error: signalled(x): a --dump-tests-json output:\n" + Self.log())?.signal == 4)
+        // The output ends at the first line that is not indented, also an empty one: a trap message indented after it
+        // belongs to something else
+        let after = Self.log().replacingOccurrences(of: "    SystemPackage/FilePathParsing.swift:43: Assertion failed\n", with: "")
+            .replacingOccurrences(of: "warning: 'src'", with: "\n    Other.swift:1: Fatal error: not the listing\nwarning: 'src'")
+        #expect(SwiftPMResults.listingFailure(inLog: after)?.trap == "*** Program crashed: Illegal instruction at 0x00007f2c1e8a5c2f ***")
+    }
+
+    /// Unchanged by the listing: a run with only Swift Testing's result file, no XCTest's and no crash, has a summary.
+    @Test func aRunWithOnlySwiftTestingsResultFileHasASummary() throws {
+        let xunit = try SwiftPMRunnerTests.write(nil, SwiftPMRunnerTests.passingTesting)
+        let summary = SwiftPMResults.summary(xctest: nil, crashedXCTests: [], testing: SwiftPMResults.swiftTestingFile(for: xunit), log: "")
+        #expect(summary != nil && summary?.hasCrash == false && (summary?.totalTestCount ?? 0) > 0)
+    }
+
+    @Test func aCrashWhileListingIsACrash() throws {
+        let xunit = try SwiftPMRunnerTests.write(nil, nil)
+        let result = SwiftPMResults.parallelSummary(xctest: xunit, testing: SwiftPMResults.swiftTestingFile(for: xunit), log: Self.log())
+        let summary = try #require(result.summary)
+        #expect(result.noEvidence == nil)
+        #expect(summary.hasCrash && summary.totalTestCount == 0)
+        let verdict = Judgement.classify(Self.observation(summary, log: Self.log()), baseline: Self.baseline)
+        #expect(verdict.status == .crash)
+        #expect(verdict.killedBy.isEmpty)
+        #expect(verdict.detail == "crashed: SystemTests-test-runner died from signal 4 while SwiftPM listed the tests (--dump-tests-json), before any test ran: SystemPackage/FilePathParsing.swift:43: Assertion failed")
+        // Without the record that the switch was on: no verdict
+        #expect(Judgement.classify(Self.observation(summary, log: Self.log(), activated: false), baseline: Self.baseline).status == .runnerError)
+    }
+
+    @Test func otherwiseNoVerdictAndTheDetailNamesTheListing() throws {
+        let xunit = try SwiftPMRunnerTests.write(nil, nil)
+        let testing = SwiftPMResults.swiftTestingFile(for: xunit)
+        // exit(1) while listing: not a signal
+        let exited = Self.log("terminated(1)")
+        #expect(SwiftPMResults.parallelSummary(xctest: xunit, testing: testing, log: exited).summary == nil)
+        let verdict = Judgement.classify(Self.observation(nil, log: exited), baseline: Self.baseline)
+        #expect(verdict.status == .runnerError)
+        #expect(verdict.detail == "swift test exited with status 1 and no test failures were recorded; it printed last: \"SwiftPM could not list the tests: SystemTests-test-runner --dump-tests-json exited with status 1: SystemPackage/FilePathParsing.swift:43: Assertion failed\"; log: /work/logs/mutant-221.log")
+        // The line indented in the output of another process
+        #expect(SwiftPMResults.parallelSummary(xctest: xunit, testing: testing, log: Self.log(indent: "    ")).summary == nil)
+        // An XCTest result file: the tests ran, and the line is one that a test printed
+        let ran = try SwiftPMRunnerTests.write(SwiftPMRunnerTests.passingXCTest, nil)
+        let printed = SwiftPMResults.parallelSummary(xctest: ran, testing: SwiftPMResults.swiftTestingFile(for: ran), log: Self.log())
+        #expect(printed.summary?.hasCrash != true)
+    }
+}

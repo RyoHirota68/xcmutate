@@ -484,6 +484,8 @@ enum SwiftPMResults {
     /// ends the process (`exit(1)`) usually says why just before. The block is looked for rather than taken after the
     /// last test line because standard output and standard error reach the log in either order (seen on Linux).
     static func lastOutput(_ log: String) -> String? {
+        // SwiftPM's line that the listing of the tests failed says more than the compiler's lines it prints after it
+        if let listing = listingFailure(inLog: log) { return shortened(listing.described) }
         let lines = log.split(separator: "\n", omittingEmptySubsequences: false).suffix(60)
         func isProgress(_ text: String) -> Bool {
             ["\u{25C7} ", "\u{2714} ", "\u{2718} ", "\u{21B3} ", "\u{25B6} ", "Test Case '", "Test Suite '", "["].contains { text.hasPrefix($0) }
@@ -503,9 +505,63 @@ enum SwiftPMResults {
             }
             block.insert(text, at: 0)
         }
-        let words = block.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return shortened(block.joined(separator: " "))
+    }
+
+    /// On one line and at most 300 characters; nil when empty.
+    private static func shortened(_ text: String) -> String? {
+        let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !words.isEmpty else { return nil }
         return words.count > 300 ? String(words.prefix(299)) + "…" : words
+    }
+
+    /// SwiftPM's line that the process that lists the XCTest tests before a run with `--parallel` failed, on Linux
+    /// `<package>-test-runner --dump-tests-json`. corelibs XCTest makes an object of every test class for the list, so
+    /// the initializers of the tests' stored properties run there. SwiftPM then prints one line of its own, not
+    /// indented, with the process's output indented below it, and runs no test:
+    ///
+    ///     error: signalled(4): …/SystemTests-test-runner --dump-tests-json output:
+    ///         SystemPackage/FilePathParsing.swift:43: Assertion failed
+    ///         *** Program crashed: Illegal instruction at 0x… ***
+    ///
+    /// `terminated(<n>)` instead of `signalled(<n>)` when the process exited with a status (`exit`).
+    struct ListingFailure: Equatable {
+        /// The signal that ended the process, or nil when it exited with a status.
+        var signal: Int?
+        var status: Int?
+        /// The program, without its directory.
+        var program: String
+        /// The first message of a trap in the process's output (`… Fatal error: …`, `… Assertion failed`,
+        /// `… Precondition failed`), else Swift's line `*** Program crashed: … ***`.
+        var trap: String?
+
+        var described: String {
+            "SwiftPM could not list the tests: \(program) --dump-tests-json "
+                + (signal.map { "died from signal \($0)" } ?? "exited with status \(status ?? 0)")
+                + (trap.map { ": \($0)" } ?? "")
+        }
+    }
+
+    static func listingFailure(inLog log: String) -> ListingFailure? {
+        let lines = log.split(separator: "\n", omittingEmptySubsequences: false)
+        for (index, line) in lines.enumerated() {
+            let kind: Substring
+            if line.hasPrefix("error: signalled(") { kind = "signalled(" } else if line.hasPrefix("error: terminated(") { kind = "terminated(" } else { continue }
+            let rest = line.dropFirst("error: ".count + kind.count)
+            guard let close = rest.firstIndex(of: ")"), let number = Int(rest[..<close]),
+                  rest[close...].hasPrefix("): ") else { continue }
+            let command = rest[rest.index(close, offsetBy: 3)...]
+            let words = command.split(separator: " ")
+            guard words.contains("--dump-tests-json"), let program = words.first else { continue }
+            // The output of the process, indented by SwiftPM
+            let output = lines[(index + 1)...].prefix { $0.hasPrefix("    ") }.map { $0.trimmingCharacters(in: .whitespaces) }
+            let messages = [": Fatal error", ": Assertion failed", ": Precondition failed", "Fatal error: "]
+            let trap = output.first { text in messages.contains { text.contains($0) } }
+                ?? output.first { $0.hasPrefix("*** Program crashed:") }
+            return ListingFailure(signal: kind == "signalled(" ? number : nil, status: kind == "terminated(" ? number : nil,
+                                  program: String(program.split(separator: "/").last ?? program), trap: trap)
+        }
+        return nil
     }
 
     /// How XCTest's lines in the log of a run without `--parallel` read: one process ran the XCTest tests, and XCTest
@@ -995,7 +1051,10 @@ enum SwiftPMResults {
                         crashedTargets: [String: String] = [:]) -> TestSummary? {
         let testing = FileManager.default.contents(atPath: testingFile.path).flatMap(cases)
         let crash = crashes(inLog: crashLog ?? log)
-        guard xctest != nil || testing != nil || crash.crashed else { return nil }
+        // The listing of the XCTest tests died from a signal: no XCTest test ran, and SwiftPM wrote no result file for
+        // them, so the line cannot be one that a test printed while the tests ran
+        let listingCrash = xctest == nil ? listingFailure(inLog: log).flatMap { $0.signal == nil ? nil : $0 } : nil
+        guard xctest != nil || testing != nil || crash.crashed || listingCrash != nil else { return nil }
         var all = (xctest ?? []) + (testing ?? [])
         // The module of a crashed test: what names the test that crashed, never a test of the same name elsewhere
         let modules = crashedXCTestModules(inLog: crashLog ?? log).merging(crashedTargets) { _, known in known }
@@ -1021,6 +1080,9 @@ enum SwiftPMResults {
         if crash.swiftTesting.isEmpty, !running.isEmpty {
             let shown = running.prefix(3).joined(separator: ", ") + (running.count > 3 ? " and \(running.count - 3) more" : "")
             failures.append(TestSummary.Failure(test: "?", message: "crashed: the Swift Testing process exited with an unexpected signal while \(running.count) of its tests \(running.count == 1 ? "was" : "were") running (\(shown)); its output does not tell \(running.count == 1 ? "that it" : "which of them") crashed"))
+        }
+        if let listing = listingCrash, let signal = listing.signal {
+            failures.append(TestSummary.Failure(test: "?", message: "crashed: \(listing.program) died from signal \(signal) while SwiftPM listed the tests (--dump-tests-json), before any test ran" + (listing.trap.map { ": \($0)" } ?? "")))
         }
         if crash.crashed, failures.isEmpty {
             failures.append(TestSummary.Failure(test: "?", message: "crashed: a test process exited with an unexpected signal"))

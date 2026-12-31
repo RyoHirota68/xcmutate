@@ -18,6 +18,8 @@
 #    mutants and all later runs use --parallel; so do tests that pass only with a process of their own.
 # 2c. A library that ends the test process with exit(0) or exit(1) in the middle of a test, under --parallel (on
 #    macOS with --test-arg=--parallel and with --select-tests reach): RunnerError, not Survived or Killed.
+# 2d. A mutant that traps in a stored property of an XCTest test class, which XCTest evaluates before any test runs (on
+#    Linux while SwiftPM lists the tests with --dump-tests-json): Crash, not RunnerError.
 #
 # 3. LogicKit with --only-testing and with --skip-testing, of one suite and of a Swift Testing function with argument
 #    labels, with both runners: the verdict of each mutant as reviewed (scripts/swiftpm-runner/expected/), and the
@@ -34,7 +36,7 @@
 #
 # On Linux (no xcodebuild, no Python) only the steps that need neither run, and the verdicts are compared with the
 # reviewed verdicts of scripts/swiftpm-runner/expected/, which the runs with xcodebuild on macOS also match: step 0,
-# LogicKit, the swift test half of steps 3 and 3b, the cases of steps 2 and 2c, --workers 3, and the refusal of
+# LogicKit, the swift test half of steps 3 and 3b, the cases of steps 2, 2c and 2d, --workers 3, and the refusal of
 # --shared-process and --select-tests reach, which are macOS only (exit status 64, each with its own diagnostic).
 # The comparisons use compare-verdicts, which the script builds with swiftc.
 #
@@ -361,6 +363,47 @@ for mode in $exit_modes; do
   check bash -c "grep -q '\"RunnerError\" : 2' '$OUT/exits-$mode.json' && grep -q '\"Killed\" : 2' '$OUT/exits-$mode.json' && grep -q '\"Survived\" : 2' '$OUT/exits-$mode.json' && grep -qF \"XCTest's lines do not tell what ran (the process of HelpTests/testCountsArguments() ended before the test did, without a signal\" '$OUT/exits-$mode.json' && grep -qF 'it printed last: \\\"usage: tool [--help]\\\"' '$OUT/exits-$mode.json' && grep -qF \"XCTest's lines do not tell what ran (the process of HelpTests/testKeepsTheName() ended before the test did, without a signal\" '$OUT/exits-$mode.json' && grep -qF 'it printed last: \\\"error: a name is needed\\\"' '$OUT/exits-$mode.json'"
   grep -o '"detail" : "XCTest[^"]*' "$OUT/exits-$mode.json" | sed 's/^/    /' | cut -c1-300
 done
+
+# An XCTest test class whose stored property calls code in which a mutant traps (#623). XCTest makes an object of
+# every test class before any test runs: on Linux while SwiftPM lists the tests (`<package>-test-runner
+# --dump-tests-json`, which dies from the trap), on macOS in the one test process before its first test. Crash on both,
+# not RunnerError; on Linux the detail says that the listing died and quotes the trap
+echo "== 2d. A trap while XCTest makes the objects of the test classes, before any test runs"
+copy listing
+cat >"$OUT/listing/Sources/LogicKit/Check.swift" <<'SWIFT'
+public enum Check {
+    public static func checked(_ value: Int) -> Int {
+        if value < 0 {
+            fatalError("negative value")
+        }
+        return value
+    }
+}
+SWIFT
+cat >"$OUT/listing/Tests/LogicKitTests/CheckTests.swift" <<'SWIFT'
+import LogicKit
+import XCTest
+
+final class CheckTests: XCTestCase {
+    let value = Check.checked(0)
+
+    func testValue() {
+        XCTAssertEqual(value, 0)
+    }
+}
+SWIFT
+git -C "$OUT/listing" add -A
+git -C "$OUT/listing" -c user.name=check -c user.email=check@example.invalid commit -q -m check
+(cd "$OUT/listing" && "$BIN" run --shared-process off --package . --runner swiftpm --work-dir "$OUT/work-listing" \
+  --reporter json --json-output "$OUT/listing.json" Sources/LogicKit/Check.swift >"$OUT/listing.log" 2>&1)
+CHECK="a trap in a stored property of a test class: Crash (boundary of checked: 0 <= 0 traps), and no RunnerError"
+check bash -c "\"\$1\" pairs \"\$2\" | grep -q \$'^Crash\\tSources/LogicKit/Check.swift::Check.checked(_:)::boundary::' && ! grep -q '\"RunnerError\"' \"\$2\"" _ "$COMPARE" "$OUT/listing.json"
+"$COMPARE" pairs "$OUT/listing.json" | sed 's/^/    /'
+if [[ -n "${LINUX:-}" ]]; then
+  CHECK="on Linux the detail says that the listing died and quotes the trap"
+  check grep -qE 'died from signal [0-9]+ while SwiftPM listed the tests \(--dump-tests-json\), before any test ran: [^"]*Check.swift:4: Fatal error: negative value' "$OUT/listing.json"
+  grep -o '"detail" : "crashed: [^"]*' "$OUT/listing.json" | sed 's/^/    /' | cut -c1-300
+fi
 
 if [[ -z "${LINUX:-}" ]]; then
 if [[ -z "${LINUX:-}" ]]; then
