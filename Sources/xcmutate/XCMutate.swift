@@ -1919,12 +1919,16 @@ struct Merge: ParsableCommand {
         for path in reports {
             let url = URL(fileURLWithPath: path, relativeTo: cwd)
             guard let data = FileManager.default.contents(atPath: url.path) else { throw ValidationError("\(path): cannot be read") }
-            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            if let scheme = json?["keyVersion"] as? Int, scheme != MutantKeyScheme.version {
-                throw ValidationError("\(path): written with stable keys of scheme \(scheme), and this version uses scheme \(MutantKeyScheme.version). Merge the reports with the version of \(ToolInfo.name) that wrote them.")
-            }
+            // Every input is read and checked before anything is merged or written: keys of another scheme, or of a
+            // report that names none, never match those of the other shards (#644)
             do {
-                inputs.append((path, try JSONDecoder().decode(RunReport.self, from: data)))
+                inputs.append((path, try ReportKeyScheme.decodeReport(data)))
+            } catch let problem as ReportKeyScheme.Problem {
+                switch problem {
+                case .malformed: throw ValidationError("\(path): not a JSON report of \(ToolInfo.name) (\(problem))")
+                case .missing: throw ValidationError("\(path): not a JSON report of \(ToolInfo.name) in its current form: \(problem), so its keys cannot be matched with those of the other shards. Merge the JSON reports that run --shard wrote, unchanged.")
+                case .unsupported: throw ValidationError("\(path): \(problem). Merge the reports with the version of \(ToolInfo.name) that wrote them.")
+                }
             } catch {
                 throw ValidationError("\(path): not a JSON report of \(ToolInfo.name) (\(error))")
             }
@@ -2153,8 +2157,17 @@ struct Accept: ParsableCommand {
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let results = json["results"] as? [Any] else {
                 throw ValidationError("--report \(reportURL.path): cannot be read as a \(ToolInfo.name) JSON report")
             }
-            if let scheme = json["keyVersion"] as? Int, scheme != MutantKeyScheme.version {
-                throw ValidationError("--report \(reportURL.path): the report was written with another scheme of stable keys (by another version of the tool); its keys do not name mutants of this version. Run again and accept from the new report")
+            // Before anything is written: keys of another scheme, or of a report that names none, do not name mutants
+            // of this version (#644)
+            do {
+                try ReportKeyScheme.check(json)
+            } catch {
+                switch error {
+                case .malformed, .missing:
+                    throw ValidationError("--report \(reportURL.path): not a \(ToolInfo.name) JSON report in its current form: \(error), so its keys may not name mutants of this version. Run again and accept from the new report")
+                case .unsupported:
+                    throw ValidationError("--report \(reportURL.path): the report was written with another scheme of stable keys (\(error)); its keys do not name mutants of this version. Run again and accept from the new report")
+                }
             }
             reportRead = true
             for case let result as [String: Any] in results {
