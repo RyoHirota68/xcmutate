@@ -218,14 +218,17 @@ enum SwiftPMResults {
     ///
     /// All failed tests are named or the run gives no evidence: a partial list would read as the only tests that
     /// detected the mutant.
-    static func swiftTesting(_ file: URL, log: String, knownTests: [String: Set<String>] = [:]) -> SwiftTestingReading {
+    ///
+    /// `crashLog`: the lines in which SwiftPM's lines about a process that died are read, if not all of `log`
+    /// ([withoutCrashLinesOfPassedTests]).
+    static func swiftTesting(_ file: URL, log: String, crashLog: String? = nil, knownTests: [String: Set<String>] = [:]) -> SwiftTestingReading {
         guard let data = FileManager.default.contents(atPath: file.path) else { return .asRead(nil) }
         let read = readSwiftTesting(data)
         let records = swiftTestingRecords(inLog: log)
         let ran = records.runs.reduce(0, +)
         guard read.incomplete || (read.belowCounts && ran > read.cases.count + read.uncertain.count) else { return .asRead(cases(data)) }
         // A crash of Swift Testing's process: the cases read so far are what ran, as before
-        if swiftTestingProcessDied(inLog: log) { return .asRead(cases(data)) }
+        if swiftTestingProcessDied(inLog: crashLog ?? log) { return .asRead(cases(data)) }
         guard let tests = read.tests, let skipped = read.skipped, let issues = read.issues else {
             return .noEvidence("Swift Testing's result file is incomplete, and its headers give no counts")
         }
@@ -306,19 +309,19 @@ enum SwiftPMResults {
         }
         var runs: [Int] = []
         var failed: [(name: String, issues: Int?)] = []
+        // A record starts at a mark; the console can put one after the text that a NUL cut. The rest of a line after
+        // an issue's record (`✘ Test f() recorded an issue at …: <message>`) is its message, which can quote records:
+        // it is not read (a record that a NUL in that message joined to it is then missing, and the counts differ)
+        let marks = #/(?:\u{2714}|\u{2718}|\u{279C}|\u{2501}|\u{26A0}\u{FE0E}?) Test /#
+        let issuePattern = #/^[^\u{2714}\u{2718}]+? recorded (?:an issue|a known issue|a warning)/#
         for line in log.split(separator: "\n") {
-            for mark in ["\u{2714} Test ", "\u{2718} Test "] {
-                var from = line.startIndex
-                while let range = line[from...].range(of: mark) {
-                    let rest = line[range.upperBound...]
-                    from = range.upperBound
-                    if let run = rest.prefixMatch(of: runPattern) {
-                        runs.append(Int(run.1) ?? 0)
-                    } else if mark == "\u{2718} Test ", !rest.hasPrefix("run "), !rest.hasPrefix("case "), let match = rest.prefixMatch(of: failedPattern),
-                              // Not the message of an issue that holds such words (`✘ Test f() recorded an issue at …: … failed after 2 seconds`)
-                              !match.1.contains(" recorded ") {
-                        failed.append((String(match.1), match.2.flatMap { Int($0) }.map { $0 - notCounted(match.3) }))
-                    }
+            for found in line.matches(of: marks) {
+                let rest = line[found.range.upperBound...]
+                if rest.prefixMatch(of: issuePattern) != nil { break }
+                if let run = rest.prefixMatch(of: runPattern) {
+                    if found.output.hasPrefix("\u{2714}") || found.output.hasPrefix("\u{2718}") { runs.append(Int(run.1) ?? 0) }
+                } else if found.output.hasPrefix("\u{2718}"), !rest.hasPrefix("run "), !rest.hasPrefix("case "), let match = rest.prefixMatch(of: failedPattern) {
+                    failed.append((String(match.1), match.2.flatMap { Int($0) }.map { $0 - notCounted(match.3) }))
                 }
             }
         }
@@ -1286,7 +1289,7 @@ enum SwiftPMResults {
                         crashedTargets: [String: String] = [:], knownTests: [String: Set<String>] = [:]) -> TestSummary? {
         let testing: [Case]?
         var passedOutside = 0, skippedOutside = 0
-        switch swiftTesting(testingFile, log: log, knownTests: knownTests) {
+        switch swiftTesting(testingFile, log: log, crashLog: crashLog, knownTests: knownTests) {
         case .asRead(let cases): testing = cases
         case .rebuilt(let cases, let passed, let skipped): testing = cases; passedOutside = passed; skippedOutside = skipped
         case .noEvidence:
