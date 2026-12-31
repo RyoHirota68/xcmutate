@@ -110,6 +110,30 @@ struct StateLeftWarningTests {
         #expect(MutantExecutor.describe(failedControl: crashed) == "after 12 s, the test process crashed: a test process exited with an unexpected signal")
         #expect(MutantExecutor.describe(failedControl: (false, ["?"], "/none.log", 12, [])) == "after 12 s, a failure that names no test")
         #expect(MutantExecutor.describe(failedControl: (false, ["T/a()"], "/none.log", 12, [])) == "1 test failed after 12 s (T/a())")
+        // A crash in a named test, with no "?" among the failed tests: still said as a crash
+        let named: MutantExecutor.ControlResult = (false, ["S/c()"], "/none.log", 12, [Failure(test: "S/c()", message: "crashed: the Swift Testing process exited with an unexpected signal")])
+        #expect(MutantExecutor.describe(failedControl: named) == "after 12 s, the test process crashed in S/c(): the Swift Testing process exited with an unexpected signal")
+    }
+
+    /// Each kind of entry that is read as a crash, by itself; and the limits of what a warning names (#629).
+    @Test func eachSignOfACrashAndTheLimitsOfTheWords() {
+        typealias Failure = TestSummary.Failure
+        // `swift test`'s entry for a named test: only its "crashed: " says so (the test is named, so the host's rule does not apply)
+        #expect(MutantExecutor.isCrashOfTheProcess(Failure(test: "S/c()", message: "crashed: the Swift Testing process exited with an unexpected signal")))
+        // An entry for the host whose message says nothing of a crash is not one
+        #expect(!MutantExecutor.isCrashOfTheProcess(Failure(test: "App (123) encountered an error", message: "the host ended unexpectedly")))
+        let crash = "crashed: the Swift Testing process exited with an unexpected signal"
+        // Exactly three tests that crashed, and exactly three others: all named, no "…"
+        #expect(MutantExecutor.failureWords(failed: ["A/a()", "B/b()", "C/c()", "D/d()", "E/e()", "F/f()"],
+                                            crashes: ["A/a()", "B/b()", "C/c()"].map { Failure(test: $0, message: crash) })
+                == "the test process crashed in A/a(), B/b(), C/c(): the Swift Testing process exited with an unexpected signal; tests that failed as well: D/d(), E/e(), F/f()")
+        // Four of each: three named, then "…"
+        #expect(MutantExecutor.failureWords(failed: ["A/a()", "B/b()", "C/c()", "D/d()", "E/e()", "F/f()", "G/g()", "H/h()"],
+                                            crashes: ["A/a()", "B/b()", "C/c()", "D/d()"].map { Failure(test: $0, message: crash) })
+                == "the test process crashed in A/a(), B/b(), C/c(), …: the Swift Testing process exited with an unexpected signal; tests that failed as well: E/e(), F/f(), G/g(), …")
+        // A detail of exactly 300 characters is quoted whole
+        let exact = String(repeating: "y", count: 300)
+        #expect(MutantExecutor.failureWords(failed: ["?"], crashes: [Failure(test: "?", message: exact)]) == "the test process crashed: " + exact)
     }
 
     @Test func severalWorkersNameTheWorker() throws {
