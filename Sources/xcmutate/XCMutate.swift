@@ -1457,6 +1457,10 @@ struct Run: ParsableCommand {
         // The default directory is chosen by taking its lock: the first of the repository's directories that no
         // other run holds. The lock is handed to the session, so no run can take it in between
         var workChoice: WorkDirectoryInfo.Choice?
+        // The lock of the work directory is held until the reports under it are written, and released once however the
+        // command ends: no `clean` and no other run can take the directory while a report is still going into it (#650)
+        var workLock: WorkDirectoryLock?
+        defer { workLock?.release() }
         let workURL: URL
         if let workDir {
             workURL = URL(fileURLWithPath: Paths.canonical(URL(fileURLWithPath: workDir, relativeTo: cwd)))
@@ -1464,6 +1468,7 @@ struct Run: ParsableCommand {
             do {
                 let choice = try WorkDirectoryInfo.choose(forRoot: rootURL, resume: resume)
                 workChoice = choice
+                workLock = choice.lock
                 workURL = choice.directory
                 // Written now, so that a run that stops before the session starts leaves a directory that is known as
                 // the tool's (with its time of use) and is removed when unused like any other
@@ -1590,8 +1595,12 @@ struct Run: ParsableCommand {
         if !noCaffeinate { SleepPrevention.start() }
         let runReport: RunReport
         do {
+            // A given --work-dir is checked before anything is made in it, then locked (the default one was locked
+            // when it was chosen); the session runs under that lock and leaves it to this command
+            if workLock == nil { workLock = try RunSession.lockWorkDirectory(config, stop: stop) }
             let session = RunSession(config: config, stop: stop, progress: recorder)
-            session.heldLock = workChoice?.lock
+            session.heldLock = workLock
+            session.releasesHeldLock = false
             runReport = try session.run()
         } catch RunError.interrupted {
             if stop.timeLimitReached {
@@ -1622,6 +1631,9 @@ struct Run: ParsableCommand {
                                               excluded: retryExcluded[gap.file], skipped: runReport.skippedFiles[gap.file], operators: operators)
             }
         }
+        #if DEBUG
+        Self.pauseBeforeReportsForTests()
+        #endif
         try Self.finish(finalReport, outputs: outputs, gate: gate, earlierCommit: earlierCommit, rootURL: rootURL, progress: recorder,
                         history: historyURL,
                         historyTargets: Self.rootWithinRepository(rootURL) + namedPaths + (packageDirectory.map { ["--package " + $0] } ?? [])
@@ -1636,6 +1648,20 @@ struct Run: ParsableCommand {
 }
 
 extension Run {
+    #if DEBUG
+    /// For the tests (#650): with `XCMUTATE_TEST_PAUSE_BEFORE_REPORTS=<directory>`, the run has returned and the reports
+    /// are not written yet when the file `paused` appears in that directory; they are written once the test makes the
+    /// file `resume` there.
+    static func pauseBeforeReportsForTests() {
+        guard let path = ProcessInfo.processInfo.environment["XCMUTATE_TEST_PAUSE_BEFORE_REPORTS"], !path.isEmpty else { return }
+        let directory = URL(fileURLWithPath: path)
+        FileManager.default.createFile(atPath: directory.appendingPathComponent("paused").path, contents: nil)
+        while !FileManager.default.fileExists(atPath: directory.appendingPathComponent("resume").path) {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+    }
+    #endif
+
     /// The arguments of this run that `show` and `run --only` need to find its mutants again and to build and test as
     /// it did, for the reports. Values from the `run` object of the config file are left out (the file gives them
     /// again); those from a profile are written out, so that the command does not take the profile's gates and limits.

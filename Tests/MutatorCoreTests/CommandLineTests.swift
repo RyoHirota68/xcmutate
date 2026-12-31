@@ -1221,4 +1221,115 @@ extension CommandLineTests {
             #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
         }
     }
+
+    // MARK: - The work directory stays locked until the reports are written (#650)
+
+    /// `run` started with the pause of the debug build before its reports: the process, the file of its output, and
+    /// the directory of the pause (`paused` appears there once the run has returned; `resume` lets it write).
+    private func startPaused(_ arguments: [String], in directory: URL, environment extra: [String: String] = [:]) throws -> (Process, URL, URL) {
+        let pause = directory.appendingPathComponent(".build/pause-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: pause, withIntermediateDirectories: true)
+        let output = pause.appendingPathComponent("output.txt")
+        FileManager.default.createFile(atPath: output.path, contents: nil)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: try #require(Self.executable))
+        process.arguments = arguments
+        process.currentDirectoryURL = directory
+        process.environment = ProcessInfo.processInfo.environment.merging(extra.merging(["XCMUTATE_TEST_PAUSE_BEFORE_REPORTS": pause.path]) { $1 }) { $1 }
+        let handle = try FileHandle(forWritingTo: output)
+        process.standardOutput = handle
+        process.standardError = handle
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        return (process, output, pause)
+    }
+
+    /// Waits until the run has reached the pause (or has ended without reaching it, which fails the test).
+    private func waitForPause(_ process: Process, _ pause: URL, _ output: URL) throws {
+        let paused = pause.appendingPathComponent("paused").path
+        let deadline = Date().addingTimeInterval(300)
+        while !FileManager.default.fileExists(atPath: paused) {
+            if !process.isRunning || Date() > deadline {
+                if process.isRunning { process.terminate() }
+                Issue.record("the run did not reach the pause before its reports: \((try? String(contentsOf: output, encoding: .utf8)) ?? "")")
+                throw CancellationError()
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+    }
+
+    private func resume(_ process: Process, _ pause: URL, _ output: URL) -> (status: Int32, output: String) {
+        FileManager.default.createFile(atPath: pause.appendingPathComponent("resume").path, contents: nil)
+        process.waitUntilExit()
+        return (process.terminationStatus, (try? String(contentsOf: output, encoding: .utf8)) ?? "")
+    }
+
+    /// A given --work-dir: after the run has returned and before its report is written, another lock request finds
+    /// the directory busy and `clean` skips it; after the report, the directory can be locked and removed, and stays removed.
+    @Test(.enabled(if: available)) func aGivenWorkDirectoryStaysLockedUntilTheReportsAreWritten() throws {
+        try withRepository { directory in
+            let work = directory.appendingPathComponent(".build/work")
+            let (process, output, pause) = try startPaused(runArguments(directory, ["--since", "HEAD", "--reporter", "json"]), in: directory)
+            try waitForPause(process, pause, output)
+            #expect(throws: WorkDirectoryLock.Busy.self) { _ = try WorkDirectoryLock.acquire(work, purpose: "test") }
+            let clean = try run(["clean", "--work-dir", work.path], in: directory)
+            #expect(clean.status == 2, "\(clean.output)")
+            #expect(clean.output.contains("skipped: a xcmutate run is using it"), "\(clean.output)")
+            #expect(FileManager.default.fileExists(atPath: work.path))
+            let finished = resume(process, pause, output)
+            #expect(finished.status == 0, "\(finished.output)")
+            #expect(FileManager.default.fileExists(atPath: work.appendingPathComponent("report/mutation.json").path), "\(finished.output)")
+            // Free again, and removed for good: nothing writes into it any more (the removal looks for the lock files
+            // of xcodebuild in an empty directory, not in the temporary directory, which `clean` would list)
+            let lock = try WorkDirectoryLock.acquire(work, purpose: "test", createDirectory: false)
+            let temporary = directory.appendingPathComponent(".build/temporary")
+            try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+            let removal: () throws -> Void = { try WorkDirectoryInfo.remove(work, holding: lock) }
+            try PackageLockFiles.$directoryForTests.withValue(temporary, operation: removal)
+            lock.release()
+            #expect(!FileManager.default.fileExists(atPath: work.path))
+        }
+    }
+
+    /// The default work directory: while the first run waits before its reports, the directory it took is busy and a
+    /// choice of the directory for another run takes the next slot; afterwards the first one is free again.
+    #if os(macOS)
+    @Test(.enabled(if: available)) func theDefaultWorkDirectoryStaysLockedUntilTheReportsAreWritten() throws {
+        try withRepository { directory in
+            let home = directory.appendingPathComponent(".build/home")
+            let cache = home.appendingPathComponent("Library/Caches/" + ToolNaming.cacheDirectoryName)
+            var arguments = runArguments(directory, ["--since", "HEAD", "--reporter", "json"])
+            let option = try #require(arguments.firstIndex(of: "--work-dir"))
+            arguments.removeSubrange(option...option + 1)
+            let (process, output, pause) = try startPaused(arguments, in: directory, environment: ["CFFIXED_USER_HOME": home.path, "HOME": home.path])
+            try waitForPause(process, pause, output)
+            let first = WorkDirectoryInfo.defaultDirectory(forRoot: directory, cacheRoot: cache)
+            #expect(WorkDirectoryLock.isHeld(first))
+            let other = try WorkDirectoryInfo.choose(forRoot: directory, cacheRoot: cache)
+            #expect(other.directory != first)
+            #expect(other.notes.contains { $0.contains("is in use by another") }, "\(other.notes)")
+            other.lock.release()
+            let finished = resume(process, pause, output)
+            #expect(finished.status == 0, "\(finished.output)")
+            #expect(finished.output.contains(first.appendingPathComponent("report/mutation.json").path), "\(finished.output)")
+            #expect(!WorkDirectoryLock.isHeld(first))
+            let again = try WorkDirectoryInfo.choose(forRoot: directory, cacheRoot: cache)
+            #expect(again.directory == first)
+            again.lock.release()
+        }
+    }
+    #endif
+
+    /// A report that cannot be written stops the command, and leaves the work directory free.
+    @Test(.enabled(if: available)) func aReportThatCannotBeWrittenLeavesTheWorkDirectoryFree() throws {
+        try withRepository { directory in
+            let work = directory.appendingPathComponent(".build/work")
+            let blocked = directory.appendingPathComponent(".build/blocked")
+            try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+            let result = try run(runArguments(directory, ["--since", "HEAD", "--report", "json:\(blocked.path)"]), in: directory)
+            #expect(result.status != 0, "\(result.output)")
+            let lock = try WorkDirectoryLock.acquire(work, purpose: "test", createDirectory: false)
+            lock.release()
+        }
+    }
 }
