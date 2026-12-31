@@ -184,7 +184,7 @@ struct TestScopeCommand: ParsableCommand {
         if let source = try? GitDiff.git(["show", ChangedPaths.object(path, at: commit)], cwd: top) { return .source(source) }
         // The commit exists and its tree lists no such path: the file was added since
         guard (try? GitDiff.git(["rev-parse", "--verify", "--quiet", commit + "^{commit}"], cwd: top)) != nil,
-              (try? GitDiff.git(["ls-tree", "--name-only", commit, "--", ChangedPaths.literal(path)], cwd: top))?.isEmpty == true else { return .unknown }
+              (try? GitDiff.git(["--no-literal-pathspecs", "ls-tree", "--name-only", commit, "--", ChangedPaths.literal(path)], cwd: top))?.isEmpty == true else { return .unknown }
         return .absent
     }
 

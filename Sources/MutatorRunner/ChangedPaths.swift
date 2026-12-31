@@ -77,7 +77,8 @@ public enum ChangedPaths {
         "\(commit):./\(path)"
     }
 
-    /// A pathspec that names exactly this path below the root (no glob characters), for `git ls-tree` run in the root.
+    /// A pathspec that names exactly this path below the root (no glob characters), for `git ls-tree` run in the root
+    /// with `--no-literal-pathspecs` (GIT_LITERAL_PATHSPECS would read the magic as part of the path).
     public static func literal(_ path: String) -> String {
         ":(literal)" + path
     }

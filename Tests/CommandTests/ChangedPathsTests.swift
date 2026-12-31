@@ -187,6 +187,18 @@ import Testing
         #expect(map.selection(changed: ["docs/fixture.json"], source: { _ in nil }, testTargets: ["ShopTests"]) == .suites([], newSuites: []))
     }
 
+    /// A file absent at the merge base below the root is absent, though the top level has one at that path; a
+    /// version that cannot be read is unknown, not absent. (Not with GIT_LITERAL_PATHSPECS set here: the variable
+    /// would reach the git commands of the tests that run at the same time.)
+    @Test func aVersionAtTheMergeBaseIsReadBelowTheRoot() throws {
+        let repository = try Repository()
+        defer { repository.remove() }
+        let added = TestScopeCommand.version(of: "Tests/ShopTests/AddedTests.swift", at: repository.base, in: repository.package.path)
+        guard case .absent = added else { Issue.record("expected absent, got \(added)"); return }
+        let unreadable = TestScopeCommand.version(of: "Tests/ShopTests/CartTests.swift", at: "0000000000000000000000000000000000000000", in: repository.package.path)
+        guard case .unknown = unreadable else { Issue.record("expected unknown, got \(unreadable)"); return }
+    }
+
     @Test func theRunnerListsEveryChangeAtTheTopLevel() throws {
         let repository = try Repository(outside: .code)
         defer { repository.remove() }
