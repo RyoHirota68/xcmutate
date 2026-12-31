@@ -45,6 +45,9 @@ public enum DetectionComparison {
         /// the tests before one is named). It says which tests failed then, not which edit made the loss or that no
         /// other test could detect the mutant. Absent in results written before this field.
         public var beforeKilledBy: [String]? = nil
+        /// True when the run before the change detected the mutant and its `beforeKilledBy` does not name every
+        /// failed test (#633). Absent otherwise.
+        public var beforeKilledByIncomplete: Bool? = nil
         /// True when the result of the run before, or of the run after (`reused`), was taken over from an earlier run
         /// by `--reuse`: its tests were not run on the mutant in that run. Absent otherwise.
         public var beforeReused: Bool? = nil
@@ -134,17 +137,19 @@ public enum DetectionComparison {
                 entry.original = mutant.original
                 entry.replacement = mutant.replacement
             }
-            if let b, b.status.isDetected { entry.beforeKilledBy = b.killedBy }
+            if let b, b.status.isDetected {
+                entry.beforeKilledBy = b.killedBy
+                if b.killedByIncomplete == true { entry.beforeKilledByIncomplete = true }
+            }
+            // Not every failed test is named (#633), with selected tests or without
+            if let a, a.status.isDetected, a.killedByIncomplete == true { entry.killedByIncomplete = true }
             if b?.reused == true { entry.beforeReused = true }
             if a?.reused == true { entry.reused = true }
             if let a, a.status.isDetected, !selectedTests.isEmpty {
                 entry.bySelectedTest = attribution(killedBy: a.killedBy, selectedTests: selectedTests, inTarget: a.killedByInTarget,
                                                    ranIn: testsThatRan(a, after.testSelection))
                 // A test that is not named may be a selected one (#633)
-                if a.killedByIncomplete == true {
-                    entry.killedByIncomplete = true
-                    if entry.bySelectedTest == false { entry.bySelectedTest = nil }
-                }
+                if a.killedByIncomplete == true, entry.bySelectedTest == false { entry.bySelectedTest = nil }
             }
             if notRunBefore.contains(key) || notRunAfter.contains(key) {
                 entry.outcome = .skipped
@@ -291,14 +296,15 @@ public enum DetectionComparison {
 
     /// How a run detected a mutant, from its status and the tests its report names: a Killed names tests that failed,
     /// a Crash the test during which the test process crashed; a Timeout names none. A result taken over
-    /// by `--reuse` was not run, and the names come from an earlier run.
-    static func witnessed(_ status: String?, _ tests: [String], reused: Bool) -> String {
+    /// by `--reuse` was not run, and the names come from an earlier run. `incomplete`: the run did not name every
+    /// failed test (#633).
+    static func witnessed(_ status: String?, _ tests: [String], reused: Bool, incomplete: Bool = false) -> String {
         var text: String
         if tests.isEmpty {
-            text = "detected (\(status ?? "-")); the run named no failing test"
+            text = "detected (\(status ?? "-")); the run named no failing test" + (incomplete ? " (it did not name every failed test)" : "")
         } else {
             switch status {
-            case MutantStatus.killed.rawValue?: text = "failed in \(names(tests))"
+            case MutantStatus.killed.rawValue?: text = "failed in \(names(tests))" + (incomplete ? ", and in failed tests that are not named" : "")
             case MutantStatus.crash.rawValue?: text = "the test process crashed in \(names(tests)) (Crash)"
             default: text = "detected (\(status ?? "-")) in \(names(tests))"
             }
@@ -327,7 +333,7 @@ public enum DetectionComparison {
             lines.append("\(outcome.rawValue):")
             for entry in shown {
                 var line = "  \(entry.file)\(entry.line.map { ":\($0)" } ?? "") \(entry.before ?? "-") -> \(entry.after ?? "-")"
-                if !entry.killedBy.isEmpty, entry.outcome == .added { line += " by \(names(entry.killedBy))" }
+                if !entry.killedBy.isEmpty, entry.outcome == .added { line += " by \(names(entry.killedBy))" + (entry.killedByIncomplete == true ? ", and failed tests that are not named" : "") }
                 if let selected = entry.bySelectedTest { line += selected ? " (a selected test)" : " (not a selected test)" }
                 else if !result.selectedTests.isEmpty, entry.after.flatMap(MutantStatus.init(rawValue:))?.isDetected == true { line += " (whether by a selected test cannot be told)" }
                 lines.append(line)
@@ -336,10 +342,10 @@ public enum DetectionComparison {
                     lines.append("    mutation: \(entry.operator.map { "\($0) " } ?? "")\(original.isEmpty ? "(nothing)" : ReportText.oneLine(original)) -> \(replacement.isEmpty ? "(nothing)" : ReportText.oneLine(replacement))")
                 }
                 if outcome == .added, entry.killedBy.isEmpty || entry.after != MutantStatus.killed.rawValue || entry.reused == true {
-                    lines.append("    after: " + witnessed(entry.after, entry.killedBy, reused: entry.reused == true))
+                    lines.append("    after: " + witnessed(entry.after, entry.killedBy, reused: entry.reused == true, incomplete: entry.killedByIncomplete == true))
                 }
                 if outcome == .lost, let before = entry.beforeKilledBy {
-                    lines.append("    before: " + witnessed(entry.before, before, reused: entry.beforeReused == true) + "; after: \(entry.after ?? "-")")
+                    lines.append("    before: " + witnessed(entry.before, before, reused: entry.beforeReused == true, incomplete: entry.beforeKilledByIncomplete == true) + "; after: \(entry.after ?? "-")")
                 }
                 if let hint = entry.hint { lines.append("    hint: \(hint)") }
                 if let reason = entry.reason, outcome != .added, outcome != .lost { lines.append("    why: \(reason)") }

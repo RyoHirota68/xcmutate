@@ -771,6 +771,17 @@ struct SwiftTestingIncompleteFileTests {
         var mixed = compared
         mixed.entries.append(DetectionComparison.Entry(key: "k3", file: "App/Cart.swift", before: "Survived", after: "Killed", outcome: .added, killedBy: ["CartTests/testB()"], bySelectedTest: nil))
         #expect(DetectionComparison.unattributedReasons(mixed) == "the failing test is named without its target, and the run does not tell which target it is in, or not every failed test is named")
+        // Without --test the entry and the text still say that not every failed test is named; so does a lost detection
+        var unselected = DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in nil }, selectedTests: [])
+        #expect(unselected.entries.first { $0.key == "k1" }?.killedByIncomplete == true)
+        #expect(DetectionComparison.text(unselected).contains("Survived -> Killed by CartTests/testA(), and failed tests that are not named"), "\(DetectionComparison.text(unselected))")
+        var lostAfter = TestOnlyChangeTests.report([("k1", .survived, []), ("k2", .survived, [])], commit: "b")
+        lostAfter.results[0].status = .survived
+        unselected = DetectionComparison.compare(before: after, after: lostAfter, sourceDifference: { _ in nil }, selectedTests: [])
+        #expect(unselected.entries.first { $0.key == "k1" }?.beforeKilledByIncomplete == true)
+        #expect(unselected.entries.first { $0.key == "k1" }?.killedByIncomplete == nil)
+        #expect(DetectionComparison.text(unselected).contains("before: failed in CartTests/testA(), and in failed tests that are not named; after: Survived"), "\(DetectionComparison.text(unselected))")
+        #expect(DetectionComparison.witnessed("Killed", [], reused: false, incomplete: true) == "detected (Killed); the run named no failing test (it did not name every failed test)")
         // Complete, the same names say that no selected test detected it
         after.results[0].killedByIncomplete = nil
         #expect(DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in nil }, selectedTests: ["AppTests/CartTests/testNew()"])

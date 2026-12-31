@@ -763,6 +763,7 @@ Each entry of `--format json` has these fields. The last seven are optional, and
 | `killedBy` | The tests that failed on the mutant in the run after the change (empty when it was not detected then, or when no test was named) |
 | `bySelectedTest` | With `--test`: whether one of `killedBy` is a selected test, absent when it cannot be told (a suite of that name may be in another test target, [above](#compare)) |
 | `beforeKilledBy` | The tests that failed on the mutant in the run before the change, present only when that run detected it; empty when that run named no test |
+| `killedByIncomplete`, `beforeKilledByIncomplete` | `true` when the run after, or the run before, detected the mutant and did not name every failed test ([above](#running-the-tests-with-swift-test)): `killedBy` or `beforeKilledBy` is part of them, and the text says `and failed tests that are not named`; absent otherwise |
 | `beforeReused`, `reused` | `true` when the result of the run before, or of the run after, was taken over from an earlier run by `--reuse`; absent otherwise |
 | `operator`, `original`, `replacement` | The mutation: its operator, the text it replaces and the text it puts in its place (empty for a removal) |
 | `hint` | Lost detections of a `boundary` mutant only: the input at which the two comparisons differ |
