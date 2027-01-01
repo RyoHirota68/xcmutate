@@ -45,22 +45,26 @@ import Testing
         #expect(FileUses.resolved(canonical + "/l0") == canonical + "/l40")
     }
 
-    /// The progress file that a run leaves out of what --resume compares (`RunConfiguration.progressFile`, the path
-    /// standardized) is the file that `ProgressRecorder.open` writes through the path as given: Foundation drops `..`
-    /// from a file URL's path by its text, also after a symbolic link to a directory (#647).
-    @Test func theProgressFileLeftOutIsTheOneThatIsWritten() throws {
+    /// The progress file that a run leaves out of what --resume compares (`RunConfiguration.progressFile`) is the file
+    /// that `ProgressRecorder.open` writes through the path as given, relative or absolute, also with `..` after a
+    /// symbolic link to a directory: Foundation drops `..` by its text from a relative path only (#647).
+    @Test(arguments: [true, false])
+    func theProgressFileLeftOutIsTheOneThatIsWritten(relative: Bool) throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let canonical = FileUses.resolved(directory.path)
         try FileManager.default.createDirectory(atPath: canonical + "/build/out/sub", withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(atPath: canonical + "/logs", withDestinationPath: "build/out/sub")
-        let given = URL(fileURLWithPath: "logs/../progress.jsonl", relativeTo: URL(fileURLWithPath: directory.path, isDirectory: true))
+        let cwd = URL(fileURLWithPath: directory.path, isDirectory: true)
+        let given = URL(fileURLWithPath: relative ? "logs/../progress.jsonl" : directory.path + "/logs/../progress.jsonl", relativeTo: cwd)
         let recorder = ProgressRecorder()
         try recorder.open(given, append: false)
-        let leftOut = given.standardizedFileURL
+        recorder.finish(exitCode: 0)
+        let leftOut = FileUses.written(given)
         #expect(FileManager.default.fileExists(atPath: leftOut.path))
-        #expect(CanonicalPath.of(leftOut) == canonical + "/progress.jsonl")
-        #expect(!FileManager.default.fileExists(atPath: canonical + "/build/out/progress.jsonl"))
+        // No other file of that name was written
+        let candidates = [canonical + "/progress.jsonl", canonical + "/build/out/progress.jsonl"]
+        #expect(candidates.filter { FileManager.default.fileExists(atPath: $0) } == [leftOut.path])
     }
 
     @Test func casesOfFilesThatDoNotExistFollowTheVolume() throws {

@@ -21,7 +21,8 @@ public struct RunConfiguration: Sendable {
     /// The config file that the run read (`--config`, or the one at the root), whether or not it exists. Its changes do
     /// not make the working tree dirty (`RunSession.commit(of:ignoring:)`).
     public var configFile: URL?
-    /// `--progress-file`, which the run writes from its start: part of `outputFiles`.
+    /// `--progress-file`, which the run writes from its start, as the file that is written (its links resolved):
+    /// part of `outputFiles`.
     public var progressFile: URL?
     public var timeoutFactor: Double
     public var timeoutConstant: Double
