@@ -229,4 +229,35 @@ struct SwiftPMAttemptTests {
             }
         }
     }
+
+    /// A run in one process learns the tests of Swift Testing's complete file only without mutants.
+    @Test func aRunInOneProcessLearnsItsSwiftTestingTestsOnlyWithoutMutants() throws {
+        let log = SwiftPMConsoleTests.macOS(SwiftPMConsoleTests.twoPassed)
+        let files = try Files(xctest: nil, testing: SwiftPMRunnerTests.passingTesting, log: log)
+        let attempt = SwiftPMAttempt(logFile: files.log, xctest: nil, testing: files.testing, reader: CountingReader())
+        let learned = SwiftPMResults.readSerial(attempt, withoutMutants: true, knownTests: [:]).learnedTests
+        #expect(!learned.isEmpty)
+        #expect(learned == SwiftPMResults.testsOfCompleteFile(attempt))
+        #expect(SwiftPMResults.readSerial(attempt, withoutMutants: false, knownTests: [:]).learnedTests.isEmpty)
+    }
+
+    /// Without Swift Testing's result file, SwiftPM's line about a Swift Testing process that died stays in the lines
+    /// read for crashes, whatever target it names: no file tells that the target ran to its end.
+    @Test func withoutSwiftTestingsFileItsCrashLineStays() {
+        let line = "error: Process '/w/.build/x86_64-unknown-linux-gnu/debug/OtherTests-test-runner --skip-build --parallel -v --xunit-output /tmp/swiftpm-test-output-.H4QUH0/xunit-1-OtherTests.xml --testing-library swift-testing' exited with unexpected signal code 4"
+        let attempt = SwiftPMAttempt(log: "\(line)\n", xctest: nil, testing: nil)
+        #expect(!attempt.testingClosed)
+        #expect(SwiftPMResults.withoutCrashLinesOfPassedTests(attempt, cases: [], testingModules: []).contains(line))
+    }
+
+    /// The line that an attempt adds to its log starts a line of its own, and an empty log gets no empty line first.
+    @Test func theLineAddedToTheLogStartsALineOfItsOwn() throws {
+        for (text, expected) in [("", "L\n"), ("a", "a\nL\n"), ("a\n", "a\nL\n")] {
+            let log = Scratch.unique("xcmutate-append").appendingPathComponent("test.log")
+            try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: log, atomically: true, encoding: .utf8)
+            #expect(Xcode.append("L\n", to: log, text: text) == expected)
+            #expect(try String(contentsOf: log, encoding: .utf8) == expected)
+        }
+    }
 }

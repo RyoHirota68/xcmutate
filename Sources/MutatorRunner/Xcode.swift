@@ -297,7 +297,7 @@ struct Xcode {
     static let noEvidenceNotes = [unreadableNote, swiftTestingIncompleteNote]
 
     /// Appends a line to the log, which stays as the run wrote it. `text`: the log as the attempt read it.
-    private static func append(_ line: String, to log: URL, text: String) -> String {
+    static func append(_ line: String, to log: URL, text: String) -> String {
         let note = (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + line
         if let handle = try? FileHandle(forWritingTo: log) {
             _ = try? handle.seekToEnd()
