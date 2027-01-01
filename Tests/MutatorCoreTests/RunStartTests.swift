@@ -297,32 +297,46 @@ import Testing
         }
     }
 
-    /// `--reuse` compares the tree as `--resume` does: the run's untracked outputs are left out, a new source and a
-    /// tracked file named as an output are not.
-    @Test func reuseLeavesOutTheUntrackedOutputsOnly() throws {
+    /// `--reuse` compares the tree as `--resume` does: the run's untracked outputs are left out, a new source is not;
+    /// a tracked file named as the progress file still counts, a tracked report stays left out as before.
+    @Test func reuseLeavesOutTheRunsOutputs() throws {
         try withCommittedRepository { root, config in
+            func scan(_ config: RunConfiguration) -> ReuseState {
+                ReuseState.scan(root: root, ignoring: config.reportPaths.union(config.historyPaths),
+                                ignoringUntracked: config.progressAndImpactMapPaths, interruptedBy: nil)
+            }
             var outputs = config
             outputs.progressFile = URL(fileURLWithPath: "progress.jsonl", relativeTo: URL(fileURLWithPath: root.path, isDirectory: true)).standardizedFileURL
             outputs.writeImpactMap = URL(fileURLWithPath: CanonicalPath.of(root)).appendingPathComponent("impact.json")
             try Data().write(to: root.appendingPathComponent("progress.jsonl"))
-            let before = ReuseState.scan(root: root, ignoring: outputs.outputFiles, interruptedBy: nil)
+            let before = scan(outputs)
             try Self.append("{}\n", to: root.appendingPathComponent("progress.jsonl"))
             try "{}\n".write(to: root.appendingPathComponent("impact.json"), atomically: true, encoding: .utf8)
-            #expect(ReuseState.scan(root: root, ignoring: outputs.outputFiles, interruptedBy: nil) == before)
+            #expect(scan(outputs) == before)
             // Without them left out, the same change is one
-            #expect(ReuseState.scan(root: root, interruptedBy: nil).productState != ReuseState.scan(root: root, ignoring: outputs.outputFiles, interruptedBy: nil).productState)
+            #expect(scan(config).productState != before.productState)
 
             try "func other() {}\n".write(to: root.appendingPathComponent("Other.swift"), atomically: true, encoding: .utf8)
-            #expect(ReuseState.scan(root: root, ignoring: outputs.outputFiles, interruptedBy: nil).productState != before.productState)
+            #expect(scan(outputs).productState != before.productState)
             try FileManager.default.removeItem(at: root.appendingPathComponent("Other.swift"))
 
-            // A tracked test named as an output (a report path that is a test file) still counts
+            // A tracked test named as the progress file still counts
             var tracked = outputs
-            tracked.reportPaths = [root.appendingPathComponent("CalcTests.swift").path]
-            let withTest = ReuseState.scan(root: root, ignoring: tracked.outputFiles, interruptedBy: nil)
+            tracked.progressFile = root.appendingPathComponent("CalcTests.swift")
+            let withTest = scan(tracked)
             #expect(withTest.testFiles["CalcTests.swift"] != nil)
             try Self.append("// appended\n", to: root.appendingPathComponent("CalcTests.swift"))
-            #expect(ReuseState.scan(root: root, ignoring: tracked.outputFiles, interruptedBy: nil).testFiles["CalcTests.swift"] != withTest.testFiles["CalcTests.swift"])
+            #expect(scan(tracked).testFiles["CalcTests.swift"] != withTest.testFiles["CalcTests.swift"])
+
+            // A committed report is left out, tracked or not, as before #647
+            try "{}\n".write(to: root.appendingPathComponent("mutation.json"), atomically: true, encoding: .utf8)
+            try Self.git(["add", "mutation.json"], in: root)
+            try Self.git(["commit", "-q", "-m", "report"], in: root)
+            var report = config
+            report.reportPaths = [root.appendingPathComponent("mutation.json").path]
+            let committed = scan(report)
+            try "{\"score\":1}\n".write(to: root.appendingPathComponent("mutation.json"), atomically: true, encoding: .utf8)
+            #expect(scan(report) == committed)
         }
     }
 

@@ -21,7 +21,7 @@ public struct RunConfiguration: Sendable {
     /// The config file that the run read (`--config`, or the one at the root), whether or not it exists. Its changes do
     /// not make the working tree dirty (`RunSession.commit(of:ignoring:)`).
     public var configFile: URL?
-    /// `--progress-file`, which the run writes from its start. Its changes do not make the working tree dirty either.
+    /// `--progress-file`, which the run writes from its start: part of `outputFiles`.
     public var progressFile: URL?
     public var timeoutFactor: Double
     public var timeoutConstant: Double
@@ -162,9 +162,13 @@ public struct RunConfiguration: Sendable {
     /// does not make the working tree dirty (`RunSession.ownPaths`). The inputs are not among them: `--impact-map`,
     /// `--baseline-report`, the config file and the accepted file count with their contents (`FileUses` refuses a path
     /// that is both an input and an output).
-    public var outputFiles: Set<String> {
-        let written = [progressFile, writeImpactMap].compactMap { $0 }.flatMap { [$0.standardizedFileURL.path, CanonicalPath.of($0)] }
-        return reportPaths.union(historyPaths).union(written)
+    public var outputFiles: Set<String> { reportPaths.union(historyPaths).union(progressAndImpactMapPaths) }
+
+    /// `--progress-file` and `--write-impact-map`, as given and resolved: the outputs of `outputFiles` that `--reuse`
+    /// leaves out only while git does not track them (`ReuseState.scan`). The reports and the history are left out
+    /// also when tracked, as before these two were added (#647).
+    public var progressAndImpactMapPaths: Set<String> {
+        Set([progressFile, writeImpactMap].compactMap { $0 }.flatMap { [$0.standardizedFileURL.path, CanonicalPath.of($0)] })
     }
 }
 

@@ -45,6 +45,24 @@ import Testing
         #expect(FileUses.resolved(canonical + "/l0") == canonical + "/l40")
     }
 
+    /// The progress file that a run leaves out of what --resume compares (`RunConfiguration.progressFile`, the path
+    /// standardized) is the file that `ProgressRecorder.open` writes through the path as given: Foundation drops `..`
+    /// from a file URL's path by its text, also after a symbolic link to a directory (#647).
+    @Test func theProgressFileLeftOutIsTheOneThatIsWritten() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let canonical = FileUses.resolved(directory.path)
+        try FileManager.default.createDirectory(atPath: canonical + "/build/out/sub", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: canonical + "/logs", withDestinationPath: "build/out/sub")
+        let given = URL(fileURLWithPath: "logs/../progress.jsonl", relativeTo: URL(fileURLWithPath: directory.path, isDirectory: true))
+        let recorder = ProgressRecorder()
+        try recorder.open(given, append: false)
+        let leftOut = given.standardizedFileURL
+        #expect(FileManager.default.fileExists(atPath: leftOut.path))
+        #expect(CanonicalPath.of(leftOut) == canonical + "/progress.jsonl")
+        #expect(!FileManager.default.fileExists(atPath: canonical + "/build/out/progress.jsonl"))
+    }
+
     @Test func casesOfFilesThatDoNotExistFollowTheVolume() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
