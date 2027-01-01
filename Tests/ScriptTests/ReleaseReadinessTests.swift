@@ -903,6 +903,13 @@ import Testing
                 #expect(doubted["status"] as? String == "incomplete"
                         && (doubted["reason"] as? String)?.contains("given other options than --only") == true, "\(doubted)")
             }
+            // Two runs that ended at the same time: the one given later decides the key (#646). Their selections differ
+            // (reruns_at counts two equal selections as one run)
+            let undecided = Run(results: [second: "CompileError"], only: [second], selection: ["startedAt": "2026-12-30T12:05:00Z"])
+            let detected = Run(results: [second: "Killed"], only: [second])
+            let sameTime = try judged([one, detected, undecided])
+            #expect(sameTime["status"] as? String == "incomplete", "\(sameTime)")
+            #expect(try judged([one, undecided, detected])["status"] as? String == "passed")
             // --only=<key> is --only too
             #expect(try judged([one, Run(results: [second: "Killed"], only: [second], selection: ["arguments": ["--only=\(second)"]])])["status"]
                     as? String == "passed")
@@ -930,6 +937,99 @@ import Testing
             #expect(try logged([Run(results: [first: "Killed"], only: [first], report: ["interrupted": true])], then: two)["status"]
                     as? String == "missing")
         }
+    }
+
+    /// The decision for one key of a row of runs again, from the runs that name it (#646), and the index of the runs
+    /// again: each run's arguments and results are read once, for every row that needs its keys, however the keys are
+    /// spread over the runs (counted by the elements visited, not by time).
+    @Test func eachKeyIsDecidedFromAnIndexReadOnceOfTheRunsAgain() throws {
+        let code = #"""
+        import importlib.util, json, sys
+        spec = importlib.util.spec_from_file_location("rr", sys.argv[1])
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        def run(results, only=("K",), finished="12:10", whole=True, plain=True, name="a", position=1, report=True):
+            selection = {"arguments": [a for k in only for a in ("--only", k)] + ([] if plain else ["--test-scope", "X"]),
+                         "exitStatus": 0 if report else 1}
+            got = {"finishedAt": finished, "results": [{"mutant": {"key": k}, "status": s} for k, s in results]}
+            return (got if report else None, dict(selection, finishedAt=finished), (name, position), whole, plain)
+        def decided(runs, unreached=False):
+            index = m.rerun_index(runs)
+            d = m.retest_decision("K", index.get("K", ()), unreached)
+            order = lambda r: None if r is None else r.order
+            return [order(d.survivor), order(d.deciding), d.status, d.doubted, d.weakness]
+        cases = {
+            # A later pass after a survivor does not hide it
+            "survivor then pass": decided([run([("K", "Survived")]), run([("K", "Killed")], finished="12:20")]),
+            # A survivor of a run cut short counts; a detection there decides nothing
+            "cut short survivor": decided([run([("K", "Survived")], whole=False)]),
+            "cut short pass": decided([run([("K", "Killed")], whole=False)]),
+            # A run given other options decides nothing; its miss leaves the key doubted
+            "other options miss": decided([run([("K", "Killed")]), run([("K", "Survived")], plain=False, finished="12:20")]),
+            "other options pass": decided([run([("K", "Killed")], plain=False)]),
+            # Two results of one run that differ are no verdict; a result of another key is no evidence
+            "conflicting": decided([run([("K", "Killed"), ("K", "Timeout")])]),
+            "missing result": decided([run([("L", "Killed")], only=("K", "L"))]),
+            "other run": decided([run([("L", "Survived")], only=("L",))]),
+            "no report": decided([run([], report=False)]),
+            # A key that no test reached on the earlier head: NotReached is no weakness there
+            "unreached": decided([run([("K", "NotReached")])], unreached=True),
+            "reached": decided([run([("K", "NotReached")])]),
+            # Runs that ended at the same time: the one given later decides
+            "equal times": decided([run([("K", "Killed")]), run([("K", "CompileError")])]),
+            "equal times swapped": decided([run([("K", "CompileError")]), run([("K", "Killed")])]),
+            # A malformed run (a status that is a list, a finish time that is a number) that names no key of the row
+            # stops nothing
+            "malformed other run": decided([run([("K", "Killed")]), run([("L", ["x"])], only=("L",), finished=5)]),
+        }
+        print(json.dumps(cases, sort_keys=True))
+        # Lists that count the elements visited
+        class Counted(list):
+            visits = 0
+            def __iter__(self):
+                for element in list.__iter__(self):
+                    Counted.visits += 1
+                    yield element
+        def counted(sizes):
+            keys = [f"Sources/A.swift::f()::op::{i}" for i in range(sum(sizes))]
+            runs, at = [], 0
+            for i, size in enumerate(sizes):
+                mine = keys[at:at + size]; at += size
+                selection = {"arguments": Counted(f"--only={k}" for k in mine), "finishedAt": "12:10"}
+                report = {"finishedAt": "12:10", "results": Counted({"mutant": {"key": k}, "status": "Killed"} for k in mine)}
+                runs.append((report, selection, (f"run-{i}", i + 1), True, True))
+            Counted.visits = 0
+            index = m.rerun_index(runs)
+            # Two rows that need the same keys
+            rows = [[m.retest_decision(k, index.get(k, ()), False).status for k in keys] for _ in range(2)]
+            return [Counted.visits, all(s == "Killed" for row in rows for s in row)]
+        print(json.dumps([counted([500]), counted([10] * 50), counted([1] * 500)]))
+        """#
+        let result = try #require(runProcess("/usr/bin/python3", ["-c", code, Self.script]))
+        let lines = result.output.split(separator: "\n").map(String.init)
+        let cases = try #require(try JSONSerialization.jsonObject(with: Data((lines.first ?? "").utf8)) as? [String: [Any]],
+                                 "\(result.output)")
+        func expect(_ name: String, _ expected: [Any?]) {
+            let got = (cases[name] ?? []).map { $0 is NSNull ? "nil" : "\($0)" }
+            #expect(got == expected.map { $0.map { "\($0)" } ?? "nil" }, "\(name): \(cases[name] ?? [])")
+        }
+        // [survivor, deciding (the position of the run), status, doubted, weakness]
+        expect("survivor then pass", [0, 0, "Survived", 0, "Survived"])
+        expect("cut short survivor", [0, 0, "Survived", 0, "Survived"])
+        expect("cut short pass", [nil, nil, nil, 0, nil])
+        expect("other options miss", [nil, 0, "Killed", 1, nil])
+        expect("other options pass", [nil, nil, nil, 0, nil])
+        expect("conflicting", [nil, 0, "conflicting results", 0, nil])
+        expect("missing result", [nil, 0, nil, 0, nil])
+        expect("other run", [nil, nil, nil, 0, nil])
+        expect("no report", [nil, 0, nil, 0, nil])
+        expect("unreached", [nil, 0, "NotReached", 0, nil])
+        expect("reached", [0, 0, "NotReached", 0, "NotReached"])
+        expect("equal times", [nil, 1, "CompileError", 0, nil])
+        expect("equal times swapped", [nil, 1, "Killed", 0, nil])
+        expect("malformed other run", [nil, 0, "Killed", 0, nil])
+        // 500 keys, each given once and with one result: one run of 500, 50 of 10, 500 of one. Each argument and each
+        // result is visited once (1,000 in all), also for two rows
+        #expect(lines.dropFirst().first == "[[1000, true], [1000, true], [1000, true]]", "\(result.output)")
     }
 
     /// A key of a run again whose declaration was renamed or moved within its file names no mutant at the candidate.
