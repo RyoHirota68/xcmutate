@@ -34,7 +34,9 @@ public enum SourceText {
 }
 
 enum WorkCopy {
-    static func create(from root: URL, to destination: URL, interruptedBy stop: RunStop?) throws -> Int {
+    /// - Parameter excluding: paths relative to `root` that are not copied (the untracked files that the run writes,
+    ///   which `--resume` and `--reuse` do not compare either: what is built is what is compared).
+    static func create(from root: URL, to destination: URL, excluding: Set<String> = [], interruptedBy stop: RunStop?) throws -> Int {
         let fm = FileManager.default
         if fm.fileExists(atPath: destination.path) {
             try fm.removeItem(at: destination)
@@ -43,7 +45,7 @@ enum WorkCopy {
 
         let files = try listFiles(root: root, interruptedBy: stop)
         var copied = 0
-        for relative in files {
+        for relative in files where !excluding.contains(relative) {
             let source = root.appendingPathComponent(relative)
             var isDirectory: ObjCBool = false
             // Skip deleted files and submodule directories

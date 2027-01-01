@@ -96,7 +96,9 @@ extension RunSession {
     func prepareWorkCopy() throws -> PreparedWorkCopy {
         beginPhase("work copy")
         let fm = FileManager.default
-        let copied = try WorkCopy.create(from: layout.copyRoot, to: layout.sourceDirectory, interruptedBy: stop)
+        // The untracked files that the run writes are not copied: --resume and --reuse do not compare them
+        let outputs = RunSession.untrackedFiles(among: config.outputFiles, root: layout.copyRoot, interruptedBy: stop)
+        let copied = try WorkCopy.create(from: layout.copyRoot, to: layout.sourceDirectory, excluding: outputs, interruptedBy: stop)
         // Clone the SPM package cache into DerivedData's default location (SourcePackages).
         // Some projects have build scripts that reference `$BUILD_DIR/../../SourcePackages`, so this is
         // more reliable than pointing elsewhere with -clonedSourcePackagesDirPath.

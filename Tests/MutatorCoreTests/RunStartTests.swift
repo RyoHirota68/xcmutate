@@ -377,6 +377,46 @@ import Testing
         }
     }
 
+    /// A progress file that is itself a symbolic link: git lists the link by its own path, and both the link and its
+    /// target are the run's; the tree is not dirty, and a resume after the run appended through the link continues.
+    @Test func aProgressFileThatIsALinkIsLeftOutByItsOwnPathAndItsTarget() throws {
+        try withCommittedRepository { root, config in
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("out"), withIntermediateDirectories: true)
+            try Data().write(to: root.appendingPathComponent("out/p.jsonl"))
+            try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("progress.jsonl").path, withDestinationPath: "out/p.jsonl")
+            var linked = config
+            linked.progressFile = root.appendingPathComponent("progress.jsonl")
+            let session = RunSession(config: linked)
+            #expect(RunSession.commit(of: root, ignoring: session.ownPaths, interruptedBy: nil)?.changes == [])
+            var listed: Set<String> = []
+            let resumed = try resume(linked) {
+                try Self.append("{}\n", to: root.appendingPathComponent("progress.jsonl"))
+                listed = try Self.untracked(in: root)
+            }
+            #expect(resumed == nil)
+            #expect(listed == ["progress.jsonl", "out/p.jsonl"])
+        }
+    }
+
+    /// The untracked files that the run writes are not copied into the work copy, which is built from what --resume
+    /// and --reuse compare; a tracked file at such a path is copied.
+    @Test func theWorkCopyLeavesOutTheUntrackedOutputs() throws {
+        try withCommittedRepository { root, config in
+            var outputs = config
+            outputs.progressFile = root.appendingPathComponent("progress.jsonl")
+            outputs.writeImpactMap = root.appendingPathComponent("Calc.swift")
+            outputs.reportPaths = [root.appendingPathComponent("report.json").path]
+            for name in ["progress.jsonl", "report.json", "data.json"] {
+                try "{}\n".write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
+            }
+            let session = RunSession(config: outputs)
+            try FileManager.default.createDirectory(at: session.logsDirectory, withIntermediateDirectories: true)
+            _ = try session.prepareWorkCopy()
+            let files = try FileManager.default.contentsOfDirectory(atPath: session.sourceDirectory.path).sorted()
+            #expect(files == [".gitignore", "Calc.swift", "CalcTests.swift", "data.json"])
+        }
+    }
+
     // MARK: - A damaged journal (#649)
 
     /// The result of one mutant, as a line of the journal.

@@ -90,12 +90,18 @@ enum FileUses {
         return current
     }
 
-    /// The file that writing through `url` reaches (`ProgressRecorder.open` opens `url.path`), with its symbolic links
-    /// resolved as the kernel resolves them: `..` after a link goes to the parent of the link's target. Foundation has
-    /// already dropped `..` by its text from the path of a relative URL, not from that of an absolute one.
-    /// `RunConfiguration.progressFile` names this file, which the run leaves out of what `--resume` compares (#647).
+    /// The file that writing through `url` reaches (`ProgressRecorder.open` opens `url.path`), with the symbolic links of
+    /// its directory resolved as the kernel resolves them (`..` after a link goes to the parent of the link's target)
+    /// and its last component kept: a link there keeps its own path, as git lists it, and `CanonicalPath` gives its
+    /// target. Foundation has already dropped `..` by its text from the path of a relative URL, not from that of an
+    /// absolute one. `RunConfiguration.progressFile` names this file, which the run leaves out of what `--resume`
+    /// compares (#647).
     static func written(_ url: URL) -> URL {
-        URL(fileURLWithPath: resolved(url.path))
+        let path = url.path
+        let name = (path as NSString).lastPathComponent
+        guard ![".", "..", "/", ""].contains(name) else { return URL(fileURLWithPath: resolved(path)) }
+        let directory = resolved((path as NSString).deletingLastPathComponent)
+        return URL(fileURLWithPath: directory == "/" ? "/" + name : directory + "/" + name)
     }
 
     /// Whether the volume of the deepest existing directory of `path` ignores case (APFS and HFS+ by default).

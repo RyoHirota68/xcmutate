@@ -67,6 +67,18 @@ import Testing
         #expect(candidates.filter { FileManager.default.fileExists(atPath: $0) } == [leftOut.path])
     }
 
+    /// A progress file that is itself a link keeps its own path (git lists the link so); its directory is resolved.
+    @Test func aProgressFileThatIsALinkKeepsItsOwnPath() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let canonical = FileUses.resolved(directory.path)
+        try FileManager.default.createDirectory(atPath: canonical + "/out", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: canonical + "/progress.jsonl", withDestinationPath: "out/p.jsonl")
+        try FileManager.default.createSymbolicLink(atPath: canonical + "/dir", withDestinationPath: "out")
+        #expect(FileUses.written(URL(fileURLWithPath: directory.path + "/progress.jsonl")).path == canonical + "/progress.jsonl")
+        #expect(FileUses.written(URL(fileURLWithPath: directory.path + "/dir/p.jsonl")).path == canonical + "/out/p.jsonl")
+    }
+
     @Test func casesOfFilesThatDoNotExistFollowTheVolume() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
