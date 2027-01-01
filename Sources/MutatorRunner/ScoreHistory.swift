@@ -157,21 +157,12 @@ public enum ScoreHistory {
             if errno == ENOENT { return nil }
             throw FileError(description: "cannot open it: \(String(cString: strerror(errno)))")
         }
+        // Closing the descriptor also releases the lock
         defer { close(descriptor) }
         guard try isRegular(descriptor) else { return Data() }
-        let locked = try lock(descriptor, LOCK_SH, timeout: lockTimeout)
-        defer { if locked { flock(descriptor, LOCK_UN) } }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 65_536)
-        while true {
-            let count = buffer.withUnsafeMutableBytes { readBytes(descriptor, $0.baseAddress, $0.count) }
-            if count < 0 {
-                if errno == EINTR { continue }
-                throw FileError(description: "cannot read it: \(String(cString: strerror(errno)))")
-            }
-            if count == 0 { return data }
-            data.append(contentsOf: buffer[0..<count])
-        }
+        _ = try lock(descriptor, LOCK_SH, timeout: lockTimeout)
+        do { return try FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).readToEnd() ?? Data() }
+        catch { throw FileError(description: "cannot read it: \(error.localizedDescription)") }
     }
 
     /// Appends one line, creating the file (and its directory) when it does not exist.
@@ -199,32 +190,24 @@ public enum ScoreHistory {
     static func appendLine(_ line: Data, to path: String, lockTimeout: TimeInterval = lockTimeout, afterChecking: (() -> Void)? = nil,
                            writeBytes: ((Int32, UnsafeRawBufferPointer) -> Int)? = nil) throws {
         // A file that can be written to and not read (mode 0222) is still appended to
-        var readable = true
         var descriptor = open(path, O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK, 0o644)
-        if descriptor < 0, errno == EACCES {
-            readable = false
+        if descriptor == -1, errno == EACCES {
             descriptor = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK, 0o644)
         }
-        guard descriptor >= 0 else { throw FileError(description: "cannot open it: \(String(cString: strerror(errno)))") }
+        guard descriptor != -1 else { throw FileError(description: "cannot open it: \(String(cString: strerror(errno)))") }
+        // Closing the descriptor also releases the lock, however this function ends
         defer { close(descriptor) }
-        let regular = try isRegular(descriptor)
         var bytes = line
-        var locked = false
-        defer { if locked { flock(descriptor, LOCK_UN) } }
-        if regular {
-            locked = try lock(descriptor, LOCK_EX, timeout: lockTimeout)
+        if try isRegular(descriptor) {
+            _ = try lock(descriptor, LOCK_EX, timeout: lockTimeout)
             var info = stat()
             guard fstat(descriptor, &info) == 0 else { throw FileError(description: "cannot read its size: \(String(cString: strerror(errno)))") }
-            if info.st_size > 0 {
-                var last: UInt8 = 0
-                var count = -1
-                if readable {
-                    repeat { count = pread(descriptor, &last, 1, info.st_size - 1) } while count < 0 && errno == EINTR
-                }
-                // A last line without its line break, or one that cannot be read: start this one on a line of its own
-                // (an empty line is skipped when the file is read)
-                if count != 1 || last != 0x0A { bytes.insert(0x0A, at: 0) }
-            }
+            var last: UInt8 = 0x0A
+            // A last byte that cannot be read (the file was opened write-only) counts as a line without its line break
+            if info.st_size > 0, pread(descriptor, &last, 1, info.st_size - 1) != 1 { last = 0 }
+            // A last line without its line break: start this one on a line of its own (an empty line is skipped when
+            // the file is read)
+            if last != 0x0A { bytes.insert(0x0A, at: 0) }
         }
         afterChecking?()
         try bytes.withUnsafeBytes { buffer in
@@ -244,11 +227,11 @@ public enum ScoreHistory {
 
     /// Whether the descriptor is of a regular file; then it is made blocking again (`O_NONBLOCK` only kept `open`
     /// from waiting).
-    private static func isRegular(_ descriptor: Int32) throws -> Bool {
+    static func isRegular(_ descriptor: Int32) throws -> Bool {
         var info = stat()
         guard fstat(descriptor, &info) == 0 else { throw FileError(description: "cannot read what it is: \(String(cString: strerror(errno)))") }
-        let flags = fcntl(descriptor, F_GETFL)
-        if flags >= 0 { _ = fcntl(descriptor, F_SETFL, flags & ~O_NONBLOCK) }
+        // F_GETFL fails only for a descriptor that is not open, and fstat has just read this one
+        _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) & ~O_NONBLOCK)
         return (info.st_mode & S_IFMT) == S_IFREG
     }
 
@@ -285,9 +268,4 @@ public enum ScoreHistory {
         if let tool = change.previous.otherTool { text += "; that run used \(ToolInfo.name) \(tool), and another version can make or choose other mutants" }
         return text + "."
     }
-}
-
-/// `read(2)`, which `ScoreHistory.read(_:)` hides inside the type.
-private func readBytes(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int {
-    read(descriptor, buffer, count)
 }

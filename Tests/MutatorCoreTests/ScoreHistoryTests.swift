@@ -181,15 +181,16 @@ struct ScoreHistoryTests {
         let secondError = LockedBox<Error?>(nil)
         var bytesWhileHeld: Data?
         try ScoreHistory.appendLine(first, to: path, afterChecking: {
-            DispatchQueue.global().async {
+            // A thread of its own: the queues of the test run can all be busy when every test runs at once
+            Thread {
                 do { try ScoreHistory.appendLine(second, to: path) } catch { secondError.value = error }
                 done.signal()
-            }
+            }.start()
             // The second writer is blocked on the lock: nothing of it is in the file yet
             #expect(done.wait(timeout: .now() + 0.5) == .timedOut)
             bytesWhileHeld = FileManager.default.contents(atPath: path)
         })
-        #expect(done.wait(timeout: .now() + 10) == .success)
+        #expect(done.wait(timeout: .now() + 60) == .success)
         #expect(secondError.value == nil)
         #expect(bytesWhileHeld == prefix)
         let bytes = try #require(FileManager.default.contents(atPath: path))
@@ -226,6 +227,55 @@ struct ScoreHistoryTests {
         #expect(read.entries.count == 2 && read.unreadable == 1)
     }
 
+    /// Writes that are cut short or interrupted are continued until the whole line is written; a write that writes
+    /// nothing is an error, not an endless loop.
+    @Test func shortAndInterruptedWritesAreContinued() throws {
+        let directory = Scratch.unique("xcmutate-history")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appendingPathComponent("history.jsonl").path
+        let (first, second) = try Self.twoLines()
+        var calls = 0
+        // One byte at a time, every other call interrupted
+        try ScoreHistory.appendLine(first, to: path, writeBytes: { descriptor, buffer in
+            calls += 1
+            if calls % 2 == 1 {
+                errno = EINTR
+                return -1
+            }
+            return write(descriptor, buffer.baseAddress, 1)
+        })
+        #expect(calls == 2 * first.count)
+        #expect(FileManager.default.contents(atPath: path) == first)
+        #expect(throws: ScoreHistory.FileError(description: "cannot write to it: nothing was written")) {
+            try ScoreHistory.appendLine(second, to: path, writeBytes: { _, _ in
+                errno = 0
+                return 0
+            })
+        }
+        #expect(FileManager.default.contents(atPath: path) == first)
+    }
+
+    /// `O_NONBLOCK` is only for `open`: the descriptor blocks again for the lock and the writes, of a regular file and
+    /// of a pipe alike.
+    @Test func descriptorsBlockAgainAfterOpening() throws {
+        let directory = Scratch.unique("xcmutate-history")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("history.jsonl").path
+        let fifo = directory.appendingPathComponent("fifo").path
+        #expect(FileManager.default.createFile(atPath: file, contents: Data()))
+        #expect(mkfifo(fifo, 0o644) == 0)
+        for (path, regular) in [(file, true), (fifo, false)] {
+            let descriptor = open(path, O_RDWR | O_CLOEXEC | O_NONBLOCK)
+            #expect(descriptor >= 0)
+            defer { close(descriptor) }
+            #expect(fcntl(descriptor, F_GETFL) & O_NONBLOCK != 0)
+            #expect(try ScoreHistory.isRegular(descriptor) == regular)
+            #expect(fcntl(descriptor, F_GETFL) & O_NONBLOCK == 0, "\(path)")
+        }
+    }
+
     /// A process that holds the lock longer than the wait makes the writer and the reader give up with an error
     /// (the run warns and keeps its exit code), the file unchanged; once it is released both go on.
     @Test func aLockHeldTooLongIsAnError() throws {
@@ -258,6 +308,10 @@ struct ScoreHistoryTests {
         #expect(try ScoreHistory.snapshot(of: directory.appendingPathComponent("missing.jsonl")) == nil)
         #expect(try ScoreHistory.snapshot(of: URL(fileURLWithPath: "/dev/null")) == Data())
         try ScoreHistory.appendLine(first, to: "/dev/null")
+        // A directory cannot be opened for writing
+        #expect(throws: ScoreHistory.FileError(description: "cannot open it: \(String(cString: strerror(EISDIR)))")) {
+            try ScoreHistory.appendLine(first, to: directory.path)
+        }
         // A pipe without a reader: opened for reading and writing, so neither opening nor writing waits
         let fifo = directory.appendingPathComponent("fifo").path
         #expect(mkfifo(fifo, 0o644) == 0)
