@@ -990,18 +990,20 @@ public final class RunSession {
         // in the unit-test target
         let targets = TestSelector.testTargets(xctestrun: xctestrun).map(\.name).filter { !config.xcode.skipTesting.contains($0) }
         // (--no-literal-pathspecs: GIT_LITERAL_PATHSPECS in the environment would make the patterns match nothing)
-        guard let listed = try? Subprocess.capture(["git", "--no-literal-pathspecs", "-C", root, "-c", "core.quotepath=false", "ls-files", "--cached", "--others",
+        guard let listed = try? Subprocess.capture(["git", "--no-literal-pathspecs", "-C", root, "-c", "core.quotepath=false", "ls-files", "-z", "--cached", "--others",
                                                     "--exclude-standard", "--", "*.swift"], timeout: 120, interruptedBy: stop),
               listed.status == 0, !listed.output.isEmpty else {
             return (nil, map.commit, files, [], ["git could not list the test files"], digest)
         }
         // With the Swift files under test paths that git ignores (generated sources), outside hidden directories (.build)
-        guard let ignored = try? Subprocess.capture(["git", "--no-literal-pathspecs", "-C", root, "-c", "core.quotepath=false", "ls-files", "--others", "--ignored", "--exclude-standard",
+        guard let ignored = try? Subprocess.capture(["git", "--no-literal-pathspecs", "-C", root, "-c", "core.quotepath=false", "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
                                                      "--", "*.swift", "*.h", "*.m", "*.mm"],
                                                     timeout: 120, interruptedBy: stop), ignored.status == 0 else {
             return (nil, map.commit, files, [], ["git could not list the test files"], digest)
         }
-        let lines = { (output: String) in output.split(whereSeparator: \.isNewline).map(String.init) }
+        // (-z: NUL after each path, which git writes as it is; without it a path with a quote, a backslash or a control
+        // character comes back quoted and would not be found)
+        let lines = { (output: String) in output.split(separator: "\0").map(String.init) }
         // Not hidden directories (.build) nor the checkouts of dependencies, which are built apart from the test targets
         // and cannot subclass their classes
         let dependencyDirectories: Set<String> = ["Pods", "Carthage", "DerivedData", "SourcePackages", "node_modules"]
@@ -1025,7 +1027,7 @@ public final class RunSession {
         // The files that match a pattern: git grep over the tracked and untracked files, and the ignored files above.
         // Nil when git cannot search or an ignored file cannot be read
         func filesMentioning(_ pattern: String) -> [String]? {
-            guard let found = try? Subprocess.capture(["git", "--no-literal-pathspecs", "-C", root, "-c", "core.quotepath=false", "grep", "-l", "--untracked", "-E", pattern,
+            guard let found = try? Subprocess.capture(["git", "--no-literal-pathspecs", "-C", root, "-c", "core.quotepath=false", "grep", "-l", "-z", "--untracked", "-E", pattern,
                                                        "--", "*.swift", "*.h", "*.m", "*.mm"], timeout: 120, interruptedBy: self.stop),
                   found.status == 0 || found.status == 1,   // 1: no match
                   let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
