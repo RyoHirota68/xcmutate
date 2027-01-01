@@ -822,6 +822,28 @@ struct InitAndTimingTests {
             // The checkout is as it was
             #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("App/Generated.swift").path))
             #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Copied.txt").path))
+            // The whole work directory of init is left out of the copy, when it is inside the tree too (#651)
+            let inTree = root.appendingPathComponent(".build/xcm")
+            try FileManager.default.createDirectory(at: inTree.appendingPathComponent("src"), withIntermediateDirectories: true)
+            try "earlier\n".write(to: inTree.appendingPathComponent("src/Earlier.swift"), atomically: true, encoding: .utf8)
+            let inTreeLayout = try ProjectSetup.preparedCopy(options, command: nil, directory: inTree.appendingPathComponent("init-1"), workDirectory: inTree)
+            #expect(FileManager.default.fileExists(atPath: inTreeLayout.rootInCopy.appendingPathComponent("App/A.swift").path))
+            #expect(!FileManager.default.fileExists(atPath: inTreeLayout.rootInCopy.appendingPathComponent(".build/xcm").path))
+            try FileManager.default.removeItem(at: root.appendingPathComponent(".build"))
+            // With --root below the top, --work-dir is checked against the top, which the copies are made of
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(".build/xcm"), withIntermediateDirectories: true)
+            try "tracked\n".write(to: root.appendingPathComponent(".build/xcm/config.txt"), atomically: true, encoding: .utf8)
+            #expect(try Subprocess.capture(["/usr/bin/git", "-C", root.path, "add", "-f", ".build/xcm/config.txt"], interruptedBy: nil).status == 0)
+            var nested = ProjectSetup.Options(root: root.appendingPathComponent("App"), configFile: root.appendingPathComponent("App/xcmutate.yml"), executable: "x",
+                                              cwd: root.appendingPathComponent("App"))
+            nested.workDir = "../.build/xcm"
+            #expect(ProjectSetup.workDirectoryRefusal(nested)?.description.contains("git tracks files inside the directory (.build/xcm/config.txt)") == true)
+            nested.workDir = "../.build/xcm2"
+            #expect(ProjectSetup.workDirectoryRefusal(nested) == nil)
+            nested.workDir = "../tools/xcm"
+            #expect(ProjectSetup.workDirectoryRefusal(nested)?.description.contains("git does not ignore it") == true)
+            #expect(try Subprocess.capture(["/usr/bin/git", "-C", root.path, "rm", "-q", "--cached", ".build/xcm/config.txt"], interruptedBy: nil).status == 0)
+            try FileManager.default.removeItem(at: root.appendingPathComponent(".build"))
             // Without a command, only the copy
             let plainCopy = try ProjectSetup.preparedCopy(options, command: nil, directory: directory.appendingPathComponent("work-plain"))
             #expect(FileManager.default.fileExists(atPath: plainCopy.rootInCopy.appendingPathComponent("App/A.swift").path))

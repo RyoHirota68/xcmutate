@@ -397,7 +397,8 @@ struct Planner {
                 : nil
             let directory = URL(fileURLWithPath: Paths.canonical(URL(fileURLWithPath: workDir, relativeTo: cwd)))
             if let refusal = WorkDirectoryGuard.refusal(directory: directory, root: rootURL, copyRoot: copyRoot,
-                                                        ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: copyRoot ?? rootURL, interruptedBy: nil) }) {
+                                                        ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: copyRoot ?? rootURL, interruptedBy: nil) },
+                                                        trackedInside: { WorkDirectoryGuard.gitTracks(inside: $0, in: copyRoot ?? rootURL, interruptedBy: nil) }) {
                 questions.append(.init(kind: "options", question: refusal.description, choices: nil))
             }
         }

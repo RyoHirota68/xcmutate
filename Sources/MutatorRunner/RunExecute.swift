@@ -61,7 +61,8 @@ extension RunSession {
     func reusePass(selected: [Mutant], active: [Mutant], reached: Set<Int>, sources: [String: String], toolchain: String?,
                    baselineTests: () -> Set<String>?) -> ReusePass {
         let environment = toolchain.map { Reuse.environment(config: config, toolchain: $0) } ?? ""
-        let state = ReuseState.scan(root: layout.copyRoot, ignoring: config.reportPaths.union(config.historyPaths), ignoringUntracked: config.progressAndImpactMapPaths, interruptedBy: stop)
+        let state = ReuseState.scan(root: layout.copyRoot, ignoring: config.reportPaths.union(config.historyPaths), ignoringUntracked: config.progressAndImpactMapPaths,
+                                    excluding: copyExclusions, interruptedBy: stop)
         var declarations: [String: String] = [:]
         for mutant in selected {
             if let source = sources[mutant.file] { declarations[mutant.key] = Reuse.declarationHash(source: source, mutant: mutant) }

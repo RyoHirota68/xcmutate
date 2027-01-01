@@ -33,19 +33,78 @@ public enum SourceText {
     }
 }
 
+/// The paths of a `git ls-files -z` listing as the readers of the tree take them (#651).
+public enum GitPathList {
+    /// The NUL-separated paths in the order git lists them, each once: in a merge with a conflict git lists a path once
+    /// per stage (up to three times, #511). Distinct names stay distinct; nothing is trimmed.
+    public static func parse(_ listing: String) -> [String] {
+        var seen: Set<String> = []
+        return listing.split(separator: "\0").map(String.init).filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// `paths` (relative to `root`) without those that git does not track inside a work directory of this tool:
+    /// the copy of the sources, the journal and the results that a run keeps there are not files of the project,
+    /// whichever run they belong to. A file that git tracks stays. `tracked` (the paths that git tracks) is asked only
+    /// when a path lies in such a directory.
+    public static func withoutUntrackedInWorkDirectories(_ paths: [String], root: URL, tracked: () throws -> Set<String>) rethrows -> [String] {
+        let outside = outsideWorkDirectories(paths, root: root)
+        guard outside.count < paths.count else { return paths }
+        let kept = Set(outside).union(try tracked())
+        return paths.filter { kept.contains($0) }
+    }
+
+    /// `paths` (relative to `root`) without those inside a work directory of this tool (a directory above them, below
+    /// `root`, holds its marker file).
+    public static func outsideWorkDirectories(_ paths: [String], root: URL) -> [String] {
+        var known: [String: Bool] = [:]
+        func isWorkDirectory(_ relative: String) -> Bool {
+            if let answer = known[relative] { return answer }
+            let answer = WorkDirectoryInfo.read(root.appendingPathComponent(relative))?.tool == ToolInfo.name
+            known[relative] = answer
+            return answer
+        }
+        return paths.filter { path in
+            var components = path.split(separator: "/").dropLast().map(String.init)
+            while !components.isEmpty {
+                if isWorkDirectory(components.joined(separator: "/")) { return false }
+                components.removeLast()
+            }
+            return true
+        }
+    }
+
+    /// Whether `path` is `directory` or inside it, on whole components (`.build/work` holds `.build/work/src/a`, not
+    /// `.build/work2/a`). Both are relative to the same root, without a trailing `/`.
+    public static func isInside(_ path: String, _ directory: String) -> Bool {
+        path == directory || path.hasPrefix(directory + "/")
+    }
+}
+
 enum WorkCopy {
-    /// - Parameter excluding: paths relative to `root` that are not copied (the untracked files that the run writes,
-    ///   which `--resume` and `--reuse` do not compare either: what is built is what is compared).
-    static func create(from root: URL, to destination: URL, excluding: Set<String> = [], interruptedBy stop: RunStop?) throws -> Int {
+    /// Why the files of the copy could not be listed: git failed in a repository (or could not tell whether the root
+    /// is in one). A walk of the directory would take the files that git ignores, so the copy is not made that way.
+    struct ListingFailed: Error, CustomStringConvertible {
+        var root: String
+        var detail: String
+        var description: String { "the files of \(root) could not be listed with git (\(detail)); the copy is not made from a walk of the directory, which would take the files that git ignores" }
+    }
+
+    /// - Parameters:
+    ///   - excluding: directories that the copy leaves out (the work directory: the copy is made inside it, and its
+    ///     journal and results change while a run runs), absolute. One outside `root` changes nothing.
+    ///   - outputs: paths relative to `root` that are not copied (the untracked files that the run writes, which
+    ///     `--resume` and `--reuse` do not compare either: what is built is what is compared).
+    static func create(from root: URL, to destination: URL, excluding: [URL] = [], leavingOut outputs: Set<String> = [], interruptedBy stop: RunStop?) throws -> Int {
         let fm = FileManager.default
+        // Listed before anything is deleted: a failure leaves the copy of an earlier run as it is
+        let files = try listFiles(root: root, excluding: excluding, interruptedBy: stop)
         if fm.fileExists(atPath: destination.path) {
             try fm.removeItem(at: destination)
         }
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
 
-        let files = try listFiles(root: root, interruptedBy: stop)
         var copied = 0
-        for relative in files where !excluding.contains(relative) {
+        for relative in files where !outputs.contains(relative) {
             let source = root.appendingPathComponent(relative)
             var isDirectory: ObjCBool = false
             // Skip deleted files and submodule directories
@@ -59,20 +118,78 @@ enum WorkCopy {
         return copied
     }
 
-    static func listFiles(root: URL, interruptedBy stop: RunStop?) throws -> [String] {
-        let result = try Subprocess.capture(["git", "-C", root.path, "ls-files", "-z", "-co", "--exclude-standard"], interruptedBy: stop)
-        if result.status == 0 {
-            return result.output.split(separator: "\0").map(String.init).filter { !$0.isEmpty }
+    /// The directories of `excluding` that are inside `root`, relative to it (symbolic links resolved on both sides).
+    static func relativeExclusions(_ excluding: [URL], root: URL) -> [String] {
+        let top = CanonicalPath.of(root)
+        return excluding.compactMap { directory in
+            let path = CanonicalPath.of(directory)
+            if path == top { return "" }
+            return path.hasPrefix(top == "/" ? "/" : top + "/") ? String(path.dropFirst(top == "/" ? 1 : top.count + 1)) : nil
+        }
+    }
+
+    /// The files of the copy, relative to `root`: those that git tracks and the untracked ones that it does not ignore
+    /// (`git ls-files -co --exclude-standard`), each once, without the directories of `excluding`. Outside a
+    /// repository (git says so), every file but those under directories that look like build artifacts.
+    /// - Throws: `ListingFailed` when git fails in a repository, or cannot say whether there is one;
+    ///   `RunError.interrupted` when the run was stopped meanwhile. Neither falls back to a walk of the directory.
+    /// How long the listing of a large tree may take (as `init` waits for its own listing).
+    static let listingSeconds: TimeInterval = 1800
+
+    static func failure(_ command: String, _ status: Int32, _ timedOut: Bool, _ errors: String) -> String {
+        let said = errors.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (timedOut ? "\(command) did not answer within \(Int(listingSeconds)) s" : "\(command) ended with status \(status)") + (said.isEmpty ? "" : ": \(said)")
+    }
+
+    static func listFiles(root: URL, excluding: [URL] = [], interruptedBy stop: RunStop?) throws -> [String] {
+        let excluded = relativeExclusions(excluding, root: root)
+        // The work directory is the root itself: nothing of the root may be copied into it
+        guard !excluded.contains("") else { return [] }
+        func kept(_ path: String) -> Bool { !excluded.contains { GitPathList.isInside(path, $0) } }
+        let listed = try Subprocess.captureSeparatelyOutcome(["git", "-C", root.path, "ls-files", "-z", "-co", "--exclude-standard"], timeout: listingSeconds, interruptedBy: stop)
+        if stop?.isStopped == true { throw RunError.interrupted }
+        if listed.status == 0, !listed.timedOut {
+            let paths = try GitPathList.withoutUntrackedInWorkDirectories(GitPathList.parse(String(decoding: listed.output, as: UTF8.self)), root: root) {
+                let tracked = try Subprocess.captureSeparatelyOutcome(["git", "-C", root.path, "ls-files", "-z", "-c"], timeout: listingSeconds, interruptedBy: stop)
+                if stop?.isStopped == true { throw RunError.interrupted }
+                guard tracked.status == 0, !tracked.timedOut else {
+                    throw ListingFailed(root: root.path, detail: failure("git ls-files -c", tracked.status, tracked.timedOut, tracked.errors))
+                }
+                return Set(GitPathList.parse(String(decoding: tracked.output, as: UTF8.self)))
+            }
+            return paths.filter(kept)
+        }
+        guard !listed.timedOut, try confirmedOutsideRepository(root, interruptedBy: stop) else {
+            throw ListingFailed(root: root.path, detail: failure("git ls-files", listed.status, listed.timedOut, listed.errors))
         }
         // Not under git: everything except directories that look like build artifacts
-        let skip: Set<String> = [".git", ".build", "DerivedData", "build", ".swiftpm", "xcuserdata"]
         var files: [String] = []
+        let top = root.standardizedFileURL.path
         let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey])
         while let url = enumerator?.nextObject() as? URL {
-            if skip.contains(url.lastPathComponent) { enumerator?.skipDescendants(); continue }
-            if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { continue }
-            files.append(String(url.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count + 1)))
+            if WorkDirectoryGuard.buildDirectoryNames.contains(url.lastPathComponent) { enumerator?.skipDescendants(); continue }
+            // Outside git every file is untracked: nothing of a work directory of the tool is taken, as in a repository
+            if WorkDirectoryInfo.read(url)?.tool == ToolInfo.name { enumerator?.skipDescendants(); continue }
+            let relative = String(url.standardizedFileURL.path.dropFirst(top.count + 1))
+            let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            guard kept(relative) else {
+                if isDirectory { enumerator?.skipDescendants() }
+                continue
+            }
+            if isDirectory { continue }
+            files.append(relative)
         }
         return files
+    }
+
+    /// Whether git says that it found no repository at `root` or above it (`fatal: not a git repository (or any of the
+    /// parent directories)`, or `(or any parent up to mount point …)`), read in the C locale. Any other failure is not
+    /// taken for that: a repository that git refuses, a `.git` file whose `gitdir:` is gone (`not a git repository:
+    /// <path>`), a git that cannot run, a time limit.
+    static func confirmedOutsideRepository(_ root: URL, interruptedBy stop: RunStop?) throws -> Bool {
+        let checked = try Subprocess.captureSeparately(["git", "-C", root.path, "rev-parse", "--is-inside-work-tree"], environment: ["LC_ALL": "C", "LANGUAGE": "C"],
+                                                       timeout: listingSeconds, interruptedBy: stop)
+        if stop?.isStopped == true { throw RunError.interrupted }
+        return checked.status == 128 && checked.errors.contains("not a git repository (or any")
     }
 }

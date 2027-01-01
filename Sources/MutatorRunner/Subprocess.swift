@@ -715,18 +715,26 @@ enum Subprocess {
     /// `capture` with standard output as bytes and standard error apart, for output that must not have git's warnings
     /// mixed into it (NUL-separated paths).
     /// `directory`: where the two files are kept while the command runs (removed after).
-    static func captureSeparately(_ arguments: [String], cwd: String? = nil, timeout: TimeInterval? = 120,
+    static func captureSeparately(_ arguments: [String], cwd: String? = nil, environment: [String: String] = [:], timeout: TimeInterval? = 120,
                                   directory: URL = FileManager.default.temporaryDirectory,
                                   interruptedBy runStop: RunStop?) throws -> (status: Int32, output: Data, errors: String) {
+        let captured = try captureSeparatelyOutcome(arguments, cwd: cwd, environment: environment, timeout: timeout, directory: directory, interruptedBy: runStop)
+        return (captured.status, captured.output, captured.errors)
+    }
+
+    /// `captureSeparately`, which also tells whether the command was stopped at its time limit.
+    static func captureSeparatelyOutcome(_ arguments: [String], cwd: String? = nil, environment: [String: String] = [:], timeout: TimeInterval? = 120,
+                                         directory: URL = FileManager.default.temporaryDirectory,
+                                         interruptedBy runStop: RunStop?) throws -> (status: Int32, timedOut: Bool, output: Data, errors: String) {
         let base = directory.appendingPathComponent("\(ToolInfo.name)-\(UUID().uuidString)").path
         let log = base + ".out", errors = base + ".err"
         defer {
             try? FileManager.default.removeItem(atPath: log)
             try? FileManager.default.removeItem(atPath: errors)
         }
-        let outcome = try run(arguments, cwd: cwd, logPath: log, errorPath: errors, timeout: timeout, interruptedBy: runStop)
+        let outcome = try run(arguments, cwd: cwd, environment: environment, logPath: log, errorPath: errors, timeout: timeout, interruptedBy: runStop)
         let said = FileManager.default.contents(atPath: errors).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        return (outcome.status, FileManager.default.contents(atPath: log) ?? Data(), said)
+        return (outcome.status, outcome.timedOut, FileManager.default.contents(atPath: log) ?? Data(), said)
     }
 
     /// `capture` with the whole outcome, which also tells whether the command was stopped at its time limit.

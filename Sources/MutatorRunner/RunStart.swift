@@ -30,8 +30,14 @@ extension RunSession {
     ///   the tool changed since, or when the journal is of a form that this version does not continue.
     func startJournal(selected: [Mutant]) throws -> JournalStart {
         // One reading of the repository for the fingerprint and for what it says changed
-        let (fingerprint, fingerprintComponents) = RunFingerprint.snapshot(copyRoot: layout.copyRoot, parts: fingerprintParts(selected), ignoring: config.reportPaths.union(config.historyPaths),
-                                                                                  ignoringUntracked: config.progressAndImpactMapPaths, interruptedBy: stop)
+        let snapshot: (fingerprint: String, components: [String: String])
+        do {
+            snapshot = try RunFingerprint.snapshot(copyRoot: layout.copyRoot, parts: fingerprintParts(selected), ignoring: config.reportPaths.union(config.historyPaths),
+                                                   ignoringUntracked: config.progressAndImpactMapPaths, excluding: copyExclusions, interruptedBy: stop)
+        } catch let failed as WorkCopy.ListingFailed {
+            throw RunError.stage("prepare", failed.description, log: nil)
+        }
+        let (fingerprint, fingerprintComponents) = (snapshot.fingerprint, snapshot.components)
         if config.resume {
             // Read only: nothing in the file changes before it is known to be the journal that this run continues
             let found = journal.load()
@@ -98,7 +104,12 @@ extension RunSession {
         let fm = FileManager.default
         // The untracked files that the run writes are not copied: --resume and --reuse do not compare them
         let outputs = RunSession.untrackedFiles(among: config.outputFiles, root: layout.copyRoot, interruptedBy: stop)
-        let copied = try WorkCopy.create(from: layout.copyRoot, to: layout.sourceDirectory, excluding: outputs, interruptedBy: stop)
+        let copied: Int
+        do {
+            copied = try WorkCopy.create(from: layout.copyRoot, to: layout.sourceDirectory, excluding: copyExclusions, leavingOut: outputs, interruptedBy: stop)
+        } catch let failed as WorkCopy.ListingFailed {
+            throw RunError.stage("prepare", failed.description, log: nil)
+        }
         // Clone the SPM package cache into DerivedData's default location (SourcePackages).
         // Some projects have build scripts that reference `$BUILD_DIR/../../SourcePackages`, so this is
         // more reliable than pointing elsewhere with -clonedSourcePackagesDirPath.

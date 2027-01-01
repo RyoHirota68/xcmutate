@@ -575,6 +575,13 @@ import Testing
                 #expect(refused.status == 3, "\(extra): \(refused.stdout)")
                 #expect(try refused.plan()["run"] == nil)
             }
+            // A work directory that holds a file git tracks, as run refuses it (#651)
+            try write("tracked\n", ".build/tracked-work/README", in: directory)
+            _ = try Subprocess.capture(["git", "-C", directory.path, "add", "-f", ".build/tracked-work/README"], interruptedBy: nil)
+            let tracked = try xcmutate(["plan", "--json", "--work-dir", ".build/tracked-work"] + swiftpm, in: directory)
+            #expect(tracked.status == 3, "\(tracked.stdout)")
+            #expect(try (tracked.plan()["questions"] as? [[String: Any]])?.contains { ($0["question"] as? String)?.contains("git tracks files inside the directory") == true } == true)
+            _ = try Subprocess.capture(["git", "-C", directory.path, "rm", "-q", "--cached", ".build/tracked-work/README"], interruptedBy: nil)
 
             // A changed file that cannot be mutated is a question, not "nothing to run"
             try write("func broken( {\n", "Sources/Lib/Broken.swift", in: directory)

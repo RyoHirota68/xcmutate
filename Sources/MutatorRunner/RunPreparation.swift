@@ -519,7 +519,7 @@ extension RunSession {
         var warnings: [RunWarning] = []
         var testSelection: RunReport.TestSelection?
         if policy.testSelection == .auto {
-            let testPaths = (try? WorkCopy.listFiles(root: config.root, interruptedBy: stop))?.filter { $0.hasSuffix(".swift") && TestSelector.isTestPath($0) } ?? []
+            let testPaths = (try? WorkCopy.listFiles(root: config.root, excluding: copyExclusions, interruptedBy: stop))?.filter { $0.hasSuffix(".swift") && TestSelector.isTestPath($0) } ?? []
             let testFiles = testPaths.compactMap { path in
                 (try? String(contentsOf: config.root.appendingPathComponent(path), encoding: .utf8)).map { (path: path, source: $0) }
             }

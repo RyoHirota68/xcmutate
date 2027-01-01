@@ -26,8 +26,11 @@ public enum WorkDirectoryGuard {
     /// Returns why `directory` cannot be the work directory for `root`, or nil if it can.
     /// - Parameter ignoredByGit: whether git ignores a path inside the copied tree (the copy holds every file that
     ///   git does not ignore, so a work directory there must be ignored, or the copy would contain itself).
+    /// - Parameter trackedInside: for a directory inside the copied tree, what git tracks inside it, or nil for
+    ///   nothing. The copy leaves the work directory out, so such files would be missing from the copy, and the run
+    ///   deletes parts of the directory.
     public static func refusal(directory: URL, root: URL, copyRoot: URL?, home: URL = FileManager.default.homeDirectoryForCurrentUser,
-                               ignoredByGit: (String) -> Bool = { _ in false }) -> Refusal? {
+                               ignoredByGit: (String) -> Bool = { _ in false }, trackedInside: (String) -> Tracked? = { _ in nil }) -> Refusal? {
         let fm = FileManager.default
         let path = resolved(directory)
         let option = "--work-dir \(directory.path)"
@@ -46,6 +49,16 @@ public enum WorkDirectoryGuard {
         if path.hasPrefix(copyPath + "/"), !isUnderBuildDirectory(String(path.dropFirst(copyPath.count + 1))), !ignoredByGit(path) {
             return Refusal(description: "\(option): the directory is inside the tree that is copied (\(copyPath)) and git does not ignore it, so the copy would contain the work directory. Use a directory that git ignores (for example under .build/) or one outside the repository")
         }
+        if path.hasPrefix(copyPath + "/"), let tracked = trackedInside(path) {
+            let place = "the directory"
+            let consequence = "The copy leaves the work directory out and the tool deletes src, logs, results and traces inside it, so tracked files there would be missing from the copy or deleted"
+            switch tracked {
+            case .file(let file):
+                return Refusal(description: "\(option): git tracks files inside \(place) (\(file)). \(consequence). Use a directory of its own, outside what git tracks. Nothing was deleted")
+            case .unknown(let why):
+                return Refusal(description: "\(option): the directory is inside the tree that is copied, and what git tracks inside \(place == "the directory" ? "it" : place) could not be checked (\(why)). \(consequence). Use a directory outside the repository, or try again when git works there. Nothing was deleted")
+            }
+        }
         var isDirectory: ObjCBool = false
         guard fm.fileExists(atPath: path, isDirectory: &isDirectory) else { return nil }
         guard isDirectory.boolValue else { return Refusal(description: "\(option): this is a file, not a directory") }
@@ -59,9 +72,41 @@ public enum WorkDirectoryGuard {
     }
 
     /// Directory names that the copy never holds when the root is not under git (`WorkCopy.listFiles`).
+    static let buildDirectoryNames: Set<String> = [".git", ".build", "DerivedData", "build", ".swiftpm", "xcuserdata"]
+
     static func isUnderBuildDirectory(_ relative: String) -> Bool {
-        let skip: Set<String> = [".git", ".build", "DerivedData", "build", ".swiftpm", "xcuserdata"]
-        return relative.split(separator: "/").contains { skip.contains(String($0)) }
+        relative.split(separator: "/").contains { buildDirectoryNames.contains(String($0)) }
+    }
+
+    /// What git tracks inside a work directory.
+    public enum Tracked: Equatable, Sendable {
+        /// The first file that git names there.
+        case file(String)
+        /// Why git could not list them.
+        case unknown(String)
+    }
+
+    /// What git tracks inside `path` (absolute, inside the repository of `root`), or nil when it tracks nothing there
+    /// or `root` is not in a repository.
+    public static func gitTracks(inside path: String, in root: URL, interruptedBy stop: RunStop?) -> Tracked? {
+        let top = CanonicalPath.of(root)
+        let relative = path.hasPrefix(top + "/") ? String(path.dropFirst(top.count + 1)) : path
+        do {
+            let listed = try Subprocess.captureSeparately(trackedArguments(top: top, relative: relative), timeout: 60, interruptedBy: stop)
+            if listed.status == 0 {
+                return GitPathList.parse(String(decoding: listed.output, as: UTF8.self)).first.map(Tracked.file)
+            }
+            if try WorkCopy.confirmedOutsideRepository(root, interruptedBy: stop) { return nil }
+            let said = listed.errors.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .unknown("git ls-files ended with status \(listed.status)" + (said.isEmpty ? "" : ": \(said)"))
+        } catch {
+            return .unknown("\(error)")
+        }
+    }
+
+    /// `--no-literal-pathspecs`: `:(literal)` is read as magic also when GIT_LITERAL_PATHSPECS is set.
+    static func trackedArguments(top: String, relative: String) -> [String] {
+        ["git", "--no-literal-pathspecs", "-C", top, "ls-files", "-z", "--", ":(literal)" + relative]
     }
 
     public static func gitIgnores(_ path: String, in root: URL, interruptedBy stop: RunStop?) -> Bool {

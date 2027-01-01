@@ -602,6 +602,126 @@ import Testing
         }
     }
 
+    /// A work directory inside the tree that git does not ignore (`.build/work`, with no `.gitignore` rule for it):
+    /// the copy leaves it out, run after run, and keeps a sibling whose name starts the same (#651).
+    @Test func theWorkCopyLeavesOutAWorkDirectoryThatGitDoesNotIgnore() throws {
+        try withRepository { root, config in
+            let fm = FileManager.default
+            try "".write(to: root.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+            func write(_ text: String, _ path: String) throws {
+                let url = root.appendingPathComponent(path)
+                try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try text.write(to: url, atomically: true, encoding: .utf8)
+            }
+            try write("{}\n", ".build/work/journal/observations.jsonl")
+            try write("cache\n", ".build/work/cache/entry")
+            try write("kept\n", ".build/work2/keep.txt")
+            try write("kept\n", ".build/workspace.txt")
+            WorkDirectoryInfo.write(to: config.workDirectory, root: root, interruptedBy: nil)
+            #expect(WorkDirectoryGuard.refusal(directory: config.workDirectory, root: root, copyRoot: nil,
+                                               trackedInside: { WorkDirectoryGuard.gitTracks(inside: $0, in: root, interruptedBy: nil) }) == nil)
+            let session = RunSession(config: config, progress: try PreparationStageTests.Recording().recorder)
+            try fm.createDirectory(at: session.logsDirectory, withIntermediateDirectories: true)
+            for _ in 0..<2 {
+                let copy = try session.prepareWorkCopy()
+                let copied = fm.enumerator(atPath: session.sourceDirectory.path)?.allObjects.compactMap { $0 as? String }
+                    .filter { !$0.hasPrefix(".build/work/") && $0 != ".build/work" } ?? []
+                #expect(Set(copied).isSuperset(of: [".build/work2/keep.txt", ".build/workspace.txt", "Calc.swift", ".gitignore"]))
+                #expect(!fm.fileExists(atPath: session.sourceDirectory.appendingPathComponent(".build/work").path))
+                #expect(copy.files == 4)
+            }
+            // The state that --resume compares leaves the work directory out too: a new line in the journal changes
+            // nothing, a change of the sibling does
+            let before = RunFingerprint.repositoryState(root, excluding: [config.workDirectory], interruptedBy: nil)
+            try write("{}\n{}\n", ".build/work/journal/observations.jsonl")
+            #expect(RunFingerprint.repositoryState(root, excluding: [config.workDirectory], interruptedBy: nil) == before)
+            // (also without the work directory named: it holds the marker file)
+            #expect(RunFingerprint.repositoryState(root, interruptedBy: nil) == before)
+            try write("changed\n", ".build/work2/keep.txt")
+            #expect(RunFingerprint.repositoryState(root, excluding: [config.workDirectory], interruptedBy: nil) != before)
+            // And so does the scan of --reuse
+            let scanned = ReuseState.scan(root: root, excluding: [config.workDirectory], interruptedBy: nil)
+            try write("{}\n{}\n{}\n", ".build/work/journal/observations.jsonl")
+            #expect(ReuseState.scan(root: root, excluding: [config.workDirectory], interruptedBy: nil) == scanned)
+        }
+    }
+
+    /// A work directory in which git tracks a file is refused before anything is deleted: the copy would leave that
+    /// file out (#651). A tracked file in a sibling whose name starts the same is no reason.
+    @Test func aWorkDirectoryThatHoldsTrackedFilesIsRefused() throws {
+        try withRepository { root, config in
+            let fm = FileManager.default
+            try "".write(to: root.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+            try fm.createDirectory(at: root.appendingPathComponent(".build/work2"), withIntermediateDirectories: true)
+            try "x\n".write(to: root.appendingPathComponent(".build/work2/tracked.txt"), atomically: true, encoding: .utf8)
+            _ = try Subprocess.capture(["git", "-C", root.path, "add", "-f", ".build/work2/tracked.txt"], interruptedBy: nil)
+            func refusal() -> WorkDirectoryGuard.Refusal? {
+                WorkDirectoryGuard.refusal(directory: config.workDirectory, root: root, copyRoot: nil,
+                                           trackedInside: { WorkDirectoryGuard.gitTracks(inside: $0, in: root, interruptedBy: nil) })
+            }
+            #expect(refusal() == nil)
+            let tracked = root.appendingPathComponent(".build/work/src/tracked.txt")
+            try fm.createDirectory(at: tracked.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "x\n".write(to: tracked, atomically: true, encoding: .utf8)
+            _ = try Subprocess.capture(["git", "-C", root.path, "add", "-f", ".build/work/src/tracked.txt"], interruptedBy: nil)
+            // Even in a directory that the tool made
+            WorkDirectoryInfo.write(to: config.workDirectory, root: root, interruptedBy: nil)
+            #expect(refusal()?.description.contains("git tracks files inside the directory (.build/work/src/tracked.txt)") == true)
+            // Also when the environment makes git read pathspecs literally (set for git alone: tests run in parallel)
+            let literal = try Subprocess.capture(WorkDirectoryGuard.trackedArguments(top: CanonicalPath.of(root), relative: ".build/work"),
+                                                 environment: ["GIT_LITERAL_PATHSPECS": "1"], interruptedBy: nil)
+            #expect(literal.status == 0 && literal.output.contains(".build/work/src/tracked.txt"), "\(literal.output)")
+            do {
+                _ = try RunSession.lockWorkDirectory(config, stop: RunStop())
+                Issue.record("the work directory was not refused")
+            } catch let RunError.stage(stage, message, _) {
+                #expect(stage == "work-dir")
+                #expect(message.contains("git tracks files inside"))
+            }
+            #expect(fm.fileExists(atPath: tracked.path))
+        }
+    }
+
+    /// When git cannot list the files, the run stops at the stage `prepare` (exit code 2), and the copy is not made
+    /// from a walk of the directory (#651).
+    @Test func aWorkCopyThatGitCannotListStopsTheRun() throws {
+        try withRepository { root, config in
+            try "garbage".write(to: root.appendingPathComponent(".git/index"), atomically: true, encoding: .utf8)
+            let session = RunSession(config: config, progress: try PreparationStageTests.Recording().recorder)
+            try FileManager.default.createDirectory(at: session.logsDirectory, withIntermediateDirectories: true)
+            do {
+                _ = try session.prepareWorkCopy()
+                Issue.record("the copy was made")
+            } catch let RunError.stage(stage, message, _) {
+                #expect(stage == "prepare")
+                #expect(message.contains("could not be listed with git"))
+            }
+        }
+    }
+
+    /// A resume when git cannot list the files stops on that, not on sources that look changed (#651).
+    @Test func aResumeThatCannotListTheFilesSaysSo() throws {
+        try withRepository { root, config in
+            let (first, selected) = try session(config)
+            _ = try first.startJournal(selected: selected)
+            first.journal.close()
+            try "garbage".write(to: root.appendingPathComponent(".git/index"), atomically: true, encoding: .utf8)
+            var resuming = config
+            resuming.resume = true
+            let (second, _) = try session(resuming)
+            do {
+                _ = try second.startJournal(selected: selected)
+                Issue.record("the resume was not stopped")
+            } catch let RunError.stage(stage, message, _) {
+                #expect(stage == "prepare")
+                #expect(message.contains("could not be listed with git"), "\(message)")
+                // git's own words, which say what to repair
+                #expect(message.contains("index"), "\(message)")
+            }
+            second.journal.close()
+        }
+    }
+
     @Test func aPrepareCommandThatFailsStopsTheRunWithItsLog() throws {
         try withRepository { _, config in
             var prepared = config

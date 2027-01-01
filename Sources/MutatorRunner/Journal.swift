@@ -505,15 +505,17 @@ enum RunFingerprint {
     /// - Parameter ignoring: absolute paths left out of the repository state (the reports this tool writes: an
     ///   interrupted run writes its report, and that must not make `--resume` refuse to continue).
     /// - Parameter toolVersion: the version of the tool (a parameter so that a test can show that it is part of the fingerprint).
-    static func compute(copyRoot: URL, parts: [String], ignoring: Set<String> = [], toolVersion: String = ToolInfo.version, interruptedBy stop: RunStop?) -> String {
-        compute(parts: parts, repositoryState: repositoryState(copyRoot, ignoring: ignoring, interruptedBy: stop), toolVersion: toolVersion)
+    /// - Throws: `WorkCopy.ListingFailed` when the files of the tree cannot be listed (`repositoryState` is nil).
+    static func compute(copyRoot: URL, parts: [String], ignoring: Set<String> = [], excluding: [URL] = [], toolVersion: String = ToolInfo.version,
+                        interruptedBy stop: RunStop?) throws -> String {
+        compute(parts: parts, repositoryState: try readState(copyRoot, ignoring: ignoring, excluding: excluding, interruptedBy: stop), toolVersion: toolVersion)
     }
 
     /// The fingerprint and its components from one reading of the repository (`repositoryState`): the two describe
     /// the same state, also when a file changes while the run starts.
-    static func snapshot(copyRoot: URL, parts: [String], ignoring: Set<String> = [], ignoringUntracked: Set<String> = [], toolVersion: String = ToolInfo.version,
-                         interruptedBy stop: RunStop?) -> (fingerprint: String, components: [String: String]) {
-        snapshot(parts: parts, repositoryState: repositoryState(copyRoot, ignoring: ignoring, ignoringUntracked: ignoringUntracked, interruptedBy: stop), toolVersion: toolVersion)
+    static func snapshot(copyRoot: URL, parts: [String], ignoring: Set<String> = [], ignoringUntracked: Set<String> = [], excluding: [URL] = [], toolVersion: String = ToolInfo.version,
+                         interruptedBy stop: RunStop?) throws -> (fingerprint: String, components: [String: String]) {
+        snapshot(parts: parts, repositoryState: try readState(copyRoot, ignoring: ignoring, ignoringUntracked: ignoringUntracked, excluding: excluding, interruptedBy: stop), toolVersion: toolVersion)
     }
 
     /// `snapshot(copyRoot:parts:ignoring:toolVersion:interruptedBy:)` with the state already read.
@@ -570,17 +572,32 @@ enum RunFingerprint {
         return names.map { words[$0] ?? "the option recorded as \"\($0)\"" }.joined(separator: "; ")
     }
 
+    /// `repositoryState`, or the failure to list the files.
+    static func readState(_ root: URL, ignoring: Set<String>, ignoringUntracked: Set<String> = [], excluding: [URL], interruptedBy stop: RunStop?) throws -> String {
+        try stateOrFailure(root, ignoring: ignoring, ignoringUntracked: ignoringUntracked, excluding: excluding, interruptedBy: stop).get()
+    }
+
     /// HEAD, the diff against it and the contents of untracked files. Without a HEAD (outside git, or before the first
-    /// commit): the contents of every file.
+    /// commit): the contents of every file. Nil when git fails and the files cannot be listed either (`WorkCopy.listFiles`).
     /// - Parameters:
     ///   - ignoring: absolute paths of files this tool writes that are left out (the reports and the history), matched
     ///     as `RunSession.pathsInside` resolves them (also through a symbolic link to a directory). With a HEAD only
     ///     untracked files are read, so a tracked one is never left out: its diff is part of the state.
     ///   - ignoringUntracked: the same for `--progress-file` and `--write-impact-map`, which without a HEAD are left
     ///     out only when they are known to be untracked (`RunSession.untrackedFiles`).
-    static func repositoryState(_ root: URL, ignoring: Set<String> = [], ignoringUntracked: Set<String> = [], interruptedBy stop: RunStop?) -> String {
+    ///   - excluding: directories whose untracked files are left out, as the work copy leaves them out (the work
+    ///     directory, whose journal changes while the run runs).
+    static func repositoryState(_ root: URL, ignoring: Set<String> = [], ignoringUntracked: Set<String> = [], excluding: [URL] = [], interruptedBy stop: RunStop?) -> String? {
+        try? stateOrFailure(root, ignoring: ignoring, ignoringUntracked: ignoringUntracked, excluding: excluding, interruptedBy: stop).get()
+    }
+
+    /// `repositoryState`, or the error of `WorkCopy.listFiles` (with git's own words) when the files cannot be listed.
+    static func stateOrFailure(_ root: URL, ignoring: Set<String>, ignoringUntracked: Set<String> = [], excluding: [URL], interruptedBy stop: RunStop?) -> Result<String, Error> {
         var excluded = Set(RunSession.pathsInside(top: root, Array(ignoring)))
-        func ignored(_ path: Substring) -> Bool { excluded.contains(String(path)) }
+        let directories = WorkCopy.relativeExclusions(excluding, root: root)
+        func ignored(_ path: Substring) -> Bool {
+            excluded.contains(String(path)) || directories.contains { GitPathList.isInside(String(path), $0) }
+        }
         func git(_ arguments: [String]) -> String? {
             guard let result = try? Subprocess.capture(["git", "-C", root.path] + arguments, timeout: 300, interruptedBy: stop), result.status == 0 else { return nil }
             return result.output
@@ -591,17 +608,23 @@ enum RunFingerprint {
             excluded.formUnion(RunSession.pathsInside(top: root, Array(ignoringUntracked)))
             hasher.update(data: Data(head.utf8))
             hasher.update(data: Data(diff.utf8))
-            for path in untracked.split(separator: "\0").sorted() where !ignored(path) {
+            for path in GitPathList.outsideWorkDirectories(GitPathList.parse(untracked), root: root).sorted() where !ignored(Substring(path)) {
                 hasher.update(data: Data(path.utf8))
                 if let data = try? Data(contentsOf: root.appendingPathComponent(String(path))) { hasher.update(data: data) }
             }
-        } else if let files = try? WorkCopy.listFiles(root: root, interruptedBy: stop) {
+        } else {
+            let files: [String]
+            do {
+                files = try WorkCopy.listFiles(root: root, excluding: excluding, interruptedBy: stop)
+            } catch {
+                return .failure(error)
+            }
             excluded.formUnion(RunSession.untrackedFiles(among: ignoringUntracked, root: root, interruptedBy: stop))
             for path in files.sorted() where !ignored(Substring(path)) {
                 hasher.update(data: Data(path.utf8))
                 if let data = try? Data(contentsOf: root.appendingPathComponent(path)) { hasher.update(data: data) }
             }
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return .success(hasher.finalize().map { String(format: "%02x", $0) }.joined())
     }
 }
