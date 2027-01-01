@@ -130,17 +130,13 @@ public struct ReuseState: Sendable, Equatable {
     /// - Parameters:
     ///   - ignoring: absolute paths of files this tool writes that are left out (the reports and the history), matched
     ///     as `RunSession.pathsInside` resolves them.
-    ///   - ignoringUntracked: absolute paths of files this tool writes that are left out only while git does not track
-    ///     them (`--progress-file`, `--write-impact-map`): one at the path of a tracked file (a source or a test) does
-    ///     not hide a change of that file. Outside git, they are left out.
+    ///   - ignoringUntracked: absolute paths of files this tool writes that are left out only when they are known to be
+    ///     untracked (`--progress-file`, `--write-impact-map`; `RunSession.untrackedFiles`): one at the path of a
+    ///     tracked file (a source or a test) does not hide a change of that file.
     public static func scan(root: URL, ignoring: Set<String> = [], ignoringUntracked: Set<String> = [], interruptedBy stop: RunStop?) -> ReuseState {
         let files = ((try? WorkCopy.listFiles(root: root, interruptedBy: stop)) ?? []).sorted()
-        var untracked = Set(RunSession.pathsInside(top: root, Array(ignoringUntracked)))
-        if !untracked.isEmpty, let tracked = try? Subprocess.capture(["git", "-C", root.path, "ls-files", "-z", "--cached"], interruptedBy: stop),
-           tracked.status == 0 {
-            untracked.subtract(tracked.output.split(separator: "\0").map(String.init))
-        }
-        let excluded = untracked.union(RunSession.pathsInside(top: root, Array(ignoring)))
+        let excluded = RunSession.untrackedFiles(among: ignoringUntracked, root: root, interruptedBy: stop)
+            .union(RunSession.pathsInside(top: root, Array(ignoring)))
         return scan(paths: files.filter { !excluded.contains($0) }) {
             try? Data(contentsOf: root.appendingPathComponent($0))
         }

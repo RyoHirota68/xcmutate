@@ -164,9 +164,10 @@ public struct RunConfiguration: Sendable {
     /// that is both an input and an output).
     public var outputFiles: Set<String> { reportPaths.union(historyPaths).union(progressAndImpactMapPaths) }
 
-    /// `--progress-file` and `--write-impact-map`, as given and resolved: the outputs of `outputFiles` that `--reuse`
-    /// leaves out only while git does not track them (`ReuseState.scan`). The reports and the history are left out
-    /// also when tracked, as before these two were added (#647).
+    /// `--progress-file` and `--write-impact-map`, as given and resolved: the outputs of `outputFiles` that `--resume`
+    /// and `--reuse` leave out only when they are known to be untracked (`RunSession.untrackedFiles`), so that one at the
+    /// path of a tracked source or test never hides its change. The reports and the history are left out also when
+    /// tracked by `--reuse`, as before these two were added (#647).
     public var progressAndImpactMapPaths: Set<String> {
         Set([progressFile, writeImpactMap].compactMap { $0 }.flatMap { [$0.standardizedFileURL.path, CanonicalPath.of($0)] })
     }
@@ -886,6 +887,25 @@ public final class RunSession {
             }
         }
         return inside.sorted()
+    }
+
+    /// The untracked files among `paths` (absolute) in the tree at `root`, relative to it as `pathsInside` makes them:
+    /// those that git lists as untracked (neither tracked nor ignored), or all of them when `root` is in no git
+    /// repository, where nothing is tracked. When git could not be asked (it failed, timed out or was stopped), none:
+    /// a file left out for being untracked must be known to be untracked (#647).
+    static func untrackedFiles(among paths: Set<String>, root: URL, interruptedBy stop: RunStop?) -> Set<String> {
+        let inside = Set(pathsInside(top: root, Array(paths)))
+        guard !inside.isEmpty else { return [] }
+        // Standard output alone: a warning of git on standard error is not a path
+        let listing = ["/bin/sh", "-c", "exec \"$@\" 2>/dev/null", "sh", "git", "-C", root.path, "ls-files", "-z", "--others", "--exclude-standard"]
+        if let listed = try? Subprocess.capture(listing, timeout: 300, interruptedBy: stop), listed.status == 0 {
+            return inside.intersection(listed.output.split(separator: "\0").map(String.init))
+        }
+        if let probe = try? Subprocess.capture(["git", "-C", root.path, "rev-parse", "--is-inside-work-tree"], timeout: 60, interruptedBy: stop),
+           probe.status != 0, probe.output.contains("not a git repository") {
+            return inside
+        }
+        return []
     }
 
     /// The paths of the lines of `git status --porcelain` (`commit(of:ignoring:configFiles:)`). A line that is not an

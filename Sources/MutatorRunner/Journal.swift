@@ -511,9 +511,9 @@ enum RunFingerprint {
 
     /// The fingerprint and its components from one reading of the repository (`repositoryState`): the two describe
     /// the same state, also when a file changes while the run starts.
-    static func snapshot(copyRoot: URL, parts: [String], ignoring: Set<String> = [], toolVersion: String = ToolInfo.version, interruptedBy stop: RunStop?)
-        -> (fingerprint: String, components: [String: String]) {
-        snapshot(parts: parts, repositoryState: repositoryState(copyRoot, ignoring: ignoring, interruptedBy: stop), toolVersion: toolVersion)
+    static func snapshot(copyRoot: URL, parts: [String], ignoring: Set<String> = [], ignoringUntracked: Set<String> = [], toolVersion: String = ToolInfo.version,
+                         interruptedBy stop: RunStop?) -> (fingerprint: String, components: [String: String]) {
+        snapshot(parts: parts, repositoryState: repositoryState(copyRoot, ignoring: ignoring, ignoringUntracked: ignoringUntracked, interruptedBy: stop), toolVersion: toolVersion)
     }
 
     /// `snapshot(copyRoot:parts:ignoring:toolVersion:interruptedBy:)` with the state already read.
@@ -570,12 +570,16 @@ enum RunFingerprint {
         return names.map { words[$0] ?? "the option recorded as \"\($0)\"" }.joined(separator: "; ")
     }
 
-    /// HEAD, the diff against it and the contents of untracked files. Outside git: the contents of every file.
-    /// - Parameter ignoring: absolute paths of untracked files (outside git: of files) left out, matched as
-    ///   `RunSession.pathsInside` resolves them (also through a symbolic link to a directory). A tracked file is never
-    ///   left out: its diff is part of the state.
-    static func repositoryState(_ root: URL, ignoring: Set<String> = [], interruptedBy stop: RunStop?) -> String {
-        let excluded = Set(RunSession.pathsInside(top: root, Array(ignoring)))
+    /// HEAD, the diff against it and the contents of untracked files. Without a HEAD (outside git, or before the first
+    /// commit): the contents of every file.
+    /// - Parameters:
+    ///   - ignoring: absolute paths of files this tool writes that are left out (the reports and the history), matched
+    ///     as `RunSession.pathsInside` resolves them (also through a symbolic link to a directory). With a HEAD only
+    ///     untracked files are read, so a tracked one is never left out: its diff is part of the state.
+    ///   - ignoringUntracked: the same for `--progress-file` and `--write-impact-map`, which without a HEAD are left
+    ///     out only when they are known to be untracked (`RunSession.untrackedFiles`).
+    static func repositoryState(_ root: URL, ignoring: Set<String> = [], ignoringUntracked: Set<String> = [], interruptedBy stop: RunStop?) -> String {
+        var excluded = Set(RunSession.pathsInside(top: root, Array(ignoring)))
         func ignored(_ path: Substring) -> Bool { excluded.contains(String(path)) }
         func git(_ arguments: [String]) -> String? {
             guard let result = try? Subprocess.capture(["git", "-C", root.path] + arguments, timeout: 300, interruptedBy: stop), result.status == 0 else { return nil }
@@ -584,6 +588,7 @@ enum RunFingerprint {
         var hasher = SHA256()
         if let head = git(["rev-parse", "HEAD"]), let diff = git(["diff", "HEAD", "--no-ext-diff", "--binary"]),
            let untracked = git(["ls-files", "-z", "--others", "--exclude-standard"]) {
+            excluded.formUnion(RunSession.pathsInside(top: root, Array(ignoringUntracked)))
             hasher.update(data: Data(head.utf8))
             hasher.update(data: Data(diff.utf8))
             for path in untracked.split(separator: "\0").sorted() where !ignored(path) {
@@ -591,6 +596,7 @@ enum RunFingerprint {
                 if let data = try? Data(contentsOf: root.appendingPathComponent(String(path))) { hasher.update(data: data) }
             }
         } else if let files = try? WorkCopy.listFiles(root: root, interruptedBy: stop) {
+            excluded.formUnion(RunSession.untrackedFiles(among: ignoringUntracked, root: root, interruptedBy: stop))
             for path in files.sorted() where !ignored(Substring(path)) {
                 hasher.update(data: Data(path.utf8))
                 if let data = try? Data(contentsOf: root.appendingPathComponent(path)) { hasher.update(data: data) }

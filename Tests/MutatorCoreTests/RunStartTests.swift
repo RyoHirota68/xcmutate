@@ -340,6 +340,43 @@ import Testing
         }
     }
 
+    /// A file is left out for being untracked only when that is known: listed by git as untracked, or in a tree that
+    /// is in no git repository. When git cannot list the files, nothing is.
+    @Test func onlyFilesKnownToBeUntrackedAreLeftOut() throws {
+        try withCommittedRepository { root, _ in
+            try Data().write(to: root.appendingPathComponent("progress.jsonl"))
+            let paths: Set<String> = [root.appendingPathComponent("progress.jsonl").path, root.appendingPathComponent("CalcTests.swift").path]
+            #expect(RunSession.untrackedFiles(among: paths, root: root, interruptedBy: nil) == ["progress.jsonl"])
+            // A damaged index: git fails to list, so neither file is known to be untracked
+            try Data("not an index".utf8).write(to: root.appendingPathComponent(".git/index"))
+            #expect(RunSession.untrackedFiles(among: paths, root: root, interruptedBy: nil).isEmpty)
+            // No git repository: nothing is tracked
+            try FileManager.default.removeItem(at: root.appendingPathComponent(".git"))
+            #expect(RunSession.untrackedFiles(among: paths, root: root, interruptedBy: nil) == ["progress.jsonl", "CalcTests.swift"])
+        }
+    }
+
+    /// Before the first commit the state is read from every file: a staged test named as the progress file still
+    /// counts, an untracked progress file does not.
+    @Test func withoutACommitAStagedFileNamedAsAnOutputCounts() throws {
+        try withRepository { root, _ in
+            try "import XCTest\n".write(to: root.appendingPathComponent("CalcTests.swift"), atomically: true, encoding: .utf8)
+            try Self.git(["add", "CalcTests.swift"], in: root)
+            try Data().write(to: root.appendingPathComponent("progress.jsonl"))
+            func state(_ paths: Set<String>) -> String { RunFingerprint.repositoryState(root, ignoringUntracked: paths, interruptedBy: nil) }
+            let staged: Set<String> = [root.appendingPathComponent("CalcTests.swift").path]
+            let untracked: Set<String> = [root.appendingPathComponent("progress.jsonl").path]
+            let before = (staged: state(staged), untracked: state(untracked))
+            try Self.append("// appended\n", to: root.appendingPathComponent("CalcTests.swift"))
+            try Self.append("{}\n", to: root.appendingPathComponent("progress.jsonl"))
+            #expect(state(staged) != before.staged)
+            try Self.git(["add", "CalcTests.swift"], in: root)
+            let afterTest = state(untracked)
+            try Self.append("{}\n", to: root.appendingPathComponent("progress.jsonl"))
+            #expect(state(untracked) == afterTest)
+        }
+    }
+
     // MARK: - A damaged journal (#649)
 
     /// The result of one mutant, as a line of the journal.
