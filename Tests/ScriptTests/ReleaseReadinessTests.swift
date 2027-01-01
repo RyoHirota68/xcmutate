@@ -2748,7 +2748,7 @@ import Testing
         // git show, ls-tree, rev-parse, diff (also with the fixed options of CHANGE_DIFF), log, blame and merge-base, and
         // checks-for-change.py --release-names
         let source = try String(contentsOfFile: Self.script, encoding: .utf8)
-        let allowed = ["[self.gh, \"repo\", \"view\"", "[self.gh, \"api\", \"-H\", \"Accept: application/vnd.github+json\", path]",
+        let allowed = ["[self.gh, \"repo\", \"view\"", "[self.gh, \"api\", *flags, \"-H\", \"Accept: application/vnd.github+json\", path]",
                        "[self.gh, \"api\", path]", "[\"git\", \"-C\", REPO, *args]", "[\"git\", \"-C\", REPO, \"merge-base\", \"--is-ancestor\"",
                        "[\"git\", \"-C\", REPO, *CHANGE_DIFF, base.strip(), head, \"--\", *paths]",
                        "[sys.executable, \"-I\", path, \"--release-names\"]"]
@@ -2757,6 +2757,11 @@ import Testing
         for call in calls {
             #expect(allowed.contains { call.contains("subprocess.run(\($0)") }, "\(call)")
         }
+        // Its flags are none or --allow-escape-sequences, which only lets gh 2.102 and later print a log (#678)
+        #expect(source.contains("ALLOW_ESCAPES = \"--allow-escape-sequences\"\n"))
+        let flagged = source.components(separatedBy: "\n").filter { $0.contains("call(") && !$0.contains("def call(") }
+        #expect(!flagged.isEmpty && flagged.allSatisfy { $0.contains("call()") || $0.contains("call(ALLOW_ESCAPES)") },
+                "\(flagged)")
         // The fixed options of the diff that change_id hashes: a diff that writes nothing
         let changeDiff = try #require(source.components(separatedBy: "\nCHANGE_DIFF = [").dropFirst().first?
             .prefix { $0 != "]" })

@@ -137,6 +137,7 @@ REGRESSIONS_BUILD_DAYS = 7
 FIXTURE_JOB = re.compile(r"^regressions? \(.+\)$")
 CHECKS = ".github/workflows/checks.yml"
 STATUSES = ("passed", "failed", "running", "incomplete", "stale", "missing")
+ALLOW_ESCAPES = "--allow-escape-sequences"
 LOG_LINE = re.compile(r"^\S+Z (checking [0-9a-f]{40}\b.*|Xcode \d.*|Apple Swift version .*|Swift version .*"
                       r"|  (?:BASE|CHECKS): .*|run-checks: [A-Za-z0-9_-]+(?: \(log: .*\)|: .*)"
                       r"|[A-Za-z0-9][A-Za-z0-9._-]*: (?:passed|FAILED|MISSING|DUPLICATED|NOT IN THE PLAN).*"
@@ -167,6 +168,7 @@ class Source:
     def __init__(self, repo, replay=None):
         self.repo = repo
         self.gh = os.environ.get("RELEASE_READINESS_GH", "gh")
+        self.escapes = True         # whether to give gh ALLOW_ESCAPES for a text answer
         self.replayed = None
         self.responses, self.facts = {}, {}
         if replay:
@@ -194,11 +196,22 @@ class Source:
             if path not in answers:
                 raise Failure(f"the replayed file has no answer for {path}")
             return answers[path]
-        try:
-            result = subprocess.run([self.gh, "api", "-H", "Accept: application/vnd.github+json", path],
-                                    capture_output=True, text=True)
-        except OSError as error:
-            raise Failure(f"cannot run gh ({error.strerror})")
+        def call(*flags):
+            try:
+                return subprocess.run([self.gh, "api", *flags, "-H", "Accept: application/vnd.github+json", path],
+                                      capture_output=True, text=True)
+            except OSError as error:
+                raise Failure(f"cannot run gh ({error.strerror})")
+        # gh 2.102 and later refuse to print a text answer that holds terminal escape sequences (a job's log holds the
+        # colors of the script of each step) unless given ALLOW_ESCAPES; an older gh answers "unknown flag" (#678).
+        # The text is then the same as an older gh printed.
+        result = None
+        if text and self.escapes:
+            result = call(ALLOW_ESCAPES)
+            if result.returncode != 0 and f"unknown flag: {ALLOW_ESCAPES}" in (result.stderr or ""):
+                self.escapes, result = False, None    # a gh older than 2.102: it prints such text without the flag
+        if result is None:
+            result = call()
         if result.returncode != 0:
             raise Failure(f"gh api {path}: {(result.stderr or result.stdout).strip()}")
         try:

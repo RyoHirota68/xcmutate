@@ -11,7 +11,9 @@ import Testing
 
     /// Two batches, A B and C D. An attempt: "build" and each of "batches" is success, not-acquired (cancelled
     /// without a runner, with GitHub's annotation), no-annotation, annotation-error, failure (it ran and failed) or
-    /// started-cancelled; a batch of a build that did not pass is skipped, as GitHub does.
+    /// started-cancelled; a batch of a build that did not pass is skipped, as GitHub does. The logs hold terminal escape
+    /// sequences (the colored script of a step, as GitHub's do): like gh 2.102 and later, it refuses to print them without
+    /// --allow-escape-sequences; with "gh": "old", like an older gh, it does not know the flag and prints them (#678).
     static let fakeGH = #"""
     #!/usr/bin/python3
     import json, os, re, sys
@@ -20,6 +22,12 @@ import Testing
     with open(os.environ["FAKE_GH_LOG"], "a") as log:
         log.write(json.dumps(args) + "\n")
     calls = [json.loads(line) for line in open(os.environ["FAKE_GH_LOG"])]
+    ESCAPES = "--allow-escape-sequences"
+    escapes = ESCAPES in args
+    if escapes and state.get("gh") == "old":
+        print(f"unknown flag: {ESCAPES}\n\nUsage:  gh api <endpoint> [flags]", file=sys.stderr); sys.exit(1)
+    args = [a for a in args if a != ESCAPES]
+    calls = [[a for a in c if a != ESCAPES] for c in calls]
     R, RUN, HEAD = "owner/repo", 77, state["head"]
     FIXTURES = {1: ["A", "B"], 2: ["C", "D"]}
     NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"
@@ -90,7 +98,7 @@ import Testing
         if slot == 1:
             if s.get("plan_log") == "error":
                 fail("HTTP 410: Gone")
-            lines = [f"checking {s.get('plan_sha', HEAD)} the change"]
+            lines = ["\x1b[36;1mgit log -1 --format='checking %H %s'\x1b[0m", f"checking {s.get('plan_sha', HEAD)} the change"]
             lines += [f"batch {i}: {' '.join(FIXTURES[i])} (about 20 min, timeout 50 min)" for i in (1, 2)]
             if s.get("only"):
                 lines.append("only A: a run to look into one fixture, not the check of all of them")
@@ -107,8 +115,11 @@ import Testing
                 elif k != "success":
                     problems += [f"{x}: no result" for x in FIXTURES[i]]
             problems += s.get("summing_extra", [])
-            lines = [f"planning: success; build: {kind(n, 2)}; the batches: x"]
+            lines = ["\x1b[36;1mecho \"planning: $PLANNING; build: $BUILD; the batches: $BATCHES\"\x1b[0m",
+                     f"planning: success; build: {kind(n, 2)}; the batches: x"]
             lines.append("not passed: " + "; ".join(problems) if problems else "all 4 planned fixture(s) passed (4 of 4)")
+        if not escapes and state.get("gh") != "old":
+            fail(f"the response contains terminal escape sequences; pass {ESCAPES} to output it anyway")
         out("\n".join(f"2026-12-01T00:00:{i:02d}.0000000Z {line}" for i, line in enumerate(lines)))
     if args[:2] == ["run", "rerun"]:
         sys.exit(state.get("rerun_status", 0))
@@ -190,7 +201,9 @@ import Testing
             let report = (try? Data(contentsOf: json)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
             // Its only write is a rerun of the failed jobs: every other call is a GET of the API, or `gh repo view`
             for call in calls where !call.starts(with: ["run", "rerun"]) && !call.starts(with: ["repo", "view"]) {
-                #expect(call.count == 4 && call[0] == "api" && call[1] == "-H", "a call that may write: \(call)")
+                // A log is read with --allow-escape-sequences (gh 2.102 and later), or without it when gh does not know it
+                let get = call.filter { $0 != "--allow-escape-sequences" || call.last?.hasSuffix("/logs") != true }
+                #expect(get.count == 4 && get[0] == "api" && get[1] == "-H", "a call that may write: \(call)")
             }
             for rerun in calls where rerun.starts(with: ["run", "rerun"]) {
                 #expect(rerun == ["run", "rerun", "77", "--failed", "--repo", "owner/repo"], "\(rerun)")
@@ -286,6 +299,31 @@ import Testing
         #expect(unreadable.status == 1 && unreadable.reruns.isEmpty, "\(unreadable.output)")
         let plan = try Self.run(["attempts": [Self.missingBuild.merging(["plan_log": "error"]) { $1 }]], Self.retry)
         #expect(plan.status == 1 && plan.reruns.isEmpty, "\(plan.output)")
+        // The stop says what gh answered (an expired log is not the only reason, #678)
+        #expect(unreadable.output.contains("cannot be read (gh api repos/owner/repo/actions/jobs/103/logs: HTTP 410: Gone)"),
+                "\(unreadable.output)")
+        #expect(plan.output.contains("cannot be read (gh api repos/owner/repo/actions/jobs/101/logs: HTTP 410: Gone)"),
+                "\(plan.output)")
+    }
+
+    /// gh 2.102 and later refuse to print a job's log, which holds terminal escape sequences, without
+    /// --allow-escape-sequences; an older gh does not know the flag. Both read the same lines and decide alike (#678).
+    @Test func readsLogsWithEscapeSequencesWithANewAndAnOldGh() throws {
+        let attempts: [String: Any] = ["attempts": [Self.missingBatch, Self.passed]]
+        let new = try Self.run(attempts, Self.retry)
+        #expect(new.status == 0 && Self.outcome(new) == "passed", "\(new.output)")
+        let newLogs = new.calls.filter { $0.last?.hasSuffix("/logs") == true }
+        #expect(!newLogs.isEmpty && newLogs.allSatisfy { $0.contains("--allow-escape-sequences") }, "\(newLogs)")
+        let old = try Self.run(attempts.merging(["gh": "old"]) { $1 }, Self.retry)
+        #expect(old.status == 0 && Self.outcome(old) == "passed", "\(old.output)")
+        #expect(old.reruns.count == new.reruns.count)
+        // The same report but for the times of the reruns (the clock)
+        let same = { (report: [String: Any]) in report.filter { $0.key != "retries" } }
+        #expect(NSDictionary(dictionary: same(old.report)).isEqual(to: same(new.report)), "\(old.report) \(new.report)")
+        // The flag is tried once: the later logs are read without it
+        let oldLogs = old.calls.filter { $0.last?.hasSuffix("/logs") == true }
+        #expect(oldLogs.count == newLogs.count + 1, "\(oldLogs)")
+        #expect(oldLogs.filter { $0.contains("--allow-escape-sequences") }.count == 1, "\(oldLogs)")
     }
 
     @Test func stopsOnACancelledRunAndAnExpiredArtifact() throws {
