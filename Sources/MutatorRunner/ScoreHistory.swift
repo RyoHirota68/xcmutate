@@ -239,16 +239,24 @@ public enum ScoreHistory {
     /// Takes `flock` (`LOCK_SH` or `LOCK_EX`), waiting at most `timeout` seconds while another process holds it. When
     /// `flock` fails otherwise (the file system does not support it), returns without the lock: the caller goes on
     /// as the file was appended to before.
-    static func lock(_ descriptor: Int32, _ operation: Int32, timeout: TimeInterval) throws {
+    /// - Parameter tryLock: for tests only: called in place of `flock(2)`.
+    static func lock(_ descriptor: Int32, _ operation: Int32, timeout: TimeInterval,
+                     tryLock: (Int32, Int32) -> Int32 = flock) throws {
         let deadline = Date().addingTimeInterval(timeout)
-        // LOCK_NB: flock does not wait, so it is not interrupted by a signal (no EINTR)
-        while flock(descriptor, operation | LOCK_NB) != 0 {
-            // ENOLCK, ENOTSUP, EINVAL, ENOSYS, ...: a file system without flock (some network and FUSE mounts)
-            guard errno == EAGAIN else { return }  // EAGAIN (EWOULDBLOCK): another process holds it
-            guard Date() < deadline else {
-                throw FileError(description: "another process held its lock for the whole wait of \(String(format: "%g", timeout)) seconds")
+        while tryLock(descriptor, operation | LOCK_NB) != 0 {
+            switch errno {
+            case EINTR:
+                // A signal arrived (a network file system may ask its server even with LOCK_NB): ask again at once
+                break
+            case EAGAIN:  // EWOULDBLOCK: another process holds it
+                guard Date() < deadline else {
+                    throw FileError(description: "another process held its lock for the whole wait of \(String(format: "%g", timeout)) seconds")
+                }
+                usleep(10_000)
+            default:
+                // ENOLCK, ENOTSUP, EINVAL, ENOSYS, ...: a file system without flock (some network and FUSE mounts)
+                return
             }
-            usleep(10_000)
         }
     }
 

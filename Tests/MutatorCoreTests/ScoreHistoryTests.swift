@@ -304,6 +304,18 @@ struct ScoreHistoryTests {
         try ScoreHistory.lock(-1, LOCK_EX, timeout: 0)
     }
 
+    /// A lock request that a signal interrupts is made again at once, not taken as a file system without flock.
+    @Test func anInterruptedLockIsAskedAgain() throws {
+        var calls = 0
+        try ScoreHistory.lock(-1, LOCK_EX, timeout: 0) { _, operation in
+            calls += 1
+            #expect(operation == LOCK_EX | LOCK_NB)
+            if calls == 1 { errno = EINTR; return -1 }
+            return 0
+        }
+        #expect(calls == 2)
+    }
+
     /// No file reads as none; a file that is not a regular file is not read and is written to without the lock; a file
     /// that can be written to and not read gets the line on a line of its own (an empty line is skipped when read).
     @Test func specialAndWriteOnlyFiles() throws {
