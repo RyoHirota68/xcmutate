@@ -79,6 +79,16 @@ import Testing
         #expect(FileUses.written(URL(fileURLWithPath: directory.path + "/dir/p.jsonl")).path == canonical + "/out/p.jsonl")
     }
 
+    /// A path that ends in ".." names the directory above, resolved as a whole: not a file ".." in a directory.
+    @Test func aPathEndingInTwoDotsIsResolvedAsAWhole() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let canonical = FileUses.resolved(directory.path)
+        try FileManager.default.createDirectory(atPath: canonical + "/out/sub", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: canonical + "/dir", withDestinationPath: "out/sub")
+        #expect(FileUses.written(URL(fileURLWithPath: directory.path + "/dir/..")).path == canonical + "/out")
+    }
+
     @Test func casesOfFilesThatDoNotExistFollowTheVolume() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
