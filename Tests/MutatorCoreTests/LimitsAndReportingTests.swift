@@ -598,6 +598,524 @@ struct LimitsAndReportingTests {
         }
     }
 
+    /// `--select-tests impact`: a suite the map does not know is selected only when its identifier is certain; otherwise
+    /// the whole selection runs, even when another changed file already chose suites (#659).
+    @Test func anImpactMapSelectsANewSuiteOnlyByAnIdentifierThatNamesIt() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: false,
+                            suites: ["AppTests/CartTests", "AppTests/PriceTests", "AppTests/MemoryStoreTests", "WidgetTests/Formatting", "AppUITests/LoginTests",
+                                     "AppTests/Wrapped", "AppTests/ShapeTests", "AppTests/SquareTests", "OtherTests/Square2"],
+                            files: ["App/Cart.swift": ["AppTests/CartTests"]], wholeSuites: true)
+        let sources: [String: String] = [
+            "AppTests/CartTests.swift": "import XCTest\nclass CartTests: XCTestCase { func testTotal() {} }",
+            "AppTests/Discounts.swift": "import Testing\n@Suite struct Discounts {\n    @Test func boundary() { #expect(true) }\n}",
+            "AppTests/Rounding.swift": "import Testing\nstruct Rounding {\n    @Test func half() { #expect(true) }\n}",
+            // Helpers beside a known suite: a struct conforming to a protocol, a type named like a suite without tests,
+            // a class conforming to a protocol, one of a framework, and a direct XCTestCase subclass without tests
+            "AppTests/PriceTests.swift": "import XCTest\nfinal class PriceTests: XCTestCase { func testTotal() {} }\nstruct MockStore: Storing {}\nstruct FixtureTests {}\n"
+                + "final class FakeController: UIViewController {}\nfinal class Spy: Equatable {}\nfinal class MockAPI: @unchecked Sendable {}",
+            // A class conforming to a protocol of the test files; a class inheriting from a class of the app
+            "AppTests/ClockTests.swift": "import XCTest\nprotocol Clock {}\nfinal class FakeClock: Clock {}\nfinal class ClockTests: XCTestCase { func testTick() {} }",
+            "AppTests/CartServiceTests.swift": "import XCTest\nfinal class FakeCartService: CartService {}\nfinal class CartServiceTests: XCTestCase { func testA() {} }",
+            // A subclass through a type alias of a generic base
+            "AppTests/AliasBase.swift": "import XCTest\nclass AliasBase<S>: XCTestCase { func testEviction() {} }",
+            "AppTests/MemoryAlias.swift": "import XCTest\ntypealias MemoryBase = AliasBase<Int>\nfinal class MemoryAliasTests: MemoryBase {}",
+            "AppTests/Nested.swift": "import Testing\n@Suite struct Outer {\n    @Suite struct Inner { @Test func a() {} }\n}",
+            "AppTests/Qualified.swift": "import Testing\nextension Outer.Inner { @Test func b() {} }",
+            "AppTests/SpecialCartTests.swift": "import XCTest\nfinal class SpecialCartTests: CartTests {}\nfinal class Other: XCTestCase { func testOther() {} }",
+            // A chain across files: C inherits from B, B from A, and only A holds tests
+            "AppTests/A.swift": "import XCTest\nclass ATests: XCTestCase { func testA() {} }\nclass BTests: ATests {}",
+            "AppTests/C.swift": "import XCTest\nfinal class CTests: BTests {}\nfinal class More: XCTestCase { func testMore() {} }\nfinal class Spec: QuickSpec {}",
+            // A class whose superclass is not in the test files and not known to hold no tests (a module of test helpers,
+            // a package, Objective-C), directly or through a class of the test files
+            "AppTests/Conformance.swift": "import XCTest\nfinal class NewTests: XCTestCase { func testA() {} }\nfinal class StoreConformance: AbstractConformance {}",
+            "AppTests/Middle.swift": "import XCTest\nclass Middle: AbstractConformance {}",
+            "AppTests/Leaf.swift": "import XCTest\nfinal class Leaf: Middle {}\nfinal class L2: XCTestCase { func testL() {} }",
+            // A superclass of another module whose plain name is a protocol of the tree
+            "AppTests/Contract.swift": "import XCTest\nfinal class StoreContract: TestKit.ContractTests {}\nfinal class Q: XCTestCase { func testQ() {} }",
+            // A subclass of XCTestCase that makes its tests at run time
+            "AppTests/Dynamic.swift": "import XCTest\nfinal class PricingCases: XCTestCase { override class var defaultTestSuite: XCTestSuite { XCTestSuite(name: \"x\") } }\nfinal class N: XCTestCase { func testN() {} }",
+            // A generic base, and a class that XCTest knows by its Objective-C name
+            "AppTests/Generic.swift": "import XCTest\nclass GenericBase<T>: XCTestCase { func testG() {} }\nfinal class IntGeneric: GenericBase<Int> {}",
+            "AppTests/Objc.swift": "import XCTest\n@objc(LegacyCartTests) final class CartEdgeTests: XCTestCase { func testA() {} }",
+            "AppTests/ObjcMore.swift": "import XCTest\nextension CartEdgeTests { func testB() {} }",
+            // Tests added in a new file to a suite of the map; a suite whose name the map has in another target
+            "AppTests/PriceTests+More.swift": "import XCTest\nextension PriceTests { func testMore() {} }",
+            "AppTests/LoginTests.swift": "import XCTest\nfinal class LoginTests: XCTestCase { func testLogin() {} }",
+            // A suite of the map now nested; a subclass of the map that only inherits tests
+            "AppTests/Wrapped.swift": "import Testing\nenum Wrapper { @Suite struct Wrapped { @Test func a() {} } }",
+            "AppTests/ShapeTests.swift": "import XCTest\nclass ShapeTests: XCTestCase { func testArea() {} }",
+            "AppTests/SquareTests.swift": "import XCTest\nfinal class SquareTests: ShapeTests {}",
+            // A subclass that held no tests when the map was made (its base gains them now), named like a suite of another target
+            "AppTests/Base2.swift": "import XCTest\nclass Base2: XCTestCase { func testX() {} }",
+            "AppTests/Square2.swift": "import XCTest\nfinal class Square2: Base2 {}",
+            // Methods named test… that no suite runs
+            "AppTests/CodableTesting.swift": "import XCTest\nprotocol CodableTesting {}\nextension CodableTesting { func testRoundTrip<T>(_ v: T) {} }",
+            "AppTests/Helper.swift": "import XCTest\nfinal class Helper { func testValue(_ x: Int) {} }",
+            // A subclass of a base whose name is in backticks
+            "AppTests/BacktickBase.swift": "import XCTest\nclass `Pricing2`: XCTestCase { func testRound() {} }",
+            "AppTests/RegionPricing.swift": "import XCTest\nfinal class RegionPricing: Pricing2 {}",
+            // A helper added in an extension of a suite with a subclass; a private suite; an extension beside a nested
+            // type of the same name
+            "AppTests/CartTests+Helpers.swift": "import XCTest\nextension CartTests { func makeCart() -> Int { 1 } }\nfinal class CartFormattingTests: XCTestCase { func testFormat() {} }",
+            "AppTests/Private.swift": "import XCTest\nprivate final class EdgeTests: XCTestCase { func testA() {} }",
+            // Names in backticks: an escaped name, and a raw identifier
+            "AppTests/Escaped.swift": "import Testing\n@Suite struct `Pricing` { @Test func a() {} }",
+            "AppTests/Raw.swift": "import Testing\n@Suite struct `Cart totals` { @Test func a() {} }",
+            // Tests added to an abstract base that the map does not list; its subclass, in an unchanged file, runs them
+            "AppTests/BaseStoreTests.swift": "import XCTest\nclass BaseStoreTests: XCTestCase { func check() {} }",
+            "AppTests/MemoryStoreTests.swift": "import XCTest\nfinal class MemoryStoreTests: BaseStoreTests {}",
+            "AppTests/Eviction.swift": "import XCTest\nextension BaseStoreTests { func testEviction() {} }",
+            // A new suite with the name of a suite that the map has in another target
+            "AppTests/Formatting.swift": "import Testing\n@Suite struct Formatting { @Test func a() {} }",
+            // Two classes of one name: the nested one inherits tests
+            "AppTests/Twins.swift": "import XCTest\nenum Box { final class Sub: CartTests {} }\nfinal class X: XCTestCase {\n    func testX() {}\n    final class Sub: Equatable {}\n}",
+        ]
+        let testFiles = Array(sources.keys)
+        func select(_ files: [String], targets: [String] = ["AppTests"], atMapCommit: [String: String] = [:],
+                    outside: [String: [String]] = [:]) -> ImpactMap.Selection {
+            map.selection(changed: files, source: { sources[$0] }, testTargets: targets, testFiles: testFiles,
+                          sourceAtMapCommit: { atMapCommit[$0] },
+                          // Formatting is declared outside the test files too (in the other target's sources)
+                          declaredOnceInTree: { $0 != "Formatting" },
+                          subclassesOutsideTestFiles: { names in names.flatMap { outside[$0] ?? [] } })
+        }
+        func reasons(_ files: [String], targets: [String] = ["AppTests"], atMapCommit: [String: String] = [:]) -> [String] {
+            guard case let .all(reasons) = select(files, targets: targets, atMapCommit: atMapCommit) else {
+                Issue.record("\(files) did not run the whole selection")
+                return []
+            }
+            return reasons
+        }
+        // One target: the mapped product file's suite and the new suites, `@Suite` or a struct holding `@Test`
+        #expect(select(["App/Cart.swift", "AppTests/Discounts.swift", "AppTests/Rounding.swift"])
+                == .suites(["AppTests/CartTests", "AppTests/Discounts", "AppTests/Rounding"], newSuites: ["Discounts", "Rounding"]))
+        // A protocol conformance, a framework's superclass or a name is not a suite, with one target or several
+        #expect(select(["AppTests/PriceTests.swift"]) == .suites(["AppTests/PriceTests"], newSuites: []))
+        #expect(select(["AppTests/PriceTests.swift"], targets: ["AppTests", "WidgetTests"], atMapCommit: ["AppTests/PriceTests.swift": "final class PriceTests: XCTestCase { func testOld() {} }"])
+                == .suites(["AppTests/PriceTests"], newSuites: []))
+        // A class that inherits tests runs them under its own name: from a known suite, along a chain, from Quick
+        #expect(select(["AppTests/SpecialCartTests.swift"]) == .suites(["AppTests/Other", "AppTests/SpecialCartTests"], newSuites: ["Other", "SpecialCartTests"]))
+        #expect(select(["AppTests/A.swift", "AppTests/C.swift"])
+                == .suites(["AppTests/ATests", "AppTests/BTests", "AppTests/CTests", "AppTests/More", "AppTests/Spec"],
+                           newSuites: ["ATests", "BTests", "CTests", "More", "Spec"]))
+        // Tests added to a base run in its subclasses elsewhere; a changed known suite brings its subclasses too
+        #expect(reasons(["AppTests/CartTests.swift"]).count == 1)   // the nested Box.Sub of Twins.swift
+        #expect(select(["AppTests/Eviction.swift"]) == .suites(["AppTests/BaseStoreTests", "AppTests/MemoryStoreTests"], newSuites: ["BaseStoreTests"]))
+        #expect(select(["AppTests/Generic.swift"]) == .suites(["AppTests/GenericBase", "AppTests/IntGeneric"], newSuites: ["GenericBase", "IntGeneric"]))
+        // A class conforming to a protocol of the test files: the name may stand for a type of an imported module
+        #expect(reasons(["AppTests/ClockTests.swift"]).contains { $0.contains("class FakeClock") })
+        // A class of the app: what it inherits is not known from the test files
+        #expect(reasons(["AppTests/CartServiceTests.swift"]).first?.contains("class FakeCartService, which the map does not know and whose tests cannot be told: it inherits from CartService") == true)
+        #expect(select(["AppTests/AliasBase.swift"]) == .suites(["AppTests/AliasBase", "AppTests/MemoryAliasTests"], newSuites: ["AliasBase", "MemoryAliasTests"]))
+        // Classes whose tests cannot be told, and a class known by another name
+        #expect(reasons(["App/Cart.swift", "AppTests/Conformance.swift"])
+                == ["AppTests/Conformance.swift declares the class StoreConformance, which the map does not know and whose tests cannot be told: it inherits from AbstractConformance, which is not known to hold tests or to hold none"])
+        #expect(reasons(["AppTests/Leaf.swift"]).first?.contains("class Leaf, which the map does not know and whose tests cannot be told: it inherits from Middle") == true)
+        #expect(reasons(["AppTests/Contract.swift"]).first?.contains("class StoreContract, which the map does not know and whose tests cannot be told") == true)
+        #expect(reasons(["AppTests/Dynamic.swift"]) == ["AppTests/Dynamic.swift declares the class PricingCases, which the map does not know and whose tests cannot be told: a subclass of XCTestCase without methods named test… may make its tests at run time"])
+        #expect(reasons(["AppTests/Objc.swift"]).first?.contains("with an Objective-C name") == true)
+        #expect(reasons(["AppTests/ObjcMore.swift"]).first?.contains("with an Objective-C name") == true)
+        // A suite of the map that is nested now: the map's identifier is not its identifier any more
+        #expect(reasons(["AppTests/Wrapped.swift"], atMapCommit: ["AppTests/Wrapped.swift": "import Testing\n@Suite struct Wrapped { @Test func a() {} }"])
+                .first?.contains("suite Wrapped, which the map does not know, inside another type") == true)
+        // A map of a tree with changes, or of a run that left tests out, does not show that its run had a suite
+        for (dirty, whole) in [(true, true), (false, false)] {
+            var other = map
+            other.dirty = dirty
+            other.wholeSuites = whole
+            #expect(other.selection(changed: ["AppTests/PriceTests.swift"], source: { sources[$0] }, testTargets: ["AppTests", "WidgetTests"], testFiles: testFiles,
+                                    sourceAtMapCommit: { $0 == "AppTests/PriceTests.swift" ? "final class PriceTests: XCTestCase { func testOld() {} }" : nil },
+                                    declaredOnceInTree: { _ in true })
+                    != .suites(["AppTests/PriceTests"], newSuites: []))
+        }
+        // A subclass of the map that only inherits tests is taken from the map, with several targets too
+        #expect(select(["AppTests/ShapeTests.swift"], targets: ["AppTests", "AppUITests"], atMapCommit: ["AppTests/ShapeTests.swift": sources["AppTests/ShapeTests.swift"]!])
+                == .suites(["AppTests/ShapeTests", "AppTests/SquareTests"], newSuites: []))
+        #expect(reasons(["AppTests/Base2.swift"], targets: ["AppTests", "AppUITests"], atMapCommit: ["AppTests/Base2.swift": "class Base2: XCTestCase {}"])
+                .contains { $0.hasPrefix("AppTests/Square2.swift declares the suite Square2, which the map does not know as this suite (it has OtherTests/Square2") })
+        // Subclasses outside the test files: their identifiers cannot be told
+        guard case let .all(outside) = select(["AppTests/Eviction.swift"], outside: ["BaseStoreTests": ["App/Testing/StoreCases.swift"]]) else {
+            Issue.record("a subclass outside the test files was left out")
+            return
+        }
+        #expect(outside == ["AppTests/Eviction.swift: classes outside the test files may inherit the tests of BaseStoreTests (App/Testing/StoreCases.swift), and their test targets cannot be told"])
+        // Backticks: an escaped name is the name; a raw identifier cannot be told
+        #expect(select(["AppTests/Escaped.swift"]) == .suites(["AppTests/Pricing"], newSuites: ["Pricing"]))
+        #expect(reasons(["AppTests/Raw.swift"]).first?.contains("raw identifier") == true)
+        // (the subclasses of CartTests are candidates: the nested Box.Sub of Twins.swift runs everything)
+        #expect(reasons(["AppTests/CartTests+Helpers.swift"]).contains { $0.hasPrefix("AppTests/Twins.swift declares the suite Sub") })
+        #expect(reasons(["AppTests/Private.swift"]) == ["AppTests/Private.swift declares the suite EdgeTests, which the map does not know, as private or fileprivate: the Objective-C runtime may know it by a mangled name"])
+
+        #expect(select(["AppTests/BacktickBase.swift"]) == .suites(["AppTests/Pricing2", "AppTests/RegionPricing"], newSuites: ["Pricing2", "RegionPricing"]))
+        // A helper with methods named test… that XCTest does not run, with a mapped product file too
+        for file in ["AppTests/CodableTesting.swift", "AppTests/Helper.swift"] {
+            #expect(reasons(["App/Cart.swift", file]) == ["\(file) is a test helper that declares no tests that a suite runs: any suite may use it"])
+        }
+        // Several targets: tests added to a suite of the map in a new file, and a suite that held no tests when the map
+        // was made, named like a suite of another target
+        #expect(select(["AppTests/PriceTests+More.swift"], targets: ["AppTests", "AppUITests"]) == .suites(["AppTests/PriceTests"], newSuites: []))
+        #expect(reasons(["AppTests/LoginTests.swift"], targets: ["AppTests", "AppUITests"]).first?.contains("as this suite (it has AppUITests/LoginTests") == true)
+        #expect(select(["AppTests/LoginTests.swift"], targets: ["AppTests", "AppUITests"], atMapCommit: ["AppTests/LoginTests.swift": "final class LoginTests: XCTestCase {}"])
+                != .suites(["AppUITests/LoginTests"], newSuites: []))
+        // With one target, a suite of that name in a target that no longer runs, or nested elsewhere, is not this one
+        // (the map's suite of that name is selected too, as for any type the file declares)
+        #expect(select(["AppTests/Formatting.swift"]) == .suites(["AppTests/Formatting", "WidgetTests/Formatting"], newSuites: ["Formatting"]))
+        // Two targets (a UI test target counts): the new suite's target cannot be told, with or without the mapped product file
+        for files in [["App/Cart.swift", "AppTests/Discounts.swift"], ["AppTests/Discounts.swift"]] {
+            #expect(reasons(files, targets: ["AppTests", "AppUITests"])
+                    == ["AppTests/Discounts.swift declares the suite Discounts, which the map does not know, and its test target cannot be told: the selection has 2 test targets (AppTests, AppUITests)"])
+        }
+        #expect(reasons(["AppTests/Discounts.swift"], targets: []).first?.contains("no test target") == true)
+        // The map has Formatting in another target: with two targets that is not this suite, also when the file declared
+        // it when the map was made but the tree declares another Formatting
+        #expect(reasons(["AppTests/Formatting.swift"], targets: ["AppTests", "WidgetTests"]).first?.contains("as this suite (it has WidgetTests/Formatting, which cannot be shown to be this one)") == true)
+        #expect(reasons(["AppTests/Formatting.swift"], targets: ["AppTests", "WidgetTests"], atMapCommit: ["AppTests/Formatting.swift": sources["AppTests/Formatting.swift"]!])
+                .first?.contains("which cannot be shown to be this one") == true)
+        // A map whose run did not cover a target of this run does not show that it had the suite
+        #expect(select(["AppTests/PriceTests.swift"], targets: ["AppTests", "NewTests"], atMapCommit: ["AppTests/PriceTests.swift": "final class PriceTests: XCTestCase { func testOld() {} }"])
+                != .suites(["AppTests/PriceTests"], newSuites: []))
+        // A nested suite, or one extended by a qualified name: its identifier is not Target/Name
+        for file in ["AppTests/Nested.swift", "AppTests/Qualified.swift", "AppTests/Twins.swift"] {
+            let found = reasons(["App/Cart.swift", file])
+            #expect(found.count == 1 && found[0].contains("inside another type"), "\(found)")
+        }
+    }
+
+    /// `--select-tests impact`: a nested type of the same name does not show that an extension at file level extends a
+    /// type that XCTest does not run (#659).
+    @Test func anImpactMapDoesNotTakeANestedTypeForTheExtendedOne() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: false, suites: ["AppTests/MemoryStoreTests"], files: [:], wholeSuites: true)
+        let sources: [String: String] = [
+            "AppTests/BaseStoreTests.swift": "import XCTest\nclass BaseStoreTests: XCTestCase { func check() {} }",
+            "AppTests/MemoryStoreTests.swift": "import XCTest\nfinal class MemoryStoreTests: BaseStoreTests {}",
+            "AppTests/NestedTwin.swift": "import XCTest\nextension BaseStoreTests { func testOther() {} }\nenum Fixtures { struct BaseStoreTests {} }\nfinal class NT: XCTestCase { func testN() {} }",
+        ]
+        let selection = map.selection(changed: ["AppTests/NestedTwin.swift"], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+        guard case let .all(reasons) = selection else { Issue.record("\(selection)"); return }
+        #expect(reasons.contains { $0.contains("BaseStoreTests") }, "\(reasons)")
+    }
+
+    /// `--select-tests impact`: tests added through a type alias, and a suite of the map that became private (#659).
+    @Test func anImpactMapRunsEverythingForAnAliasedOrNewlyPrivateSuite() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: false, suites: ["AppTests/CartSuite", "AppTests/CartTests", "WidgetTests/W"], files: [:], wholeSuites: true)
+        let sources: [String: String] = [
+            "AppTests/CartSuite.swift": "import Testing\n@Suite struct CartSuite { @Test func a() {} }",
+            "AppTests/Spec.swift": "import Testing\ntypealias Spec = CartSuite\nextension Spec { @Test func discount() {} }",
+            "AppTests/CartTests.swift": "import XCTest\nprivate final class CartTests: XCTestCase { func testA() {} }",
+        ]
+        func select(_ file: String) -> ImpactMap.Selection {
+            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests", "WidgetTests"], testFiles: Array(sources.keys),
+                          sourceAtMapCommit: { $0 == "AppTests/CartTests.swift" ? "import XCTest\nfinal class CartTests: XCTestCase { func testA() {} }" : nil },
+                          declaredOnceInTree: { _ in true })
+        }
+        // Swift Testing tests in an extension of a type that the test files do not declare (the app's, a helper module's)
+        guard case let .all(extended) = map.selection(changed: ["AppTests/FixtureChecks.swift"], source: { $0 == "AppTests/FixtureChecks.swift" ? "import Testing\nextension Fixture { @Test func roundTrip() {} }" : sources[$0] },
+                                                      testTargets: ["AppTests"], testFiles: Array(sources.keys) + ["AppTests/FixtureChecks.swift"]) else {
+            Issue.record("an extended type of another module was selected"); return
+        }
+        #expect(extended.contains { $0.contains("adds Swift Testing tests to Fixture") }, "\(extended)")
+        guard case let .all(aliased) = select("AppTests/Spec.swift") else { Issue.record("an alias was taken for a suite"); return }
+        #expect(aliased.contains { $0.contains("extends Spec, a type alias") || $0.contains("adds Swift Testing tests to Spec") }, "\(aliased)")
+        guard case let .all(hidden) = select("AppTests/CartTests.swift") else { Issue.record("a suite that became private was taken from the map"); return }
+        #expect(hidden.contains { $0.contains("as private or fileprivate") }, "\(hidden)")
+    }
+
+    /// `--select-tests impact`: one alias name for two types in two test files; a class that inherits through it may
+    /// inherit from either, so it counts as a subclass of every changed class (#659).
+    @Test func anImpactMapTakesAClassBehindAnAmbiguousAliasAsASubclass() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: false, suites: ["AppTests/XTests", "AppTests/XSubTests"], files: [:], wholeSuites: true)
+        let sources: [String: String] = [
+            "AppTests/XTests.swift": "import XCTest\nclass XTests: XCTestCase { func testX() {} }",
+            "AppTests/AliasX.swift": "import XCTest\nprivate typealias Base = XTests\nfinal class XSubTests: Base {}",
+            "AppTests/AliasY.swift": "import XCTest\nprivate typealias Base = YTests\nfinal class YSubTests: Base {}",
+        ]
+        var searched: [[String]] = []
+        let selection = map.selection(changed: ["AppTests/XTests.swift"], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys),
+                                      subclassesOutsideTestFiles: { searched.append($0); return [] })
+        #expect(selection == .suites(["AppTests/XSubTests", "AppTests/XTests", "AppTests/YSubTests"], newSuites: ["YSubTests"]))
+        // The search outside the test files looks for the alias too
+        #expect(searched.contains(["XTests", "Base"]))
+    }
+
+    /// `--select-tests impact`: an alias name with one meaning in every file is not ambiguous; one that is also the name
+    /// of a class is (#659).
+    @Test func anImpactMapResolvesAnAliasOnlyWhenItHasOneMeaning() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: false, suites: ["AppTests/XTests", "AppTests/ZTests"], files: [:], wholeSuites: true)
+        func select(_ sources: [String: String]) -> ImpactMap.Selection {
+            map.selection(changed: ["AppTests/ZTests.swift"], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+        }
+        let common: [String: String] = [
+            "AppTests/XTests.swift": "import XCTest\nclass XTests: XCTestCase { func testX() {} }",
+            "AppTests/ZTests.swift": "import XCTest\nclass ZTests: XCTestCase { func testZ() {} }",
+        ]
+        // The same meaning in two files: the subclasses inherit from XTests only, not from the changed ZTests
+        let same = common.merging([
+            "AppTests/AliasA.swift": "import XCTest\nprivate typealias Base = XTests\nfinal class ASubTests: Base {}",
+            "AppTests/AliasB.swift": "import XCTest\nprivate typealias Base = XTests\nfinal class BSubTests: Base {}",
+        ]) { first, _ in first }
+        #expect(select(same) == .suites(["AppTests/ZTests"], newSuites: []))
+        // Also the name of a class: a class that inherits through it may inherit from the changed ZTests
+        let shadowed = common.merging([
+            "AppTests/AliasA.swift": "import XCTest\nprivate typealias Base = XTests\nfinal class ASubTests: Base {}",
+            "AppTests/Base.swift": "import XCTest\nclass Base: XCTestCase {}",
+        ]) { first, _ in first }
+        guard case let .suites(suites, _) = select(shadowed) else { Issue.record("\(select(shadowed))"); return }
+        #expect(suites.contains("AppTests/ASubTests"), "\(suites)")
+        // A cycle of aliases: ambiguous too
+        let cycle = common.merging(["AppTests/Cycle.swift": "import XCTest\ntypealias A = B\ntypealias B = A\nfinal class CycleTests: A {}"]) { first, _ in first }
+        guard case let .suites(viaCycle, _) = select(cycle) else { Issue.record("\(select(cycle))"); return }
+        #expect(viaCycle.contains("AppTests/CycleTests"), "\(viaCycle)")
+    }
+
+    /// `--select-tests impact`: a suite of the map is run by XCTest whatever its superclass; a struct with methods named
+    /// test… in an extension is not (#659).
+    @Test func anImpactMapKnowsWhatXCTestRunsFromTheMapAndTheFile() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: ["AppTests/LegacyTests"], files: [:], wholeSuites: true)
+        let sources: [String: String] = [
+            "AppTests/LegacyTests.swift": "import XCTest\nclass LegacyTests: AppBaseCase { func testA() {} }",
+            "AppTests/Helper.swift": "import XCTest\nstruct Helper {}\nextension Helper { func testValue() {} }",
+        ]
+        func select(_ file: String) -> ImpactMap.Selection {
+            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+        }
+        // (a map of a tree with changes: the suite is not taken from the map, and is selected as the suite of one target)
+        #expect(select("AppTests/LegacyTests.swift") == .suites(["AppTests/LegacyTests"], newSuites: []))
+        guard case let .all(helper) = select("AppTests/Helper.swift") else { Issue.record("a helper chose suites"); return }
+        #expect(helper.first?.contains("is a test helper") == true, "\(helper)")
+    }
+
+    /// `--select-tests impact`: methods named test… added in an extension count when the extended class leads to tests
+    /// (XCTestCase, a suite of the map, a Quick spec), and cannot be told otherwise (#659).
+    @Test func anImpactMapFollowsAnExtendedClassToTests() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: ["AppTests/CartTests"], files: [:], wholeSuites: true)
+        let sources: [String: String] = [
+            "AppTests/Classes.swift": """
+            import XCTest
+            class DirectTests: XCTestCase {}
+            class SpecialCartTests: CartTests {}
+            class CartSpec: QuickSpec {}
+            class Formatting: NSObject {}
+            """,
+            "AppTests/Direct+More.swift": "import XCTest\nextension DirectTests { func testMore() {} }",
+            "AppTests/Special+More.swift": "import XCTest\nextension SpecialCartTests { func testMore() {} }",
+            "AppTests/Spec+More.swift": "import XCTest\nextension CartSpec { func testMore() {} }",
+            "AppTests/Formatting+More.swift": "import XCTest\nextension Formatting { func testValue() {} }",
+        ]
+        func select(_ file: String) -> ImpactMap.Selection {
+            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+        }
+        #expect(select("AppTests/Direct+More.swift") == .suites(["AppTests/DirectTests"], newSuites: ["DirectTests"]))
+        #expect(select("AppTests/Special+More.swift") == .suites(["AppTests/SpecialCartTests"], newSuites: ["SpecialCartTests"]))
+        #expect(select("AppTests/Spec+More.swift") == .suites(["AppTests/CartSpec"], newSuites: ["CartSpec"]))
+        guard case let .all(formatting) = select("AppTests/Formatting+More.swift") else { Issue.record("an NSObject's test… was taken for a suite"); return }
+        #expect(formatting.contains { $0.contains("adds methods named test… to Formatting") }, "\(formatting)")
+    }
+
+    /// `--select-tests impact`: a class of a changed file that inherits a suite is selected beside its suites; a helper file
+    /// does not stop the files after it from adding their reasons (#659).
+    @Test func anImpactMapSelectsAnInheritingClassAndReadsEveryChangedFile() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: false, suites: ["AppTests/CartTests"], files: [:], wholeSuites: true)
+        let sources: [String: String] = [
+            "AppTests/CartTests.swift": "import XCTest\nclass CartTests: XCTestCase { func testA() {} }",
+            "AppTests/SpecialCartTests.swift": "import XCTest\nimport Testing\n@Suite struct Rules { @Test func a() {} }\nfinal class SpecialCartTests: CartTests {}",
+            "AppTests/AHelper.swift": "import XCTest\nstruct Builder {}\nextension Builder { func testValue(_ x: Int) {} }",
+            "AppTests/BNested.swift": "import XCTest\nenum Box { final class InnerTests: XCTestCase { func testA() {} } }",
+        ]
+        func select(_ files: [String]) -> ImpactMap.Selection {
+            map.selection(changed: files, source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+        }
+        #expect(select(["AppTests/SpecialCartTests.swift"]) == .suites(["AppTests/Rules", "AppTests/SpecialCartTests"], newSuites: ["Rules", "SpecialCartTests"]))
+        guard case let .all(reasons) = select(["AppTests/AHelper.swift", "AppTests/BNested.swift"]) else { Issue.record("a helper chose suites"); return }
+        #expect(reasons.count == 2 && reasons[0].contains("is a test helper") && reasons.contains { $0.hasPrefix("AppTests/BNested.swift") }, "\(reasons)")
+    }
+
+    /// `--select-tests impact`: what the file's own class says about methods named test…, subclasses along a chain in
+    /// any order of files, and the names that the search outside the test files looks for (#659).
+    @Test func anImpactMapReadsTheOwnClassAChainAndTheAliases() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: [], files: [:], wholeSuites: true)
+        let sources: [String: String] = [
+            "AppTests/Fmt.swift": "import XCTest\nfinal class Fmt: NSObject { func testValue() {} }",
+            "AppTests/Fake.swift": "import XCTest\nclass FakeTests: AppBase { func testA() {} }",
+            "AppTests/SubFake.swift": "import XCTest\nimport Testing\n@Suite struct Checks { @Test func a() {} }\nfinal class SubFakeTests: FakeTests {}",
+            "AppTests/Twin.swift": "import XCTest\nimport Testing\nenum Box { final class Foo: NSObject {} }\nextension Foo { func testOther() {} }\n@Suite struct Rules { @Test func a() {} }",
+            "AppTests/Base.swift": "import XCTest\nclass BaseTests: XCTestCase { func testBase() {} }\ntypealias StoreBase = BaseTests",
+            "AppTests/A.swift": "import XCTest\nfinal class LeafTests: MiddleTests {}",
+            "AppTests/B.swift": "import XCTest\nclass MiddleTests: BaseTests {}",
+            "AppTests/Mixed.swift": "import XCTest\nimport Testing\n@Suite struct ARules { @Test func a() {} }\nfinal class BTests: XCTestCase { func testB() {} }",
+            "AppTests/Mixed2.swift": "import XCTest\nimport Testing\n@Suite struct ARules2 { @Test func a() {} }\nfinal class CFakeTests: AppBase { func testC() {} }",
+        ]
+        var searched: [[String]] = []
+        func select(_ file: String) -> ImpactMap.Selection {
+            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys),
+                          subclassesOutsideTestFiles: { searched.append($0); return [] })
+        }
+        // An NSObject's method named test…: a helper; a class under an unknown superclass: cannot be told
+        guard case let .all(fmt) = select("AppTests/Fmt.swift") else { Issue.record("an NSObject was taken for a suite"); return }
+        #expect(fmt.first?.contains("is a test helper") == true, "\(fmt)")
+        guard case let .all(fake) = select("AppTests/Fake.swift") else { Issue.record("an unknown superclass was taken for XCTestCase"); return }
+        #expect(fake.contains { $0.contains("adds methods named test… to FakeTests") }, "\(fake)")
+        // (which may hold tests: a class under it inherits them)
+        #expect(select("AppTests/SubFake.swift") == .suites(["AppTests/Checks", "AppTests/SubFakeTests"], newSuites: ["Checks", "SubFakeTests"]))
+        // A nested class of the name does not say what the extension at file level extends
+        guard case let .all(twin) = select("AppTests/Twin.swift") else { Issue.record("a nested twin hid an extension"); return }
+        #expect(twin.contains { $0.contains("Foo") }, "\(twin)")
+        // LeafTests (A.swift) inherits through MiddleTests (B.swift, read after it); the search outside looks for the alias
+        #expect(select("AppTests/Base.swift") == .suites(["AppTests/BaseTests", "AppTests/LeafTests", "AppTests/MiddleTests"], newSuites: ["BaseTests", "LeafTests", "MiddleTests"]))
+        #expect(searched.contains(["BaseTests", "StoreBase"]), "\(searched)")
+        // A Swift Testing suite does not hide the XCTest suites after it
+        #expect(select("AppTests/Mixed.swift") == .suites(["AppTests/ARules", "AppTests/BTests"], newSuites: ["ARules", "BTests"]))
+        guard case let .all(mixed) = select("AppTests/Mixed2.swift") else { Issue.record("a class after a Swift Testing suite was taken for a suite"); return }
+        #expect(mixed.contains { $0.contains("CFakeTests") }, "\(mixed)")
+    }
+
+    /// `--select-tests impact`: what a class of a changed file without methods named test… of its own adds (#659).
+    @Test func anImpactMapTellsWhatAClassWithoutTestMethodsAdds() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: [], files: [:], wholeSuites: true)
+        let common: [String: String] = [
+            "AppTests/BaseTests.swift": "import XCTest\nclass BaseTests: XCTestCase { func testBase() {} }",
+            "AppTests/AliasA.swift": "import XCTest\nprivate typealias Amb = BaseTests",
+            "AppTests/AliasB.swift": "import XCTest\nprivate typealias Amb = OtherTests",
+        ]
+        func select(_ declaration: String) -> ImpactMap.Selection {
+            let sources = common.merging(["AppTests/Changed.swift": "import XCTest\nimport Testing\n@Suite struct S { @Test func a() {} }\n" + declaration]) { first, _ in first }
+            return map.selection(changed: ["AppTests/Changed.swift"], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+        }
+        for unknown in ["final class DynTests: XCTestCase {}", "final class QualTests: Kit.BaseTests {}", "final class AmbTests: Amb {}", "final class AppTests2: AppThing {}"] {
+            guard case let .all(reasons) = select(unknown) else { Issue.record("\(unknown) was not reported"); continue }
+            #expect(reasons.contains { $0.contains("declares the class") }, "\(unknown): \(reasons)")
+        }
+        #expect(select("final class Plain: NSObject {}") == .suites(["AppTests/S"], newSuites: ["S"]))
+        #expect(select("final class Root {}") == .suites(["AppTests/S"], newSuites: ["S"]))
+        #expect(select("final class MoreTests: BaseTests {}") == .suites(["AppTests/MoreTests", "AppTests/S"], newSuites: ["MoreTests", "S"]))
+    }
+
+    /// `--select-tests impact`: what the declaration at the map's commit must show for the map's suite to be this type (#659).
+    @Test func anImpactMapTakesASuiteFromTheMapOnlyWhenItHeldTestsThen() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: false, suites: ["AppTests/Foo", "AppTests/BaseTests", "WidgetTests/W"], files: [:], wholeSuites: true)
+        let now = "import XCTest\nfinal class Foo: XCTestCase { func testA() {} func testB() {} }"
+        func select(then: String) -> ImpactMap.Selection {
+            let sources = ["AppTests/Foo.swift": now, "AppTests/BaseTests.swift": "import XCTest\nclass BaseTests: XCTestCase { func testBase() {} }"]
+            return map.selection(changed: ["AppTests/Foo.swift"], source: { sources[$0] }, testTargets: ["AppTests", "WidgetTests"], testFiles: Array(sources.keys),
+                                 sourceAtMapCommit: { $0 == "AppTests/Foo.swift" ? "import XCTest\nimport Testing\n" + then : nil }, declaredOnceInTree: { _ in true })
+        }
+        for held in ["@Suite struct Foo { @Test func a() {} }", "final class Foo: XCTestCase { func testA() {} }", "final class Foo: BaseTests {}",
+                     "final class Foo: XCTestCase { func testA() {} }\n@objc(Renamed) final class Other: XCTestCase {}"] {
+            #expect(select(then: held) == .suites(["AppTests/Foo"], newSuites: []), "\(held)")
+        }
+        for notHeld in ["final class Foo: XCTestCase {}", "final class Foo: Kit.XCTestCase { func testA() {} }", "final class Other: XCTestCase { func testA() {} }",
+                        "class Foo {}", "final class Foo: Helper { func testA() {} }",
+                        "enum Box { final class Foo: XCTestCase { func testA() {} } }", "@objc(LegacyFoo) final class Foo: XCTestCase { func testA() {} }"] {
+            guard case .all = select(then: notHeld) else { Issue.record("\(notHeld) was taken for the map's suite"); continue }
+        }
+        // A file that was not there at the map's commit
+        let sources = ["AppTests/Foo.swift": now]
+        guard case .all = map.selection(changed: ["AppTests/Foo.swift"], source: { sources[$0] }, testTargets: ["AppTests", "WidgetTests"], testFiles: Array(sources.keys),
+                                        declaredOnceInTree: { _ in true }) else { Issue.record("a new file was taken for the map's suite"); return }
+    }
+
+    /// `--select-tests impact`: which types the search outside the test files is for, tests added through an alias, and
+    /// the suite of the one target beside a map's suite of another target (#659).
+    @Test func anImpactMapSearchesOutsideForWhatMayBeInherited() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: false, suites: ["AppTests/CartTests", "WidgetTests/Foo"], files: [:], wholeSuites: true)
+        let sources: [String: String] = [
+            "AppTests/Rules.swift": "import Testing\n@Suite struct Rules { @Test func a() {} }",
+            "AppTests/Cart+More.swift": "import XCTest\nextension CartTests { func testMore() {} }",
+            "AppTests/Alias.swift": "import XCTest\ntypealias Base2 = Rules\nextension Base2 { func testMore() {} }",
+            "AppTests/Foo.swift": "import XCTest\nfinal class Foo: XCTestCase { func testA() {} func testB() {} }",
+        ]
+        var searched: [String] = []
+        func select(_ file: String, outside: [String] = []) -> ImpactMap.Selection {
+            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys),
+                          sourceAtMapCommit: { $0 == "AppTests/Foo.swift" ? "import XCTest\nfinal class Foo: XCTestCase { func testA() {} }" : nil },
+                          declaredOnceInTree: { _ in true }, subclassesOutsideTestFiles: { searched.append($0[0]); return outside })
+        }
+        // A struct of the test files cannot be inherited; a class that the test files only extend may be
+        #expect(select("AppTests/Rules.swift") == .suites(["AppTests/Rules"], newSuites: ["Rules"]))
+        #expect(!searched.contains("Rules"))
+        guard case let .all(cart) = select("AppTests/Cart+More.swift", outside: ["App/SpecialCart.swift"]) else { Issue.record("an outside subclass was missed"); return }
+        #expect(cart.contains { $0.contains("classes outside the test files may inherit the tests of CartTests") }, "\(cart)")
+        guard case let .all(alias) = select("AppTests/Alias.swift") else { Issue.record("an alias was taken for a suite"); return }
+        #expect(alias.contains { $0.contains("extends Base2, a type alias") }, "\(alias)")
+        // The map has Foo only in another target: the suite of this one is selected too
+        #expect(select("AppTests/Foo.swift") == .suites(["AppTests/Foo", "WidgetTests/Foo"], newSuites: []))
+    }
+
+    /// `--select-tests impact`: a helper that another file extends with methods named test…, and an extension of
+    /// XCTestCase with a helper named test…, make no suite (#659).
+    @Test func anImpactMapTakesNoHelperForASuite() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: [], files: [:], wholeSuites: true)
+        let sources: [String: String] = [
+            "AppTests/Shared.swift": "import XCTest\nprotocol SharedTests {}\nextension SharedTests { func testA() {} }",
+            "AppTests/More.swift": "import XCTest\nextension SharedTests { func testB() {} }\nextension Helper { func testC() {} }",
+            "AppTests/Helper.swift": "import XCTest\nstruct Helper {}\nextension Helper { func testValue() {} }",
+            "AppTests/XCTestCase+URL.swift": "import XCTest\nextension XCTestCase { func testableURL(_ s: String) -> URL? { URL(string: s) } }",
+            "AppTests/DynTests.swift": "import XCTest\nimport Testing\n@Suite struct R1 { @Test func a() {} }\nfinal class DynTests: XCTestCase {}",
+            "AppTests/Base.swift": "import XCTest\nimport Testing\n@Suite struct R2 { @Test func a() {} }\nclass EmptyBase: XCTestCase {}\nfinal class UnderEmptyTests: EmptyBase {}",
+            "AppTests/Smoke.swift": "import XCTest\nimport Testing\nextension XCTestCase { @Test func smoke() {} }",
+            "AppTests/Leaks.swift": "import XCTest\nextension XCTestCase { @objc func testNoLeaks() {} }\nfinal class ATests: XCTestCase { func testA() {} }",
+            "AppTests/Obj.swift": "import XCTest\nextension NSObject { func testValue() {} }\nfinal class BTests: XCTestCase { func testB() {} }",
+        ]
+        func select(_ file: String) -> ImpactMap.Selection {
+            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+        }
+        for helper in ["AppTests/Shared.swift", "AppTests/Helper.swift"] {
+            guard case let .all(reasons) = select(helper) else { Issue.record("\(helper) chose a suite"); continue }
+            #expect(reasons.first?.contains("is a test helper") == true, "\(reasons)")
+        }
+        for unknown in ["AppTests/DynTests.swift", "AppTests/Base.swift"] {
+            guard case let .all(reasons) = select(unknown) else { Issue.record("\(unknown) chose a suite"); continue }
+            #expect(reasons.contains { $0.contains("declares the class") }, "\(reasons)")
+        }
+        // Methods named test… added to XCTestCase or NSObject: every suite may inherit them
+        for file in ["AppTests/Leaks.swift", "AppTests/Obj.swift"] {
+            guard case let .all(reasons) = select(file) else { Issue.record("\(file) chose a suite"); continue }
+            #expect(reasons.contains { $0.contains("every suite may inherit or use them") }, "\(reasons)")
+        }
+    }
+
+    /// `--select-tests impact`: a struct of a changed file whose Swift Testing tests another file adds is a suite (#659).
+    @Test func anImpactMapTakesAStructWithTestsElsewhereForASuite() {
+        let sources: [String: String] = [
+            "AppTests/Rules.swift": "import Testing\nstruct Rules { static let limit = 3 }\n@Suite struct Other { @Test func a() {} }",
+            "AppTests/Rules+Tests.swift": "import Testing\nextension Rules { @Test func b() {} }",
+            "AppTests/Kept.swift": "import Testing\nstruct Kept { static let limit = 3 }\n@Suite struct Other2 { @Test func a() {} }",
+        ]
+        func select(_ file: String, _ map: ImpactMap) -> ImpactMap.Selection {
+            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+        }
+        let empty = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: [], files: [:], wholeSuites: true)
+        #expect(select("AppTests/Rules.swift", empty) == .suites(["AppTests/Other", "AppTests/Rules"], newSuites: ["Other", "Rules"]))
+        // A suite of the map (whose tests the test files do not show)
+        let mapped = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: ["AppTests/Kept"], files: [:], wholeSuites: true)
+        #expect(select("AppTests/Kept.swift", mapped) == .suites(["AppTests/Kept", "AppTests/Other2"], newSuites: ["Other2"]))
+    }
+
+    /// `--select-tests impact`: the Swift name of a suite written in backticks, or nil for a raw identifier (#659).
+    @Test func anImpactMapReadsNamesInBackticks() {
+        #expect(ImpactMap.plainIdentifier("Cart") == "Cart")
+        #expect(ImpactMap.plainIdentifier("`Cart`") == "Cart")
+        #expect(ImpactMap.plainIdentifier("`_private`") == "_private")
+        #expect(ImpactMap.plainIdentifier("`a_b9`") == "a_b9")
+        for raw in ["`9lives`", "`a b`", "`a-b`", "``", "`Cart"] { #expect(ImpactMap.plainIdentifier(raw) == nil, "\(raw)") }
+    }
+
+    /// `--select-tests impact`: only Swift files of test paths that are built count as test files; two suites of the
+    /// map in one changed file are both taken from it (#659).
+    @Test func anImpactMapReadsOnlyTheTestFilesThatAreBuilt() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: false, suites: ["AppTests/CartTests", "AppTests/PriceTests", "WidgetTests/W"], files: [:], wholeSuites: true)
+        let cart = "import XCTest\nfinal class CartTests: XCTestCase { func testA() {} }\nfinal class PriceTests: XCTestCase { func testB() {} }"
+        let sources: [String: String] = [
+            "AppTests/CartTests.swift": cart,
+            "docs/SnippetTests/Snippet.swift": "import XCTest\nfinal class SnippetSubTests: CartTests {}",
+            "AppTests/Template.swift.txt": "import XCTest\nfinal class TemplateSubTests: CartTests {}",
+            "App/Helpers.swift": "import XCTest\nfinal class AppSubTests: CartTests {}",
+        ]
+        let selection = map.selection(changed: ["AppTests/CartTests.swift"], source: { sources[$0] }, testTargets: ["AppTests", "WidgetTests"],
+                                      testFiles: Array(sources.keys), sourceAtMapCommit: { $0 == "AppTests/CartTests.swift" ? cart : nil },
+                                      declaredOnceInTree: { _ in true })
+        #expect(selection == .suites(["AppTests/CartTests", "AppTests/PriceTests"], newSuites: []))
+    }
+
     /// `--stop-when-gate-decided`: the gates' result is decided when no result of the mutants still to come can change it.
     @Test func aGateIsDecidedWhenTheMutantsStillToComeCannotChangeIt() {
         let results = ConfigJournalAndReportTests.report([(.killed, "A.swift"), (.killed, "A.swift"), (.survived, "A.swift"), (.notReached, "B.swift")]).results

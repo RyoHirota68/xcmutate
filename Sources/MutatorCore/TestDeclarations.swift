@@ -27,6 +27,23 @@ public enum TestImports {
     }
 }
 
+public struct DeclaredClass: Sendable, Equatable, Hashable {
+    public var name: String
+    /// The first name of the inheritance clause, without its module and generic arguments (`BaseTests<Int>` is
+    /// `BaseTests`): the superclass, or a protocol. Nil without an inheritance clause.
+    public var firstInherited: String?
+    /// Marked `@objc(Name)`: XCTest knows the class by that name, not by its Swift name.
+    public var objcRenamed = false
+    /// Declared `final`: no class can inherit from it.
+    public var isFinal = false
+    /// Declared `private` or `fileprivate`: the Objective-C runtime, through which XCTest finds the class, may know it by
+    /// a mangled name.
+    public var isPrivate = false
+    /// The first inherited name was written with a module or an outer type (`TestKit.ContractTests`): the plain name
+    /// may be another type of the tree.
+    public var firstInheritedQualified = false
+}
+
 public struct TestDeclarations: Sendable, Equatable {
     /// Types declared or extended in the file (at any nesting level) with the names of their inheritance clauses.
     public var types: [String: Set<String>] = [:]
@@ -43,6 +60,21 @@ public struct TestDeclarations: Sendable, Equatable {
     public var sharedDeclarations: [String] = []
     /// Test types declared as classes without `final`: other files may subclass them and inherit their tests.
     public var openTestClasses: Set<String> = []
+    /// Types declared inside another type or extension, or extended by a qualified name (`extension Outer.Inner`):
+    /// their test identifier is not `Target/Name`.
+    public var nestedTypes: Set<String> = []
+    /// Each class declared in the file (at any nesting level, two of one name each listed) with the first name of its
+    /// inheritance clause: its superclass, or a protocol; nil without an inheritance clause.
+    public var classes: [DeclaredClass] = []
+    /// Types that hold Swift Testing tests: marked `@Suite`, or holding an `@Test` function.
+    public var swiftTestingTypes: Set<String> = []
+    /// Types declared (not only extended) in the file, at any nesting level.
+    public var declaredTypes: Set<String> = []
+    /// Protocols declared at file level.
+    public var protocols: Set<String> = []
+    /// Type aliases declared in the file (at any level), with the plain name of the type they stand for, without
+    /// module and generic arguments (`typealias MemoryBase = BaseStoreTests<MemoryStore>` is `BaseStoreTests`).
+    public var typeAliases: [String: String] = [:]
 
     public static func scan(source: String) -> TestDeclarations {
         final class Visitor: SyntaxVisitor {
@@ -58,18 +90,38 @@ public struct TestDeclarations: Sendable, Equatable {
                 }
             }
 
-            func add(_ name: String, _ inheritance: InheritanceClauseSyntax?, _ attributes: AttributeListSyntax) {
+            func add(_ name: String, _ inheritance: InheritanceClauseSyntax?, _ attributes: AttributeListSyntax, qualified: Bool = false, extending: Bool = false) {
+                if !typeStack.isEmpty || qualified { result.nestedTypes.insert(name) }
+                if !extending { result.declaredTypes.insert(name) }
                 let inherited = Set((inheritance?.inheritedTypes ?? []).map { $0.type.trimmedDescription.split(separator: ".").last.map(String.init) ?? "" })
                 result.types[name, default: []].formUnion(inherited)
                 if attributeNames(attributes).contains(where: { $0 == "Suite" || $0 == "Testing.Suite" }) {
                     result.declaresTests = true
                     result.testTypes.insert(name)
+                    result.swiftTestingTypes.insert(name)
                 }
                 typeStack.append(name)
             }
 
             override func visit(_ node: ClassDeclSyntax) -> SyntaxVisitorContinueKind {
                 add(node.name.text, node.inheritanceClause, node.attributes)
+                var qualified = false
+                let first = node.inheritanceClause?.inheritedTypes.first.map { inherited -> String in
+                    // `@unchecked Sendable`, `@MainActor P`: the type under the attributes
+                    var type = inherited.type
+                    while let attributed = type.as(AttributedTypeSyntax.self) { type = attributed.baseType }
+                    if let member = type.as(MemberTypeSyntax.self) { qualified = true; return member.name.text }
+                    if let identifier = type.as(IdentifierTypeSyntax.self) { return identifier.name.text }
+                    return type.trimmedDescription
+                }
+                let objcRenamed = node.attributes.contains { element in
+                    guard case let .attribute(attribute) = element else { return false }
+                    return attribute.attributeName.trimmedDescription == "objc" && attribute.arguments != nil
+                }
+                result.classes.append(DeclaredClass(name: node.name.text, firstInherited: first, objcRenamed: objcRenamed,
+                                                    isFinal: node.modifiers.contains { $0.name.text == "final" },
+                                                    isPrivate: node.modifiers.contains { ["private", "fileprivate"].contains($0.name.text) },
+                                                    firstInheritedQualified: qualified))
                 classDepth += 1
                 return .visitChildren
             }
@@ -80,10 +132,22 @@ public struct TestDeclarations: Sendable, Equatable {
             override func visitPost(_ node: EnumDeclSyntax) { typeStack.removeLast() }
             override func visit(_ node: ActorDeclSyntax) -> SyntaxVisitorContinueKind { add(node.name.text, node.inheritanceClause, node.attributes); return .visitChildren }
             override func visitPost(_ node: ActorDeclSyntax) { typeStack.removeLast() }
+            override func visit(_ node: ProtocolDeclSyntax) -> SyntaxVisitorContinueKind {
+                if typeStack.isEmpty { result.protocols.insert(node.name.text) }
+                return .skipChildren
+            }
+            override func visit(_ node: TypeAliasDeclSyntax) -> SyntaxVisitorContinueKind {
+                var type = node.initializer.value
+                while let attributed = type.as(AttributedTypeSyntax.self) { type = attributed.baseType }
+                let target = type.as(MemberTypeSyntax.self)?.name.text ?? type.as(IdentifierTypeSyntax.self)?.name.text ?? type.trimmedDescription
+                result.typeAliases[node.name.text] = target
+                return .skipChildren
+            }
             override func visit(_ node: ExtensionDeclSyntax) -> SyntaxVisitorContinueKind {
                 // `extension Outer.Inner` extends `Inner`; an extension of a class may hold test methods too
-                let name = node.extendedType.trimmedDescription.split(separator: ".").last.map(String.init) ?? ""
-                add(name, node.inheritanceClause, node.attributes)
+                let parts = node.extendedType.trimmedDescription.split(separator: ".")
+                let name = parts.last.map(String.init) ?? ""
+                add(name, node.inheritanceClause, node.attributes, qualified: parts.count > 1, extending: true)
                 classDepth += 1
                 return .visitChildren
             }
@@ -97,6 +161,7 @@ public struct TestDeclarations: Sendable, Equatable {
                 }
                 if classDepth > 0, node.name.text.hasPrefix("test") { result.declaresTests = true }
                 if isTest || (classDepth > 0 && node.name.text.hasPrefix("test")), let type = typeStack.last { result.testTypes.insert(type) }
+                if isTest, let type = typeStack.last { result.swiftTestingTypes.insert(type) }
                 return .visitChildren
             }
         }
