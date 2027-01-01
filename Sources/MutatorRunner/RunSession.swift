@@ -901,7 +901,9 @@ public final class RunSession {
         if let listed = try? Subprocess.capture(listing, timeout: 300, interruptedBy: stop), listed.status == 0 {
             return inside.intersection(listed.output.split(separator: "\0").map(String.init))
         }
-        if let probe = try? Subprocess.capture(["git", "-C", root.path, "rev-parse", "--is-inside-work-tree"], timeout: 60, interruptedBy: stop),
+        // git's messages in English, which is what they are read for (as `GitOwnership.refusal` reads them)
+        let probeCommand = ["/usr/bin/env", "-u", "LANGUAGE", "LC_ALL=C", "git", "-C", root.path, "rev-parse", "--is-inside-work-tree"]
+        if let probe = try? Subprocess.capture(probeCommand, timeout: 60, interruptedBy: stop),
            probe.status != 0, probe.output.contains("not a git repository") {
             return inside
         }
