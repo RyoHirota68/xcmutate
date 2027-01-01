@@ -858,7 +858,8 @@ struct LoopControlInitializationTests {
     /// `continue` → `break` outside a `switch` leaves the loop. A `while` or `repeat` loop that nothing else leaves may
     /// never end for the compiler, and then the `break` reaches a point that was unreachable: the end of a function that
     /// returns a value, of an `init`, of a `guard`'s `else`, or an exit where a `defer` reads a variable (#675). Each
-    /// `continue` says whether its mutant is made (`// made`) or not (`// skipped`, the `break` does not compile).
+    /// `continue` says whether its mutant is made (`// made`) or not: `// skipped` (the `break` does not compile) or
+    /// `// cautious` (the `break` would compile, but the check does not show it).
     static let fallingOffProgram = """
     struct Failure: Error {}
     func next(_ x: Int) throws -> Int { if x > 100 { throw Failure() }; return x + 1 }
@@ -1166,6 +1167,325 @@ struct LoopControlInitializationTests {
         return -1
         #endif
     }
+    // A continue inside a switch: the break leaves only the switch
+    func inASwitch(_ values: [Int]) -> Int {
+        var index = 0
+        while true {
+            index += 1
+            switch index {
+            case 1: continue // made
+            default: break
+            }
+            return index + values.count
+        }
+    }
+    // Which breaks leave the loop (a `defer` would otherwise make the mutant not made)
+    func leftByABreak(_ values: [Int]) {
+        defer { print("done") }
+        var index = 0
+        while true {
+            index += 1
+            if index > 50 { break }
+            if index < values.count { continue } // made
+            return
+        }
+    }
+    func leftByALabeledBreak(_ values: [Int]) {
+        defer { print("done") }
+        var index = 0
+        outer: while true {
+            for value in values where value < 0 { break outer }
+            index += 1
+            if index < values.count { continue } // made
+            return
+        }
+    }
+    func breaksOfInnerStatements(_ values: [Int]) {
+        var found: Int
+        defer { print(found) }
+        var index = 0
+        while true {
+            index += 1
+            switch index {
+            case 0: break
+            default: print(index)
+            }
+            for value in values where value < 0 { break }
+            inner: for value in values where value > 100 { break inner }
+            while index > 100 { break }
+            repeat { break } while index > 100
+            if index < values.count { continue } // skipped
+            found = index
+            return
+        }
+    }
+    // The end of an outer loop's body goes on with that loop
+    func inAnOuterWhile(_ values: [Int]) -> Int {
+        while true {
+            var index = 0
+            while true {
+                index += 1
+                if index < values.count { continue } // made
+                return index
+            }
+        }
+    }
+    func inAnOuterRepeat(_ values: [Int]) -> Int {
+        repeat {
+            var index = 0
+            while true {
+                index += 1
+                if index < values.count { continue } // made
+                return index
+            }
+        } while true
+    }
+    struct Drain {
+        let count: Int
+        init(_ values: [Int]) {
+            count = values.count
+            for value in values {
+                var index = 0
+                while true {
+                    index += 1
+                    if index < value { continue } // made
+                    return
+                }
+            }
+        }
+    }
+    func aClosureWithATypeThatOnlyThrows() -> () throws -> Int {
+        let pick = { () throws -> Int in
+            var index = 0
+            while true {
+                index += 1
+                if index < 3 { continue } // skipped
+                throw Failure()
+            }
+        }
+        return pick
+    }
+    func aVoidClosureThatStops() -> () -> Void {
+        let stop = { () -> Void in
+            var index = 0
+            while true {
+                index += 1
+                if index < 3 { continue } // made
+                fatalError()
+            }
+        }
+        return stop
+    }
+    // Something after the loop at a higher level
+    struct Chosen {
+        let value: Int
+        init(_ values: [Int], _ flag: Bool) {
+            if flag {
+                var index = 0
+                while true {
+                    index += 1
+                    if index < values.count { continue } // skipped
+                    value = index
+                    return
+                }
+            } else {
+                value = 0
+            }
+            print("chosen")
+        }
+    }
+    struct Getter {
+        var values: [Int]
+        var firstOrZero: Int {
+            if !values.isEmpty {
+                var index = 0
+                while true {
+                    index += 1
+                    if index < values.count { continue } // made
+                    return index
+                }
+            }
+            return 0
+        }
+        // The parameters of a subscript and the value of a setter
+        subscript(limit: Int) -> Int {
+            get { 0 }
+            set {
+                defer { print("done") }
+                var index = 0
+                while index < limit {
+                    index += 1
+                    if index % 2 == 0 { continue } // made
+                    print(index)
+                }
+            }
+        }
+        var total: Int {
+            get { 0 }
+            set {
+                defer { print("done") }
+                var index = 0
+                while index < newValue {
+                    index += 1
+                    if index % 2 == 0 { continue } // made
+                    print(index)
+                }
+            }
+        }
+        func readsSelf() {
+            defer { print("done") }
+            var index = 0
+            while index < self.values.count {
+                index += 1
+                if index % 2 == 0 { continue } // made
+                print(index)
+            }
+        }
+    }
+    func assignedBeforeTheBranch(_ values: [Int], _ flag: Bool) -> Int {
+        let result: Int
+        result = 5
+        if flag {
+            var index = 0
+            while true {
+                index += 1
+                if index < values.count { continue } // made
+                return index
+            }
+        }
+        return result
+    }
+    func followedInAGuard(_ values: [Int], _ flag: Bool) {
+        guard values.isEmpty else {
+            if flag {
+                var index = 0
+                while true {
+                    index += 1
+                    if index < values.count { continue } // made
+                    return
+                }
+            }
+            print("not empty")
+            return
+        }
+    }
+    func readUninitializedInAGuard(_ values: [Int], _ flag: Bool) {
+        let result: Int
+        guard values.isEmpty else {
+            if flag {
+                var index = 0
+                while true {
+                    index += 1
+                    if index < values.count { continue } // skipped
+                    return
+                }
+            } else {
+                result = 1
+            }
+            print(result)
+            return
+        }
+        result = 0
+        print(result)
+    }
+    // A loop in an active clause of an `#if`
+    func inAnActiveClause(_ values: [Int]) {
+        var index = 0
+        #if swift(>=5.0)
+        while true {
+            index += 1
+            if index < values.count { continue } // made
+            return
+        }
+        #endif
+    }
+    func readsAParameterInAnActiveClause(_ values: [Int]) {
+        defer { print("done") }
+        var index = 0
+        #if swift(>=5.0)
+        while index < values.count {
+            index += 1
+            if index % 2 == 0 { continue } // made
+            print(index)
+        }
+        #endif
+    }
+    // Conditions that are not folded, and one that is
+    func matchedByTheCondition(_ values: [Int?]) {
+        var iterator = values.makeIterator()
+        defer { print("done") }
+        while case let value?? = iterator.next() {
+            if value < 0 { continue } // made
+            print(value)
+        }
+    }
+    func readByTheRepeatCondition(_ values: [Int]) {
+        defer { print("done") }
+        var index = 0
+        repeat {
+            index += 1
+            if index < 2 { continue } // made
+            print(index)
+        } while index < values.count
+    }
+    func aParameterHidden(_ values: [Int]) -> Int {
+        let values = true
+        var index = 0
+        while values {
+            index += 1
+            if index < 3 { continue } // skipped
+            return index
+        }
+    }
+    func closureParameters() -> [(Int) -> Void] {
+        let named: (Int) -> Void = { limit in
+            defer { print("done") }
+            var index = 0
+            while index < limit {
+                index += 1
+                if index % 2 == 0 { continue } // made
+                print(index)
+            }
+        }
+        let typed = { (limit: Int) in
+            defer { print("done") }
+            var index = 0
+            while index < limit {
+                index += 1
+                if index % 2 == 0 { continue } // made
+                print(index)
+            }
+        }
+        let anonymous: (Int) -> Void = {
+            defer { print("done") }
+            var index = 0
+            while index < $0 {
+                index += 1
+                if index % 2 == 0 { continue } // made
+                print(index)
+            }
+        }
+        return [named, typed, anonymous]
+    }
+    // A local type cannot read the function's parameters: `limit` is its property, which the check does not follow
+    func aPropertyNamedAsAParameter(_ limit: Int) {
+        struct Local {
+            var limit = 3
+            var value: Int {
+                get { 0 }
+                set {
+                    defer { print("done") }
+                    var index = 0
+                    while index < limit {
+                        index += 1
+                        if index % 2 == 0 { continue } // cautious
+                        print(index)
+                    }
+                }
+            }
+        }
+        _ = Local()
+    }
     func insideAnOuterLoop(_ values: [Int]) -> Int {
         var total = 0
         for value in values {
@@ -1199,7 +1519,8 @@ struct LoopControlInitializationTests {
     @Test func aContinueIsNotTurnedIntoABreakThatReachesAnUnreachableEnd() {
         let made = generate(Self.fallingOffProgram, options: GeneratorOptions(operators: [.loopControl])).mutants
             .filter { $0.original == "continue" }.map(\.start.line)
-        #expect(Self.fallingOffMarked("made").count == 14 && Self.fallingOffMarked("skipped").count == 17)
+        #expect(Self.fallingOffMarked("made").count == 34 && Self.fallingOffMarked("skipped").count == 22
+            && Self.fallingOffMarked("cautious").count == 1)
         #expect(made == Self.fallingOffMarked("made"))
     }
 
@@ -1212,11 +1533,19 @@ struct LoopControlInitializationTests {
             try #require(original.status == 0, "the original must compile:\n\(original.output)")
             let messages = ["missing return", "missing call to another never-returning function",
                             "without initializing all stored properties", "before being initialized", "must not fall through"]
-            for line in Self.fallingOffMarked("skipped") {
+            func asBreak(_ line: Int) throws -> (status: Int32, output: String, executable: String) {
                 var lines = Self.fallingOffProgram.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
                 lines[line - 1] = lines[line - 1].replacingOccurrences(of: "continue", with: "break")
-                let mutated = try compileSwift(lines.joined(separator: "\n"), in: directory, name: "break\(line)", arguments: ["-swift-version", "5"])
+                return try compileSwift(lines.joined(separator: "\n"), in: directory, name: "break\(line)", arguments: ["-swift-version", "5"])
+            }
+            for line in Self.fallingOffMarked("skipped") {
+                let mutated = try asBreak(line)
                 #expect(mutated.status != 0 && messages.contains { mutated.output.contains($0) }, "line \(line):\n\(mutated.output)")
+            }
+            // Not made although its `break` compiles: the mark cannot hide a real failure
+            for line in Self.fallingOffMarked("cautious") {
+                let mutated = try asBreak(line)
+                #expect(mutated.status == 0, "line \(line):\n\(mutated.output)")
             }
             let result = FileProcessor(options: GeneratorOptions(operators: [.loopControl])).process(source: Self.fallingOffProgram, file: "main.swift", firstID: 0)
             expectValidInstrumentation(result)

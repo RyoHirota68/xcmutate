@@ -420,7 +420,7 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
     /// if the loop ends, and Swift warns that they never do), no `defer` comes before the loop, it is not in the `else`
     /// of a `guard`, and either nothing follows it up to the end of the body of the function or closure (or an outer
     /// loop, which goes on) and that body returns nothing (a `func` without a return type or with `Void`, a `set` /
-    /// `willSet` / `didSet`, a closure with a `-> Void` or with a `return` of its own and none of a value), or
+    /// `willSet` / `didSet`, a closure with `-> Void` or with a bare `return` of its own), or
     /// something follows it at a higher level that reads no variable declared without a value before it, outside an
     /// `init`. A local declaration other than a variable, and an `#if`, after the loop do not count as following it;
     /// a `break` inside an `#if` does not count as leaving it (its clause may not be compiled).
@@ -437,16 +437,16 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         let labeled = loop.parent?.as(LabeledStmtSyntax.self)
         if leavesByBreak(loop, label: labeled.map { name(of: $0.label) }) { return false }
         if conditionIsNotFolded(loop) { return false }
-        // A statement that can make the point after it reachable: not a local declaration other than a variable, not an `#if`
+        // A statement that can make the point after it reachable: not a local declaration other than a variable (an `#if`
+        // is a declaration too)
         func follows(_ statement: CodeBlockItemSyntax) -> Bool {
-            if statement.item.is(IfConfigDeclSyntax.self) { return false }
-            if let decl = statement.item.as(DeclSyntax.self) { return decl.is(VariableDeclSyntax.self) }
-            return true
+            statement.item.as(DeclSyntax.self).map { $0.is(VariableDeclSyntax.self) } ?? true
         }
         var followers: [Syntax] = []          // statements after the loop at a higher level than its own list
         var uninitialized: Set<String> = []   // variables declared without a value before the loop (not assigned plainly there)
         var item = labeled.map(Syntax.init) ?? loop
         var ownList = true
+        var leftTheGuard = false  // the statements after a `guard` are not reached from its `else`
         // Whether it ends well when something follows at a higher level: nothing there reads a variable left without a value
         func followersEndWell() -> Bool {
             !followers.contains { !referencedNames(in: $0).isDisjoint(with: uninitialized) }
@@ -460,15 +460,14 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
                     // Statements after the loop in its own list run only if it ends: not examined (the mutant is made)
                     if !after.isEmpty { return false }
                     ownList = false
-                } else {
+                } else if !leftTheGuard {
                     followers += after.map(Syntax.init)
                 }
                 if statements[..<index].contains(where: { $0.item.is(DeferStmtSyntax.self) }) { return true }
                 var assigned: Set<String> = []
                 for statement in statements[..<index].reversed() {
                     if let name = assignedName(statement) { assigned.insert(name) }
-                    for inner in statementsOpeningIfConfig(statement) {
-                        guard let variable = inner.item.as(VariableDeclSyntax.self) else { continue }
+                    for variable in statementsOpeningIfConfig(statement).compactMap({ $0.item.as(VariableDeclSyntax.self) }) {
                         for (name, _) in uninitializedNames(variable) where !assigned.contains(name) { uninitialized.insert(name) }
                     }
                 }
@@ -476,20 +475,25 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             if parent.is(ForStmtSyntax.self) || parent.is(WhileStmtSyntax.self) || parent.is(RepeatStmtSyntax.self) {
                 return !followersEndWell()
             }
-            if parent.is(GuardStmtSyntax.self) { return followers.isEmpty || !followersEndWell() }
+            if parent.is(GuardStmtSyntax.self) {
+                // Without a statement after the loop in the `else`, the `break` falls through the `guard`. With one, the
+                // variables declared further out still count, so the walk goes on
+                if followers.isEmpty { return true }
+                leftTheGuard = true
+            }
             let endsWell: Bool
             if let closure = parent.as(ClosureExprSyntax.self) {
                 let clause = closure.signature?.returnClause
-                endsWell = returnsNothing(clause) && !returns(Syntax(closure.statements), aValue: true)
-                    && (clause != nil || returns(Syntax(closure.statements), aValue: false))
+                // (a bare `return` cannot be in a closure that returns a value)
+                endsWell = returnsNothing(clause) && (clause != nil || hasBareReturn(Syntax(closure.statements)))
             } else if let function = parent.as(FunctionDeclSyntax.self) {
                 endsWell = returnsNothing(function.signature.returnClause)
             } else if let accessor = parent.as(AccessorDeclSyntax.self) {
                 endsWell = [.keyword(.set), .keyword(.willSet), .keyword(.didSet)].contains(accessor.accessorSpecifier.tokenKind)
             } else if parent.is(InitializerDeclSyntax.self) {
                 return true
-            } else if (parent.isProtocol(DeclSyntaxProtocol.self) && !parent.is(IfConfigDeclSyntax.self)) || parent.is(SourceFileSyntax.self) {
-                // A getter written without `get`, a subscript, top-level code (a `deinit` is never mutated)
+            } else if parent.isProtocol(DeclSyntaxProtocol.self) && !parent.is(IfConfigDeclSyntax.self) {
+                // A getter written without `get`, a subscript (a `deinit` is never mutated)
                 endsWell = false
             } else {
                 item = parent
@@ -497,6 +501,7 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
             }
             return !(followers.isEmpty ? endsWell : followersEndWell())
         }
+        // Top-level code
         return true
     }
 
@@ -518,13 +523,10 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         var item = loop
         while let parent = item.parent {
             if let list = parent.as(CodeBlockItemListSyntax.self) {
-                for statement in list {
-                    if statement.id == item.id { break }
-                    for inner in statementsOpeningIfConfig(statement) {
-                        if let variable = inner.item.as(VariableDeclSyntax.self) {
-                            declared.formUnion(variable.bindings.flatMap { boundNames(in: Syntax($0.pattern)) })
-                        }
-                    }
+                let statements = Array(list)
+                let index = statements.firstIndex { $0.id == item.id } ?? statements.count
+                for variable in statements[..<index].flatMap(statementsOpeningIfConfig).compactMap({ $0.item.as(VariableDeclSyntax.self) }) {
+                    declared.formUnion(variable.bindings.flatMap { boundNames(in: Syntax($0.pattern)) })
                 }
             }
             if let closure = parent.as(ClosureExprSyntax.self) {
@@ -552,15 +554,14 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
                 parameters.insert(accessor.parameters.map { name(of: $0.name) } ?? (accessor.accessorSpecifier.tokenKind == .keyword(.didSet) ? "oldValue" : "newValue"))
                 // (a subscript's accessor goes on to the subscript's parameters)
             }
-            if parent.isProtocol(DeclSyntaxProtocol.self) && !parent.is(IfConfigDeclSyntax.self) && !parent.is(AccessorDeclSyntax.self) && !parent.is(VariableDeclSyntax.self) { break }
+            if parent.isProtocol(DeclSyntaxProtocol.self) && !parent.is(IfConfigDeclSyntax.self) && !parent.is(AccessorDeclSyntax.self) { break }
             item = parent
         }
-        parameters.remove("_")
         parameters.subtract(declared)
+        // (`self` is read implicitly too: a bare name that is not local may be a property, but it may also be a global
+        // constant, so only an explicit `self` counts)
         let read = conditions.reduce(into: Set<String>()) { $0.formUnion(referencedNames(in: $1)) }
-        // `self` is read implicitly too: a bare name that is not local may be a property, but it may also be a global
-        // constant, so only an explicit `self` counts
-        return !read.isDisjoint(with: parameters) || conditions.contains { $0.tokens(viewMode: .sourceAccurate).contains { $0.tokenKind == .keyword(.self) } }
+        return !read.isDisjoint(with: parameters)
     }
 
     /// Whether a `break` in the loop leaves it: an unlabeled one whose innermost loop or `switch` is the loop, or one
@@ -602,20 +603,18 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         return ["Void", "()", "Swift.Void"].contains(clause.type.trimmedDescription.filter { !$0.isWhitespace })
     }
 
-    /// Whether a closure's statements hold a `return` of a value, or a bare `return` (not in a closure or function inside them).
-    private static func returns(_ node: Syntax, aValue: Bool) -> Bool {
+    /// Whether a closure's statements hold a bare `return` (not in a closure or function inside them).
+    private static func hasBareReturn(_ node: Syntax) -> Bool {
         final class Finder: SyntaxVisitor {
-            let aValue: Bool
             var found = false
-            init(aValue: Bool) { self.aValue = aValue; super.init(viewMode: .sourceAccurate) }
             override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
             override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
             override func visit(_ node: ReturnStmtSyntax) -> SyntaxVisitorContinueKind {
-                if (node.expression != nil) == aValue { found = true }
+                if node.expression == nil { found = true }
                 return .skipChildren
             }
         }
-        let finder = Finder(aValue: aValue)
+        let finder = Finder(viewMode: .sourceAccurate)
         finder.walk(node)
         return finder.found
     }
