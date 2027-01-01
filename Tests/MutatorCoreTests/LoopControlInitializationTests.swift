@@ -1074,6 +1074,98 @@ struct LoopControlInitializationTests {
             return total
         }
     }
+    func aVarNeverWritten(_ values: [Int]) -> Int {
+        var forever = true
+        var index = 0
+        while forever {
+            index += 1
+            if index < values.count { continue } // skipped
+            return index
+        }
+    }
+    // A condition that reads a parameter or binds a value is not folded: the point after the loop is reachable already
+    func boundByTheCondition(_ values: [Int]) {
+        var iterator = values.makeIterator()
+        defer { print("done") }
+        while let value = iterator.next() {
+            if value < 0 { continue } // made
+            print(value)
+        }
+    }
+    struct Total {
+        var sum = 0
+        let count: Int
+        init(_ values: [Int]) {
+            count = values.count
+            var index = 0
+            while index < values.count {
+                index += 1
+                if values[index - 1] < 0 { continue } // made
+                sum += values[index - 1]
+            }
+        }
+    }
+    // Something after the loop at a higher level
+    func readAfterTheBranch(_ values: [Int], _ flag: Bool) -> Int {
+        let result: Int
+        if flag {
+            var index = 0
+            while true {
+                index += 1
+                if index < values.count { continue } // skipped
+                return index
+            }
+        } else {
+            result = 5
+        }
+        return result
+    }
+    func returnsAfterTheBranch(_ values: [Int], _ flag: Bool) -> Int {
+        if flag {
+            var index = 0
+            while true {
+                index += 1
+                if index < values.count { continue } // made
+                return index
+            }
+        }
+        return 0
+    }
+    func aFunctionAfterTheLoop(_ values: [Int]) -> Int {
+        var index = 0
+        while true {
+            index += 1
+            if index < values.count { continue } // skipped
+            return index
+        }
+        func helper() {}
+    }
+    func aClosureThatOnlyThrows() -> () throws -> Int {
+        let pick: () throws -> Int = {
+            var index = 0
+            while true {
+                index += 1
+                if index < 3 { continue } // skipped
+                throw Failure()
+            }
+        }
+        return pick
+    }
+    // A clause of an `#if` may not be compiled (here `DEBUG` is not set)
+    func aBreakInsideIfConfig(_ values: [Int]) -> Int {
+        var index = 0
+        while true {
+            #if DEBUG
+            if index > 50 { break }
+            #endif
+            index += 1
+            if index < values.count { continue } // skipped
+            return index
+        }
+        #if DEBUG
+        return -1
+        #endif
+    }
     func insideAnOuterLoop(_ values: [Int]) -> Int {
         var total = 0
         for value in values {
@@ -1107,7 +1199,7 @@ struct LoopControlInitializationTests {
     @Test func aContinueIsNotTurnedIntoABreakThatReachesAnUnreachableEnd() {
         let made = generate(Self.fallingOffProgram, options: GeneratorOptions(operators: [.loopControl])).mutants
             .filter { $0.original == "continue" }.map(\.start.line)
-        #expect(Self.fallingOffMarked("made").count == 11 && Self.fallingOffMarked("skipped").count == 12)
+        #expect(Self.fallingOffMarked("made").count == 14 && Self.fallingOffMarked("skipped").count == 17)
         #expect(made == Self.fallingOffMarked("made"))
     }
 
