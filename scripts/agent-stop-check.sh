@@ -22,13 +22,19 @@
 # Exit status 0 lets the agent stop; 2 (with the problems on standard error, at most 40 lines; the text of a match of
 # the search for secrets is left out) makes Claude Code continue the turn, so that the agent fixes them. The same
 # problems (the failing checks and the files they name) block a session at most twice. What was not checked (a script
-# that the branch changed, problems that blocked twice) is said in a systemMessage on standard output. Run by hand (no hook input), it
-# checks the worktree of the current directory, every time.
+# that the branch changed, problems that blocked twice) is said in a systemMessage on standard output.
+#
+# The hook in .claude/settings.json passes --hook: only then is standard input read, to its end, as the hook's JSON.
+# Run by hand (without --hook), it reads nothing from standard input, which in an agent's shell is often a pipe that
+# never closes (#685), and checks the worktree of the current directory, every time.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 
 input=""
-[[ -t 0 ]] || input="$(cat 2>/dev/null || true)"   # the hook's JSON: session_id, transcript_path
+if [[ "${1:-}" == --hook ]]; then
+  input="$(cat 2>/dev/null || true)"   # the hook's JSON: session_id, transcript_path
+fi
+exec </dev/null   # nothing below reads the caller's standard input
 session="" tops=()
 if [[ -n "$input" ]]; then
   # The session id, then the directories of the files that the session and its subagents edited

@@ -78,7 +78,9 @@ swift test --filter StableKeyTests           # one suite
   when the branch changed them, in about a second. A session that only reads another one's worktree is not stopped.
   When it reports a problem, fix it, or say which one cannot be fixed now and why; it blocks at most twice for the
   same problems. CI's job `repository-checks` runs the same checks on the pull request, for sessions where the hook
-  does not run.
+  does not run. To run them by hand, for example before a push, run `scripts/agent-stop-check.sh` in the worktree:
+  without `--hook` (which the hook passes) it reads nothing from standard input and checks the worktree of the
+  current directory.
 - A review follows [REVIEW.md](REVIEW.md). When a change touches a file that decides whether a change passes (an
   expected result of a fixture, a check script, a workflow, an assertion of a unit test; `scripts/changed-gates.py`
   lists them), the pull request says why.

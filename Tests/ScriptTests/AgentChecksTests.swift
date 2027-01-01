@@ -87,7 +87,7 @@ import Testing
                 try? FileManager.default.removeItem(at: subagents.deletingLastPathComponent())
             }
             return try sh("cd / && printf '{\"cwd\":\"/\",\"session_id\":\"\(session)\",\"transcript_path\":\"%s\"}' '\(transcript.path)'"
-                + " | '\(AgentChecksTests.hook)'")
+                + " | '\(AgentChecksTests.hook)' --hook")
         }
 
         func remove() {
@@ -263,6 +263,33 @@ import Testing
             let byHand = try repo.sh("scripts/agent-stop-check.sh </dev/null")
             #expect(byHand.status == 2, "\(byHand.output)")
         }
+    }
+
+    /// Run by hand from a shell whose standard input is a pipe that never closes, as an agent's often is, it returns
+    /// and checks the worktree of the current directory; JSON on standard input without --hook is not read (#685).
+    @Test func theStopHookRunByHandDoesNotReadStandardInput() throws {
+        let repo = try Repository()
+        defer { repo.remove() }
+        try repo.write("leak.txt", "see /Users/someone/x\n")
+        // A writer that holds the pipe open without writing; after 30 seconds a guard ends it, so that a run that
+        // reads standard input ends too, late, instead of never
+        let open = try repo.sh(#"""
+            fifo="$(mktemp -u "${TMPDIR:-/tmp}/agent-stop-check-fifo.XXXXXX")" && mkfifo "$fifo" || exit 90
+            sleep 60 >"$fifo" 2>/dev/null & writer=$!
+            ( sleep 30; kill "$writer" 2>/dev/null ) >/dev/null 2>&1 & guard=$!
+            start=$(date +%s)
+            scripts/agent-stop-check.sh <"$fifo"; status=$?
+            echo "seconds: $(( $(date +%s) - start ))"
+            kill "$writer" "$guard" 2>/dev/null; rm -f "$fifo"
+            exit "$status"
+            """#)
+        #expect(open.status == 2, "\(open.output)")
+        #expect(open.output.contains("path or address: leak.txt:1:"), "\(open.output)")
+        let seconds = try #require(open.output.split(separator: "\n").last { $0.hasPrefix("seconds: ") }.flatMap { Int($0.dropFirst(9)) })
+        #expect(seconds < 20, "\(open.output)")
+        // The hook's JSON without --hook: not read, so the session's edits do not decide, the current directory does
+        let piped = try repo.sh(#"printf '{"session_id":"reader","transcript_path":"/nonexistent.jsonl"}' | scripts/agent-stop-check.sh"#)
+        #expect(piped.status == 2, "\(piped.output)")
     }
 
     /// What the search for secrets matched is not repeated to the agent, only where it is.
