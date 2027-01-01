@@ -138,6 +138,100 @@ import Testing
         }
     }
 
+    /// A stopped run is said as such by every git command of the listing, also by the check whether there is a
+    /// repository at all (git's answer there would decide for a walk), and by the check of a work directory.
+    @Test func aStoppedRunIsSaidByEachGitCommand() throws {
+        try withDirectory { base in
+            let root = base.appendingPathComponent("repo")
+            try write("let a = 1\n", "A.swift", in: root)
+            _ = try Subprocess.capture(["git", "-C", root.path, "init", "-q"], interruptedBy: nil)
+            let stop = RunStop()
+            _ = stop.stop(.interrupted)
+            #expect(throws: RunError.self) { _ = try WorkCopy.confirmedOutsideRepository(base.appendingPathComponent("none"), interruptedBy: stop) }
+            #expect(throws: RunError.self) { _ = try WorkCopy.git(["-C", root.path, "rev-parse", "HEAD"], interruptedBy: stop) }
+            // A path outside the repository: git refuses it whether stopped or not, and the check that follows says
+            // that the run was stopped
+            guard case let .unknown(why) = WorkDirectoryGuard.gitTracks(inside: CanonicalPath.of(base.appendingPathComponent("elsewhere")), in: root, interruptedBy: stop) else {
+                Issue.record("a stopped check was not said as unknown")
+                return
+            }
+            #expect(why.contains("interrupted"), "\(why)")
+        }
+    }
+
+    /// A directory outside the repository cannot be checked: git refuses it, and the refusal says so in git's words,
+    /// trimmed.
+    @Test func aWorkDirectoryOutsideTheRepositoryIsNotSaidToBeUntracked() throws {
+        try withDirectory { base in
+            let root = base.appendingPathComponent("repo")
+            try write("let a = 1\n", "A.swift", in: root)
+            _ = try Subprocess.capture(["git", "-C", root.path, "init", "-q"], interruptedBy: nil)
+            _ = try Subprocess.capture(["git", "-C", root.path, "add", "."], interruptedBy: nil)
+            guard case let .unknown(why) = WorkDirectoryGuard.gitTracks(inside: CanonicalPath.of(base.appendingPathComponent("elsewhere")), in: root, interruptedBy: nil) else {
+                Issue.record("a directory outside the repository was taken for one without tracked files")
+                return
+            }
+            #expect(why.hasPrefix("git ls-files ended with status 128: "), "\(why)")
+            #expect(!why.hasSuffix("\n"))
+            #expect(WorkDirectoryGuard.gitTracks(inside: CanonicalPath.of(root.appendingPathComponent("A.swift")), in: root, interruptedBy: nil) == .file("A.swift"))
+        }
+    }
+
+    /// Only git's exit status for a missing repository together with its words means that there is none.
+    @Test func onlyStatus128WithGitsWordsMeansOutsideARepository() {
+        #expect(WorkCopy.saysOutsideRepository(status: 128, errors: "fatal: not a git repository (or any of the parent directories): .git\n"))
+        #expect(!WorkCopy.saysOutsideRepository(status: 1, errors: "fatal: not a git repository (or any of the parent directories): .git\n"))
+        #expect(!WorkCopy.saysOutsideRepository(status: 128, errors: "fatal: not a git repository: /x/.git/worktrees/y\n"))
+    }
+
+    /// The state that --resume compares leaves out the untracked files of the directories it is given, also without
+    /// a marker file in them.
+    @Test func theResumeStateLeavesOutTheExcludedDirectories() throws {
+        try withDirectory { base in
+            let root = base.appendingPathComponent("repo")
+            try write("let a = 1\n", "A.swift", in: root)
+            try write("x\n", "out/journal", in: root)
+            try write("x\n", "out2/kept", in: root)
+            // A commit: the state is read from git's HEAD, its diff and the untracked files
+            for arguments in [["init", "-q"], ["add", "A.swift"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "a"]] {
+                let done = try Subprocess.capture(["git", "-C", root.path] + arguments, interruptedBy: nil)
+                #expect(done.status == 0, "\(arguments): \(done.output)")
+            }
+            let excluded = [root.appendingPathComponent("out")]
+            let before = RunFingerprint.repositoryState(root, excluding: excluded, interruptedBy: nil)
+            #expect(before != nil)
+            try write("y\n", "out/journal", in: root)
+            #expect(RunFingerprint.repositoryState(root, excluding: excluded, interruptedBy: nil) == before)
+            try write("y\n", "out2/kept", in: root)
+            #expect(RunFingerprint.repositoryState(root, excluding: excluded, interruptedBy: nil) != before)
+        }
+    }
+
+    /// Asked only when a path lies in a work directory: a listing without one never lists what git tracks.
+    @Test func trackedFilesAreAskedOnlyForPathsInAWorkDirectory() throws {
+        try withDirectory { base in
+            try write("x\n", "work/journal", in: base)
+            struct Asked: Error {}
+            #expect(try GitPathList.withoutUntrackedInWorkDirectories(["A.swift", "work/journal"], root: base) { throw Asked() } == ["A.swift", "work/journal"])
+            WorkDirectoryInfo.write(to: base.appendingPathComponent("work"), root: base, interruptedBy: nil)
+            #expect(throws: Asked.self) { _ = try GitPathList.withoutUntrackedInWorkDirectories(["A.swift", "work/journal"], root: base) { throw Asked() } }
+            #expect(try GitPathList.withoutUntrackedInWorkDirectories(["A.swift", "work/journal"], root: base) { ["work/journal"] } == ["A.swift", "work/journal"])
+        }
+    }
+
+    /// A build directory skips only its own files: the walk goes on after it.
+    @Test func theWalkGoesOnAfterABuildDirectory() throws {
+        try withDirectory { base in
+            let root = base.appendingPathComponent("plain")
+            let names = (0..<10).map { "d\($0)" }
+            for name in names {
+                try write("x\n", "\(name)/.build/x", in: root)
+                try write("x\n", "\(name)/f.txt", in: root)
+            }
+            #expect(try WorkCopy.listFiles(root: root, interruptedBy: nil).sorted() == names.map { "\($0)/f.txt" })
+        }
+    }
+
     /// Outside a repository every file is taken but those under build directories and the directories excluded, on
     /// whole path components.
     @Test func outsideARepositoryTheDirectoryIsWalked() throws {

@@ -1745,9 +1745,10 @@ public enum ProjectSetup {
     /// of the repository (`preparedCopy`), as for a run with its default scope.
     static func workDirectoryRefusal(_ options: Options) -> WorkDirectoryGuard.Refusal? {
         guard let workDir = options.workDir else { return nil }
-        let copyTop = (try? Subprocess.capture(["git", "-C", options.root.path, "rev-parse", "--show-toplevel"], timeout: 60, interruptedBy: options.stop))
-            .flatMap { $0.status == 0 ? $0.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
-            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        var copyTop: URL?
+        if let top = try? Subprocess.capture(["git", "-C", options.root.path, "rev-parse", "--show-toplevel"], timeout: 60, interruptedBy: options.stop), top.status == 0 {
+            copyTop = URL(fileURLWithPath: top.output.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
         return WorkDirectoryGuard.refusal(directory: resolved(workDir, options), root: options.root, copyRoot: copyTop,
                                           ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: copyTop ?? options.root, interruptedBy: options.stop) },
                                           trackedInside: { WorkDirectoryGuard.gitTracks(inside: $0, in: copyTop ?? options.root, interruptedBy: options.stop) })

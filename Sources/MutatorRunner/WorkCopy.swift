@@ -39,7 +39,7 @@ public enum GitPathList {
     /// per stage (up to three times, #511). Distinct names stay distinct; nothing is trimmed.
     public static func parse(_ listing: String) -> [String] {
         var seen: Set<String> = []
-        return listing.split(separator: "\0").map(String.init).filter { !$0.isEmpty && seen.insert($0).inserted }
+        return listing.split(separator: "\0").map(String.init).filter { seen.insert($0).inserted }
     }
 
     /// `paths` (relative to `root`) without those that git does not track inside a work directory of this tool:
@@ -146,12 +146,10 @@ enum WorkCopy {
         // The work directory is the root itself: nothing of the root may be copied into it
         guard !excluded.contains("") else { return [] }
         func kept(_ path: String) -> Bool { !excluded.contains { GitPathList.isInside(path, $0) } }
-        let listed = try Subprocess.captureSeparatelyOutcome(["git", "-C", root.path, "ls-files", "-z", "-co", "--exclude-standard"], timeout: listingSeconds, interruptedBy: stop)
-        if stop?.isStopped == true { throw RunError.interrupted }
+        let listed = try git(["-C", root.path, "ls-files", "-z", "-co", "--exclude-standard"], interruptedBy: stop)
         if listed.status == 0, !listed.timedOut {
             let paths = try GitPathList.withoutUntrackedInWorkDirectories(GitPathList.parse(String(decoding: listed.output, as: UTF8.self)), root: root) {
-                let tracked = try Subprocess.captureSeparatelyOutcome(["git", "-C", root.path, "ls-files", "-z", "-c"], timeout: listingSeconds, interruptedBy: stop)
-                if stop?.isStopped == true { throw RunError.interrupted }
+                let tracked = try git(["-C", root.path, "ls-files", "-z", "-c"], interruptedBy: stop)
                 guard tracked.status == 0, !tracked.timedOut else {
                     throw ListingFailed(root: root.path, detail: failure("git ls-files -c", tracked.status, tracked.timedOut, tracked.errors))
                 }
@@ -187,9 +185,22 @@ enum WorkCopy {
     /// taken for that: a repository that git refuses, a `.git` file whose `gitdir:` is gone (`not a git repository:
     /// <path>`), a git that cannot run, a time limit.
     static func confirmedOutsideRepository(_ root: URL, interruptedBy stop: RunStop?) throws -> Bool {
-        let checked = try Subprocess.captureSeparately(["git", "-C", root.path, "rev-parse", "--is-inside-work-tree"], environment: ["LC_ALL": "C", "LANGUAGE": "C"],
-                                                       timeout: listingSeconds, interruptedBy: stop)
+        let checked = try git(["-C", root.path, "rev-parse", "--is-inside-work-tree"], environment: ["LC_ALL": "C", "LANGUAGE": "C"], interruptedBy: stop)
+        return saysOutsideRepository(status: checked.status, errors: checked.errors)
+    }
+
+    /// Whether git's exit status and its words (in the C locale) say that there is no repository (see
+    /// `confirmedOutsideRepository`): git dies with 128 then; another status with the same words is not taken for it.
+    static func saysOutsideRepository(status: Int32, errors: String) -> Bool {
+        status == 128 && errors.contains("not a git repository (or any")
+    }
+
+    /// One git command of the listing. A run stopped meanwhile throws `RunError.interrupted`, whatever git's status
+    /// (its process was stopped, or it ended first): no answer of a stopped run decides between the listing and a walk.
+    static func git(_ arguments: [String], environment: [String: String] = [:], interruptedBy stop: RunStop?) throws
+        -> (status: Int32, timedOut: Bool, output: Data, errors: String) {
+        let outcome = try Subprocess.captureSeparatelyOutcome(["git"] + arguments, environment: environment, timeout: listingSeconds, interruptedBy: stop)
         if stop?.isStopped == true { throw RunError.interrupted }
-        return checked.status == 128 && checked.errors.contains("not a git repository (or any")
+        return outcome
     }
 }
