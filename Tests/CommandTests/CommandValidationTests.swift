@@ -302,6 +302,36 @@ import Testing
         }
     }
 
+    /// `--baseline` is the other spelling of `--baseline-report` (#653): in either spelling, with its value after a
+    /// space or `=`, the command line replaces the report of the file's `run` object and of a profile, and the file's
+    /// report is not put in front of it. After `--`, `--baseline=Example.swift` is a file and replaces nothing (#478).
+    @Test func bothSpellingsOfTheBaselineReplaceTheFilesReport() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("xcmutate-baseline-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "run:\n  package: .\n  runner: swiftpm\n  scheme: Lib\n  baselineReport: old-run.json\nprofiles:\n  pr: {baselineReport: old-pr.json}\n"
+            .write(to: root.appendingPathComponent("xcmutate.yml"), atomically: true, encoding: .utf8)
+        let old = ["old-run.json", "old-pr.json"].map { root.appendingPathComponent($0).path }
+
+        for spelling in [["--baseline-report", "new.json"], ["--baseline-report=new.json"], ["--baseline", "new.json"], ["--baseline=new.json"]] {
+            for profile in [[], ["--profile", "pr"]] {
+                let run = try #require(try XCMutate.parse(["run", "--root", root.path] + profile + spelling) as? Run)
+                let expansion = run.invocation.expansion
+                #expect(expansion.overridden == ["baselineReport"], "\(profile + spelling): \(expansion.overridden)")
+                #expect(expansion.sources["baselineReport"] == nil && expansion.values["baselineReport"] == nil)
+                #expect(!run.invocation.parserArguments.contains { argument in old.contains { argument.contains($0) } }, "\(profile + spelling): \(run.invocation.parserArguments)")
+                #expect(run.baselineReport == "new.json", "\(profile + spelling): \(run.baselineReport ?? "nil")")
+            }
+        }
+        // Without the option, the file's report is used, relative to the directory of the file
+        let configured = try #require(try XCMutate.parse(["run", "--root", root.path, "--profile", "pr"]) as? Run)
+        #expect(configured.baselineReport == old[1] && configured.invocation.expansion.sources["baselineReport"] == "profile pr")
+        // After `--` it is a file, byte for byte, and the profile's report stays
+        let literal = try #require(try XCMutate.parse(["run", "--root", root.path, "--profile", "pr", "--", "--baseline=Example.swift"]) as? Run)
+        #expect(literal.invocation.expansion.overridden.isEmpty && literal.baselineReport == old[1])
+        #expect(literal.target.files == ["--baseline=Example.swift"])
+    }
+
     /// The options that find the config file are read in both spellings (`--root dir` and `--root=dir`), and an
     /// option left without its value at the end of the options is no value at all (the parser then reports it).
     @Test func theConfigOptionsAreReadInBothSpellingsAndWithoutAValue() throws {

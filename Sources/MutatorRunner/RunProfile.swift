@@ -31,6 +31,15 @@ public enum RunProfile {
         /// here), and a relative path is relative to the directory of the config file (the root), wherever the run is
         /// started from.
         public var isPath = false
+        /// Other spellings of the option on the command line (`--baseline` for `--baseline-report`). The config key
+        /// and `option`, the name in the settings of a run and of a plan, stay the same.
+        public var aliases: [String] = []
+
+        /// Every spelling of the option on the command line, `option` first. `--shared-process auto` and `off` are
+        /// also the flags that `XCMutate.rewrittenArguments` makes of them.
+        public var spellings: [String] {
+            kind == .sharedProcess ? [option, option + "-auto", option + "-off"] + aliases : [option] + aliases
+        }
     }
 
     public static let keys: [Key] = [
@@ -55,7 +64,7 @@ public enum RunProfile {
         Key(name: "confirmKills", option: "--confirm-kills", kind: .string),
         Key(name: "failUnder", option: "--fail-under", kind: .number),
         Key(name: "failOnSurvived", option: "--fail-on-survived", kind: .flag),
-        Key(name: "baselineReport", option: "--baseline-report", kind: .string, isPath: true),
+        Key(name: "baselineReport", option: "--baseline-report", kind: .string, isPath: true, aliases: ["--baseline"]),
         Key(name: "history", option: "--history", kind: .string, isPath: true),
         Key(name: "stopWhenGateDecided", option: "--stop-when-gate-decided", kind: .flag),
         Key(name: "timeLimit", option: "--time-limit", kind: .string),
@@ -98,10 +107,45 @@ public enum RunProfile {
         arguments.prefix { $0 != "--" }
     }
 
+    /// Whether the options of `arguments` (before a standalone `--`) give `key`, in any of its spellings, with a
+    /// separate value (`--baseline new.json`) or an attached one (`--baseline=new.json`).
+    public static func gives<C: Collection<String>>(_ key: Key, in arguments: C) -> Bool {
+        let spellings = key.spellings
+        return optionTokens(arguments).contains { argument in spellings.contains { argument == $0 || argument.hasPrefix($0 + "=") } }
+    }
+
+    /// The values that the options of `arguments` (before a standalone `--`) give for `key`, in any of its spellings,
+    /// in order: the argument after a spelling, or what follows `=` in one argument. A flag has none.
+    public static func values<C: Collection<String>>(of key: Key, in arguments: C) -> [String] {
+        let options = Array(optionTokens(arguments))
+        let spellings = key.spellings
+        var values: [String] = []
+        var index = 0
+        while index < options.count {
+            let argument = options[index]
+            if spellings.contains(argument) {
+                if key.kind != .flag, key.kind != .sharedProcess, index + 1 < options.count {
+                    values.append(options[index + 1])
+                    index += 2
+                    continue
+                }
+            } else if let spelling = spellings.first(where: { argument.hasPrefix($0 + "=") }) {
+                values.append(String(argument.dropFirst(spelling.count + 1)))
+            }
+            index += 1
+        }
+        return values
+    }
+
+    /// The key whose config name is `name`.
+    public static func key(named name: String) -> Key? {
+        keys.first { $0.name == name }
+    }
+
     /// `expansion` with the Action's default destination added, when the command line `given` and the file name none.
     public static func withActionDefaultDestination(_ expansion: Expansion, given: [String], environment: [String: String]) -> Expansion {
         guard let value = environment[actionDefaultDestinationVariable], !value.isEmpty, expansion.values["destination"] == nil,
-              !optionTokens(given).contains(where: { $0 == "--destination" || $0.hasPrefix("--destination=") }) else { return expansion }
+              let destination = key(named: "destination"), !gives(destination, in: given) else { return expansion }
         var result = expansion
         result.arguments += ["--destination", value]
         result.values["destination"] = value
@@ -274,8 +318,7 @@ public enum RunProfile {
                 result.warnings.append("\(url.lastPathComponent): `\(name)` (\(source)) is not used with --retry-unresolved, whose mutants are the gaps of an earlier report, not a selection of the project")
                 continue
             }
-            let flags = key.kind == .sharedProcess ? ["--shared-process", "--shared-process=auto", "--shared-process-auto", "--shared-process=off", "--shared-process-off"] : [key.option]
-            if given.contains(where: { argument in flags.contains { argument == $0 || argument.hasPrefix($0 + "=") } }) {
+            if gives(key, in: given) {
                 result.overridden.append(name)
                 continue
             }
