@@ -177,11 +177,11 @@ jobs:
           persist-credentials: false
 
       # Each artifact into a directory of its own (no merge-multiple), so that a file in two of them is seen
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: linux-release-*
           path: ${{ runner.temp }}/artifacts
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: macos-release
           path: ${{ runner.temp }}/artifacts/macos-release
@@ -214,7 +214,7 @@ jobs:
     env:
       VERSION: ${{ needs.assemble.outputs.version }}
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: release-files
           path: release-files
@@ -277,7 +277,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: release-files
           path: .build/release-artifacts
