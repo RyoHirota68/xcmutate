@@ -230,7 +230,8 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
 
     override func visit(_ node: ContinueStmtSyntax) -> SyntaxVisitorContinueKind {
         if options.operators.contains(.loopControl), node.label == nil, Self.enclosingLoop(of: Syntax(node), allowSwitch: true),
-           !Self.breakIsEquivalent(to: Syntax(node)), !Self.breakLeavesUninitialized(Syntax(node)) {
+           !Self.breakIsEquivalent(to: Syntax(node)), !Self.breakLeavesUninitialized(Syntax(node)),
+           !Self.breakEndsBadly(Syntax(node)) {
             add(loopControl: Syntax(node), original: "continue", replacement: "break")
         }
         return .visitChildren
@@ -406,6 +407,109 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
         }
     }
 
+    /// Whether turning a `continue` that leaves no `switch` into `break` may make the function not compile because the
+    /// `break` reaches a point that was unreachable. A `while` or `repeat … while` loop that nothing else leaves may be
+    /// one that the compiler folds into a loop that never ends (`while true`, and also `while 1 < 2` or a local
+    /// `let t = true; while t`), so the point after it was unreachable, and the `break` makes it reachable: a function
+    /// that returns a value then ends without a `return` ("missing return"), an `init` without assigning every stored
+    /// property, a `defer` reads a variable assigned only in the loop. The error is on the closing brace, so every mutant
+    /// of the function is lost as CompileError (#675).
+    /// Control that leaves the loop is known to end well only when nothing follows the loop at any level up to the body
+    /// of the function or closure that holds it (or up to an outer loop, which then goes on), no `defer` comes before it,
+    /// it is not in the `else` of a `guard`, and that body returns nothing: a `func` without a return type or with `Void`,
+    /// a `set` / `willSet` / `didSet`, or a closure without a return type other than `Void` and without a
+    /// `return` of a value. Conservative on the side of not making the mutant, except that a loop followed by statements
+    /// is not examined (when the loop never ends, they are never run, and Swift warns about that).
+    static func breakEndsBadly(_ node: Syntax) -> Bool {
+        // The loop that the continue continues; with a switch in between, the break leaves only the switch (#622)
+        var current = node.parent
+        var loop: Syntax?
+        while let n = current {
+            if n.is(SwitchExprSyntax.self) || n.is(ForStmtSyntax.self) { return false }
+            if n.is(WhileStmtSyntax.self) || n.is(RepeatStmtSyntax.self) { loop = n; break }
+            current = n.parent
+        }
+        guard let loop else { return false }
+        let labeled = loop.parent?.as(LabeledStmtSyntax.self)
+        if leavesByBreak(loop, label: labeled.map { name(of: $0.label) }) { return false }
+        var item = labeled.map(Syntax.init) ?? loop
+        while let parent = item.parent {
+            if let list = parent.as(CodeBlockItemListSyntax.self) {
+                // A statement follows: not examined (the mutant is made)
+                guard list.last?.id == item.id else { return false }
+                if list.contains(where: { $0.item.is(DeferStmtSyntax.self) }) { return true }
+            }
+            if parent.is(ForStmtSyntax.self) || parent.is(WhileStmtSyntax.self) || parent.is(RepeatStmtSyntax.self) { return false }
+            if parent.is(GuardStmtSyntax.self) { return true }
+            if let closure = parent.as(ClosureExprSyntax.self) {
+                return !returnsNothing(closure.signature?.returnClause) || returnsAValue(Syntax(closure.statements))
+            }
+            if let function = parent.as(FunctionDeclSyntax.self) { return !returnsNothing(function.signature.returnClause) }
+            if let accessor = parent.as(AccessorDeclSyntax.self) {
+                return ![.keyword(.set), .keyword(.willSet), .keyword(.didSet)].contains(accessor.accessorSpecifier.tokenKind)
+            }
+            // An `init`, a getter written without `get`, a subscript, top-level code (a `deinit` is never mutated)
+            if (parent.isProtocol(DeclSyntaxProtocol.self) && !parent.is(IfConfigDeclSyntax.self)) || parent.is(SourceFileSyntax.self) {
+                return true
+            }
+            item = parent
+        }
+        return true
+    }
+
+    /// Whether a `break` in the loop leaves it: an unlabeled one whose innermost loop or `switch` is the loop, or one
+    /// with the loop's label (no closure or function in between).
+    private static func leavesByBreak(_ loop: Syntax, label: String?) -> Bool {
+        final class Finder: SyntaxVisitor {
+            let loop: Syntax
+            let label: String?
+            var found = false
+            init(loop: Syntax, label: String?) { self.loop = loop; self.label = label; super.init(viewMode: .sourceAccurate) }
+            override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+            override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+            override func visit(_ node: BreakStmtSyntax) -> SyntaxVisitorContinueKind {
+                if let breakLabel = node.label {
+                    if ExtendedOperatorCollector.name(of: breakLabel) == label { found = true }
+                    return .skipChildren
+                }
+                var current = node.parent
+                while let n = current {
+                    if n.is(SwitchExprSyntax.self) || n.is(ForStmtSyntax.self) || n.is(WhileStmtSyntax.self) || n.is(RepeatStmtSyntax.self) {
+                        if n.id == loop.id { found = true }
+                        break
+                    }
+                    current = n.parent
+                }
+                return .skipChildren
+            }
+        }
+        let finder = Finder(loop: loop, label: label)
+        finder.walk(loop)
+        return finder.found
+    }
+
+    /// Whether a return type is absent, `Void` or `()`.
+    private static func returnsNothing(_ clause: ReturnClauseSyntax?) -> Bool {
+        guard let clause else { return true }
+        return ["Void", "()", "Swift.Void"].contains(clause.type.trimmedDescription.filter { !$0.isWhitespace })
+    }
+
+    /// Whether a closure's statements hold a `return` of a value (not in a closure or function inside them).
+    private static func returnsAValue(_ node: Syntax) -> Bool {
+        final class Finder: SyntaxVisitor {
+            var found = false
+            override func visit(_ node: ClosureExprSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+            override func visit(_ node: FunctionDeclSyntax) -> SyntaxVisitorContinueKind { .skipChildren }
+            override func visit(_ node: ReturnStmtSyntax) -> SyntaxVisitorContinueKind {
+                if node.expression != nil { found = true }
+                return .skipChildren
+            }
+        }
+        let finder = Finder(viewMode: .sourceAccurate)
+        finder.walk(node)
+        return finder.found
+    }
+
     /// The names of a declaration that it leaves without a value: no initializer, not a `var` of type `T?` or `T!` (which
     /// starts as `nil`), not computed (accessors). A wrapped variable (an attribute) counts: whether its wrapper gives it
     /// a value (`init()`) is not known from the declaration.
@@ -430,7 +534,7 @@ final class ExtendedOperatorCollector: SyntaxVisitor {
     }
 
     /// A name as written without backticks (`` `value` `` and `value` are one name).
-    private static func name(of token: TokenSyntax) -> String {
+    static func name(of token: TokenSyntax) -> String {
         token.identifier?.name ?? token.text
     }
 

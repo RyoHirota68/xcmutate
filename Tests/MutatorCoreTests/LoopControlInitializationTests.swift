@@ -854,4 +854,282 @@ struct LoopControlInitializationTests {
             #expect(instrumented.status == 0, "\(instrumented.output)")
         }
     }
+
+    /// `continue` → `break` outside a `switch` leaves the loop. A `while` or `repeat` loop that nothing else leaves may
+    /// never end for the compiler, and then the `break` reaches a point that was unreachable: the end of a function that
+    /// returns a value, of an `init`, of a `guard`'s `else`, or an exit where a `defer` reads a variable (#675). Each
+    /// `continue` says whether its mutant is made (`// made`) or not (`// skipped`, the `break` does not compile).
+    static let fallingOffProgram = """
+    struct Failure: Error {}
+    func next(_ x: Int) throws -> Int { if x > 100 { throw Failure() }; return x + 1 }
+
+    // The shape of #675
+    func firstEven(_ values: [Int]) -> Int? {
+        var index = 0
+        while true {
+            if index >= values.count { return nil }
+            if values[index] % 2 != 0 {
+                index += 1
+                continue // skipped
+            }
+            return values[index]
+        }
+    }
+    func inARepeat(_ values: [Int]) -> Int {
+        var index = 0
+        repeat {
+            index += 1
+            if index < values.count { continue } // skipped
+            return index
+        } while true
+    }
+    // The compiler folds more than `true`
+    func foldedCondition(_ values: [Int]) -> Int {
+        let forever = true
+        var index = 0
+        while forever {
+            index += 1
+            if index < values.count { continue } // skipped
+            return index
+        }
+    }
+    func comparedConstants(_ values: [Int]) -> Int {
+        var index = 0
+        while 1 < 2 {
+            index += 1
+            if index < values.count { continue } // skipped
+            return index
+        }
+    }
+    func neverReturning(_ values: [Int]) -> Never {
+        var index = 0
+        while true {
+            index += 1
+            if index < values.count { continue } // skipped
+            fatalError("\\(index)")
+        }
+    }
+    func aClosureThatReturnsAValue() -> ([Int]) -> Int {
+        return { values in
+            var index = 0
+            while true {
+                index += 1
+                if index < values.count { continue } // skipped
+                return index
+            }
+        }
+    }
+    struct Counter {
+        var values: [Int]
+        var firstLarge: Int {
+            var index = 0
+            while true {
+                index += 1
+                if values[index % values.count] < 10 { continue } // skipped
+                return index
+            }
+        }
+        var last = 0 {
+            didSet {
+                var index = 0
+                while true {
+                    index += 1
+                    if index < last { continue } // made
+                    return
+                }
+            }
+        }
+    }
+    struct Limit {
+        let value: Int
+        init(_ values: [Int]) {
+            var index = 0
+            while true {
+                index += 1
+                if index < values.count { continue } // skipped
+                value = index
+                return
+            }
+        }
+    }
+    func onlyOneBranchLoops(_ values: [Int], _ flag: Bool) -> Int {
+        if flag {
+            var index = 0
+            while true {
+                index += 1
+                if index < values.count { continue } // skipped
+                return index
+            }
+        } else {
+            return 0
+        }
+    }
+    func insideADo(_ values: [Int]) -> Int {
+        do {
+            var index = 0
+            while true {
+                index = try next(index)
+                if index < values.count { continue } // skipped
+                return index
+            }
+        } catch {
+            return -1
+        }
+    }
+    func readByADefer(_ values: [Int]) {
+        var found: Int
+        defer { print(found) }
+        var index = 0
+        while true {
+            index += 1
+            if index < values.count { continue } // skipped
+            found = index
+            return
+        }
+    }
+    func inTheElseOfAGuard(_ values: [Int]) {
+        guard values.isEmpty else {
+            var index = 0
+            while true {
+                index += 1
+                if index < values.count { continue } // skipped
+                return
+            }
+        }
+    }
+    func withABreak(_ values: [Int]) -> Int {
+        var index = 0
+        while true {
+            index += 1
+            if index > 50 { break }
+            if index < values.count { continue } // made
+            return index
+        }
+        return 0
+    }
+    func withALabeledBreak(_ values: [Int]) -> Int {
+        var index = 0
+        outer: while true {
+            for value in values where value < 0 { break outer }
+            index += 1
+            if index < values.count { continue } // made
+            return index
+        }
+        return 0
+    }
+    func inAFor(_ values: [Int]) -> Int {
+        for value in values {
+            if value % 2 != 0 { continue } // made
+            return value
+        }
+        return 0
+    }
+    func returnsNothing(_ values: [Int]) {
+        var index = 0
+        while true {
+            index += 1
+            if index < values.count { continue } // made
+            print(index)
+            return
+        }
+    }
+    func returnsVoid(_ values: [Int]) -> () {
+        var index = 0
+        while true {
+            index += 1
+            if index < values.count { continue } // made
+            return
+        }
+    }
+    func aClosureThatReturnsNothing(_ values: [Int]) {
+        let work = {
+            var index = 0
+            while true {
+                index += 1
+                if index < values.count { continue } // made
+                print(index)
+                return
+            }
+        }
+        work()
+    }
+    func followedByAReturn(_ values: [Int]) -> Int? {
+        var index = 0
+        while index < values.count {
+            if values[index] % 2 != 0 {
+                index += 1
+                continue // made
+            }
+            return values[index]
+        }
+        return nil
+    }
+    func inANestedLoop(_ values: [Int]) -> Int {
+        var total = 0
+        while true {
+            for value in values {
+                if value < 0 { continue } // made
+                total += value
+            }
+            return total
+        }
+    }
+    func insideAnOuterLoop(_ values: [Int]) -> Int {
+        var total = 0
+        for value in values {
+            var index = 0
+            while true {
+                index += 1
+                if index < value { continue } // made
+                total += index
+                break
+            }
+        }
+        for value in values {
+            var index = 0
+            while true {
+                index += 1
+                if index < value { continue } // made
+                total += index
+                if total > 0 { return total }
+            }
+        }
+        return total
+    }
+
+    """
+
+    static func fallingOffMarked(_ mark: String) -> [Int] {
+        fallingOffProgram.split(separator: "\n", omittingEmptySubsequences: false).enumerated()
+            .filter { $0.element.contains("continue") && $0.element.hasSuffix("// \(mark)") }.map { $0.offset + 1 }
+    }
+
+    @Test func aContinueIsNotTurnedIntoABreakThatReachesAnUnreachableEnd() {
+        let made = generate(Self.fallingOffProgram, options: GeneratorOptions(operators: [.loopControl])).mutants
+            .filter { $0.original == "continue" }.map(\.start.line)
+        #expect(Self.fallingOffMarked("made").count == 11 && Self.fallingOffMarked("skipped").count == 12)
+        #expect(made == Self.fallingOffMarked("made"))
+    }
+
+    /// The compiler is the judge: each skipped `continue`, written as `break`, does not compile, and the mutants that
+    /// are made compile, embedded together.
+    @Test(.enabled(if: swiftcAvailable), .timeLimit(.minutes(5)))
+    func theSkippedContinuesThatReachAnUnreachableEndDoNotCompileAsBreak() throws {
+        try withTemporaryDirectory { directory in
+            let original = try compileSwift(Self.fallingOffProgram, in: directory, name: "original", arguments: ["-swift-version", "5"])
+            try #require(original.status == 0, "the original must compile:\n\(original.output)")
+            let messages = ["missing return", "missing call to another never-returning function",
+                            "without initializing all stored properties", "before being initialized", "must not fall through"]
+            for line in Self.fallingOffMarked("skipped") {
+                var lines = Self.fallingOffProgram.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+                lines[line - 1] = lines[line - 1].replacingOccurrences(of: "continue", with: "break")
+                let mutated = try compileSwift(lines.joined(separator: "\n"), in: directory, name: "break\(line)", arguments: ["-swift-version", "5"])
+                #expect(mutated.status != 0 && messages.contains { mutated.output.contains($0) }, "line \(line):\n\(mutated.output)")
+            }
+            let result = FileProcessor(options: GeneratorOptions(operators: [.loopControl])).process(source: Self.fallingOffProgram, file: "main.swift", firstID: 0)
+            expectValidInstrumentation(result)
+            let instrumented = try compileSwift(result.instrumented, in: directory, name: "instrumented", arguments: ["-swift-version", "5"])
+            #expect(instrumented.status == 0, "\(instrumented.output)")
+        }
+    }
 }
