@@ -24,15 +24,21 @@
 # problems (the failing checks and the files they name) block a session at most twice. What was not checked (a script
 # that the branch changed, problems that blocked twice) is said in a systemMessage on standard output.
 #
-# The hook in .claude/settings.json passes --hook: only then is standard input read, to its end, as the hook's JSON.
-# Run by hand (without --hook), it reads nothing from standard input, which in an agent's shell is often a pipe that
-# never closes (#685), and checks the worktree of the current directory, every time.
+# The hook in .claude/settings.json passes --hook: then standard input is read to its end, as the hook's JSON. Run by
+# hand (without --hook), it checks the worktree of the current directory, every time. An agent's shell often gives it a
+# standard input that never closes (#685): without --hook, standard input that is not a terminal is read for at most
+# 5 seconds, and only what ended in that time counts as the hook's JSON (a session that started before the hook
+# passed --hook keeps the command it started with). `scripts/agent-stop-check.sh < /dev/null` does not wait.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 
 input=""
 if [[ "${1:-}" == --hook ]]; then
   input="$(cat 2>/dev/null || true)"   # the hook's JSON: session_id, transcript_path
+elif [[ ! -t 0 ]]; then
+  # Up to its end or a NUL; at the time limit (a status above 128) what was read is not the whole of anything
+  IFS= read -r -d '' -t 5 input
+  (( $? > 128 )) && input=""
 fi
 exec </dev/null   # nothing below reads the caller's standard input
 session="" tops=()

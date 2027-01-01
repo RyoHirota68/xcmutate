@@ -266,8 +266,9 @@ import Testing
     }
 
     /// Run by hand from a shell whose standard input is a pipe that never closes, as an agent's often is, it returns
-    /// and checks the worktree of the current directory; JSON on standard input without --hook is not read (#685).
-    @Test func theStopHookRunByHandDoesNotReadStandardInput() throws {
+    /// and checks the worktree of the current directory (#685). Without --hook, the hook's JSON that ends in time is
+    /// still read: a session that started before the hook passed --hook runs the command it started with.
+    @Test func theStopHookRunByHandReturnsWhenStandardInputDoesNotClose() throws {
         let repo = try Repository()
         defer { repo.remove() }
         try repo.write("leak.txt", "see /Users/someone/x\n")
@@ -287,9 +288,10 @@ import Testing
         #expect(open.output.contains("path or address: leak.txt:1:"), "\(open.output)")
         let seconds = try #require(open.output.split(separator: "\n").last { $0.hasPrefix("seconds: ") }.flatMap { Int($0.dropFirst(9)) })
         #expect(seconds < 20, "\(open.output)")
-        // The hook's JSON without --hook: not read, so the session's edits do not decide, the current directory does
+        // The hook's JSON without --hook: a session that edited nothing here is not stopped, as with --hook
         let piped = try repo.sh(#"printf '{"session_id":"reader","transcript_path":"/nonexistent.jsonl"}' | scripts/agent-stop-check.sh"#)
-        #expect(piped.status == 2, "\(piped.output)")
+        #expect(piped.status == 0 && piped.output.isEmpty, "\(piped.output)")
+        #expect(try repo.sh("scripts/agent-stop-check.sh </dev/null").status == 2)
     }
 
     /// What the search for secrets matched is not repeated to the agent, only where it is.
