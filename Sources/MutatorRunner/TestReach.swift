@@ -539,8 +539,11 @@ public struct ReachSelector: Sendable {
     /// switch was also evaluated outside every test (at launch): what it set is in place for every suite, and when the
     /// reach cannot narrow (`usable` false: tests overlapped in the trace, or the suites of the result bundle do not add up to
     /// the tests that ran, so which suite ran a switch is not known) (#559).
-    public func failedOnlyOutsideReach(of id: Int, failed: [String]) -> Bool {
-        guard usable, !failed.isEmpty, !reach.outside.contains(id), let names = reach.suites[id], !names.isEmpty else { return false }
+    ///
+    /// `othersUnnamed`: tests that are not in `failed` failed too (`killedByIncomplete`, #633). Their suites are not
+    /// known and may be outside the reach: true when every test of `failed` is outside it, also when `failed` is empty.
+    public func failedOnlyOutsideReach(of id: Int, failed: [String], othersUnnamed: Bool = false) -> Bool {
+        guard usable, !failed.isEmpty || othersUnnamed, !reach.outside.contains(id), let names = reach.suites[id], !names.isEmpty else { return false }
         var reached: Set<String> = []
         for name in names {
             let matches = suites.filter { !$0.identifier.isEmpty && ($0.identifier == name || $0.name == name) }

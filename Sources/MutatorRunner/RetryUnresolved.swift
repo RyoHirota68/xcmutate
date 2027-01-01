@@ -73,6 +73,8 @@ public enum RetryUnresolved {
         /// Why the gap has no verdict or no match: what could be observed.
         public var reason: String?
         public var killedBy: [String]?
+        /// True when the Killed of this run does not name every failed test in `killedBy` (#633). Absent otherwise.
+        public var killedByIncomplete: Bool? = nil
     }
 
     public struct Summary: Codable, Sendable, Equatable {
@@ -245,6 +247,7 @@ public enum RetryUnresolved {
                 case .killed, .crash, .timeout:
                     entry.outcome = .detected
                     entry.killedBy = result.killedBy.isEmpty ? nil : result.killedBy
+                    entry.killedByIncomplete = result.killedByIncomplete
                 case .survived, .notReached:
                     entry.outcome = .stillUndetected
                 case .accepted:

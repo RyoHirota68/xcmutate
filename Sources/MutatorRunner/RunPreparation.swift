@@ -644,18 +644,20 @@ extension RunSession {
                 let reason = line.dropFirst("xcmutate: ".count).replacingOccurrences(of: "; no verdict without them", with: "").replacingOccurrences(of: "; no verdict without it", with: "")
                 // Swift Testing's result file cut at a NUL in a failure's message (#621): tests failed, when the console names them
                 // (In the lines of the run that wrote it: after the last note that the run was made again with --parallel)
-                let lines = text.split(separator: "\n")
-                let start = lines.lastIndex { $0.hasPrefix(Xcode.parallelRerunNote) }.map { lines.index(after: $0) } ?? lines.startIndex
-                var seen: Set<String> = []
-                let failed = line.hasPrefix(Xcode.swiftTestingIncompleteNote)
-                    ? SwiftPMResults.swiftTestingRecords(inLog: lines[start...].joined(separator: "\n")).failed.map(\.name).filter { seen.insert($0).inserted } : []
+                let failed = line.hasPrefix(Xcode.swiftTestingIncompleteNote) ? Self.swiftTestingFailedNames(inLog: text) : []
                 if !failed.isEmpty {
-                    let named = failed.prefix(5).joined(separator: ", ") + (failed.count > 5 ? " and \(failed.count - 5) more" : "")
-                    throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)): \(named) (\(reason))" + filterNote, log: baselineLog.path)
+                    throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)): \(Self.firstFive(failed)) (\(reason))" + filterNote, log: baselineLog.path)
                 }
                 throw RunError.stage("baseline", "the run without mutants gives no result: " + reason, log: baselineLog.path)
             }
-            throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)\(baselineOutcome.timedOut ? ", timed out" : ""))" + failures + filterNote, log: baselineLog.path)
+            // Failed tests that are not named, and why (#633)
+            // (with the names of the failed tests that Swift Testing's console gives, as for a run without a summary)
+            var incomplete = ""
+            if let why = baselineSummary?.failuresIncomplete {
+                let failed = (try? Data(contentsOf: baselineLog)).map { Self.swiftTestingFailedNames(inLog: String(decoding: $0, as: UTF8.self)) } ?? []
+                incomplete = (failed.isEmpty ? "" : ": " + Self.firstFive(failed)) + " (\(why))"
+            }
+            throw RunError.stage("baseline", "tests fail with all mutants off (status \(baselineOutcome.status)\(baselineOutcome.timedOut ? ", timed out" : ""))\(incomplete)" + failures + filterNote, log: baselineLog.path)
         }
         // A run with 0 tests is not treated as "passed" (e.g. when --select-tests auto or the --only-testing arguments match no test)
         guard summary.totalTestCount > 0 else {

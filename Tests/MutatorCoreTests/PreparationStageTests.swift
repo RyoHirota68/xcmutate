@@ -1145,6 +1145,31 @@ import Testing
         }
     }
 
+    /// A baseline whose Swift Testing failures are counted and not all named (#633): the message says why, and the
+    /// entry of the tests that are not named comes first.
+    @Test func aBaselineWithFailedTestsThatAreNotNamedSaysWhy() throws {
+        try withSession { session, selection in
+            let fake = Fake(session: session)
+            var summary = TestSummary(result: "Failed", totalTestCount: 8, passedTests: 5, failedTests: 2, skippedTests: 1, expectedFailures: 0,
+                                      failures: [TestSummary.Failure(test: "?", message: "1 failed Swift Testing test not named"),
+                                                 TestSummary.Failure(test: "T/t()", message: "Expectation failed")])
+            summary.failuresIncomplete = "Swift Testing's result file is incomplete, and its failed test aFails() is not in it and has a name that 2 tests have"
+            fake.summary = summary
+            let stopped = refusal { _ = try baseline(session, selection, fake) }
+            #expect(stopped?.message.contains("(Swift Testing's result file is incomplete, and its failed test aFails() is not in it and has a name that 2 tests have)\n    ?: 1 failed Swift Testing test not named\n    T/t(): Expectation failed") == true, "\(stopped?.message ?? "")")
+            // The failed tests that Swift Testing's console names, also those that are not named in the summary
+            fake.testLog = "✘ Test aFails() failed after 0.001 seconds with 1 issue.\n✘ Test bFails() failed after 0.001 seconds with 1 issue.\n"
+            let named = refusal { _ = try baseline(session, selection, fake) }
+            #expect(named?.message.contains("): aFails(), bFails() (Swift Testing's result file is incomplete, and its failed test aFails() is not in it and has a name that 2 tests have)\n    ?: 1 failed Swift Testing test not named") == true, "\(named?.message ?? "")")
+            fake.testLog = ""
+            // The run without mutants after the last mutant
+            #expect(RunSession.finalFailures(summary, crashes: []) == "T/t(), and failed tests that are not named")
+            summary.failuresIncomplete = nil
+            #expect(RunSession.finalFailures(summary, crashes: []) == "T/t()")
+            #expect(RunSession.finalFailures(nil, crashes: []) == "unknown")
+        }
+    }
+
     /// The note of a SwiftPM baseline that passed only with `--parallel` is printed.
     @Test func aSwiftPMBaselineThatPassedOnlyInParallelSaysSo() throws {
         let recording = try Recording()

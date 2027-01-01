@@ -154,6 +154,10 @@ import Testing
         #expect(summary.entries.map(\.outcome) == [.detected, .stillUndetected, .acceptedSince, .inconclusive, .stillUndetected, .inconclusive, .inconclusive, .noCurrentMatch])
         #expect(summary.entries.map(\.status) == ["Killed", "Survived", "Accepted", "RunnerError", "NotReached", "CompileError", nil, nil])
         #expect(summary.entries[0].killedBy == ["AppTests/CartTests/testTotal()"])
+        #expect(summary.entries[0].killedByIncomplete == nil)
+        // A Killed that does not name every failed test says so (#633)
+        report.results[0].killedByIncomplete = true
+        #expect(RetryUnresolved.summarize(source: source, reportPath: "earlier.json", report: report) { _ in nil }.entries[0].killedByIncomplete == true)
         #expect(summary.entries[3].reason == "no verdict in this run (RunnerError: simulator <down>)")
         #expect(summary.entries[6].reason == "not run: the time limit was reached (--resume continues)")
         #expect(summary.entries[7].reason == "App/Cart.swift does not exist now")
