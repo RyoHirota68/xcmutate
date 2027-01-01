@@ -840,6 +840,10 @@ struct InitAndTimingTests {
             #expect(ProjectSetup.workDirectoryRefusal(nested)?.description.contains("git tracks files inside the directory (.build/xcm/config.txt)") == true)
             nested.workDir = "../.build/xcm2"
             #expect(ProjectSetup.workDirectoryRefusal(nested) == nil)
+            // The top that git printed, only when it printed one
+            #expect(ProjectSetup.topLevel(status: 0, output: "/r/top\n")?.path == "/r/top")
+            #expect(ProjectSetup.topLevel(status: 0, output: "\n") == nil)
+            #expect(ProjectSetup.topLevel(status: 128, output: "/r/top\n") == nil)
             nested.workDir = "../tools/xcm"
             #expect(ProjectSetup.workDirectoryRefusal(nested)?.description.contains("git does not ignore it") == true)
             #expect(try Subprocess.capture(["/usr/bin/git", "-C", root.path, "rm", "-q", "--cached", ".build/xcm/config.txt"], interruptedBy: nil).status == 0)

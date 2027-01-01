@@ -1741,14 +1741,18 @@ public enum ProjectSetup {
         ]
     }
 
+    /// The top of the repository that `git rev-parse --show-toplevel` printed, or nil when it failed or printed nothing.
+    static func topLevel(status: Int32, output: String) -> URL? {
+        let path = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return status == 0 && !path.isEmpty ? URL(fileURLWithPath: path) : nil
+    }
+
     /// Why `--work-dir` cannot be init's work directory, checked against the tree that its copies are made of: the top
     /// of the repository (`preparedCopy`), as for a run with its default scope.
     static func workDirectoryRefusal(_ options: Options) -> WorkDirectoryGuard.Refusal? {
         guard let workDir = options.workDir else { return nil }
-        var copyTop: URL?
-        if let top = try? Subprocess.capture(["git", "-C", options.root.path, "rev-parse", "--show-toplevel"], timeout: 60, interruptedBy: options.stop), top.status == 0 {
-            copyTop = URL(fileURLWithPath: top.output.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
+        let top = try? Subprocess.capture(["git", "-C", options.root.path, "rev-parse", "--show-toplevel"], timeout: 60, interruptedBy: options.stop)
+        let copyTop = top.flatMap { topLevel(status: $0.status, output: $0.output) }
         return WorkDirectoryGuard.refusal(directory: resolved(workDir, options), root: options.root, copyRoot: copyTop,
                                           ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: copyTop ?? options.root, interruptedBy: options.stop) },
                                           trackedInside: { WorkDirectoryGuard.gitTracks(inside: $0, in: copyTop ?? options.root, interruptedBy: options.stop) })
