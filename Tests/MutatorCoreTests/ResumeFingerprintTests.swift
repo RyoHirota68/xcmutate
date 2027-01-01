@@ -74,7 +74,7 @@ import Testing
         }
         #expect(parts(options) == parts(options))
         #expect(environment(options) == environment(options))
-        let reports: (inout RunConfiguration) -> Void = { options(&$0); $0.fingerprintIgnoredPaths = ["/nonexistent/report.json"] }
+        let reports: (inout RunConfiguration) -> Void = { options(&$0); $0.reportPaths = ["/nonexistent/report.json"] }
         #expect(parts(options) == parts(reports))
         #expect(environment(options) == environment(reports))
         // The order of the arguments decides what xcodebuild does (a later setting wins), so it is kept

@@ -145,7 +145,7 @@ import Testing
             config.configFile = repo.appendingPathComponent("xcmutate.yml")
             config.progressFile = repo.appendingPathComponent("mutation-report/progress.jsonl")
             config.writeImpactMap = repo.appendingPathComponent("impact.json")
-            config.fingerprintIgnoredPaths = [repo.appendingPathComponent("mutation-report/mutation.json").path]
+            config.reportPaths = [repo.appendingPathComponent("mutation-report/mutation.json").path]
             let session = RunSession(config: config)
             let found = try #require(RunSession.commit(of: repo, ignoring: session.ownPaths, configFiles: session.configPaths, interruptedBy: nil))
             #expect(found.changes.isEmpty)
