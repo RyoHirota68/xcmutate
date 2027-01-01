@@ -783,6 +783,7 @@ struct SwiftTestingIncompleteFileTests {
         #expect(compared.detectedUnattributed == 1 && compared.detectedOtherwise == 0)
         // The line of the comparison gives the reason of each such entry
         #expect(DetectionComparison.unattributedReasons(compared) == "not every failed test is named")
+        #expect(DetectionComparison.text(compared).contains("\n  selected tests (AppTests/CartTests/testNew()): detected 1 after the change; 0 more detected by other tests or without a named test; 1 detected where it cannot be told (not every failed test is named)\n"), "\(DetectionComparison.text(compared))")
         var mixed = compared
         mixed.entries.append(DetectionComparison.Entry(key: "k3", file: "App/Cart.swift", before: "Survived", after: "Killed", outcome: .added, killedBy: ["CartTests/testB()"], bySelectedTest: nil))
         #expect(DetectionComparison.unattributedReasons(mixed) == "the failing test is named without its target, and the run does not tell which target it is in, or not every failed test is named")
@@ -816,8 +817,10 @@ struct SwiftTestingIncompleteFileTests {
         #expect(DetectionComparison.witnessed("Killed", [], reused: false, incomplete: true) == "detected (Killed); the run named no failing test (it did not name every failed test)")
         // Complete, the same names say that no selected test detected it
         after.results[0].killedByIncomplete = nil
-        #expect(DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in nil }, selectedTests: ["AppTests/CartTests/testNew()"])
-            .entries.first { $0.key == "k1" }?.bySelectedTest == false)
+        let completeCompared = DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in nil }, selectedTests: ["AppTests/CartTests/testNew()"])
+        #expect(completeCompared.entries.first { $0.key == "k1" }?.bySelectedTest == false)
+        // and the line of the comparison has no part for detections that cannot be told
+        #expect(DetectionComparison.text(completeCompared).contains("\n  selected tests (AppTests/CartTests/testNew()): detected 1 after the change; 1 more detected by other tests or without a named test\n"), "\(DetectionComparison.text(completeCompared))")
 
         var partial = ReuseTests.killed("k1", by: ["CartTests/testTotal()"])
         partial.killedByIncomplete = true
