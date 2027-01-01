@@ -296,6 +296,12 @@ struct ScoreHistoryTests {
         close(holder)
         try ScoreHistory.appendLine(second, to: path, lockTimeout: 1)
         #expect(try ScoreHistory.snapshot(of: path, lockTimeout: 1) == first + second)
+        // A read leaves no lock behind: the next writer takes it without waiting
+        try ScoreHistory.appendLine(first, to: path, lockTimeout: 0)
+        #expect(FileManager.default.contents(atPath: path) == first + second + first)
+        // A descriptor that flock refuses for another reason (EBADF here, ENOTSUP on a file system without flock) is
+        // used without the lock, with no wait
+        try ScoreHistory.lock(-1, LOCK_EX, timeout: 0)
     }
 
     /// No file reads as none; a file that is not a regular file is not read and is written to without the lock; a file

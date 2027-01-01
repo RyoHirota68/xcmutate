@@ -153,15 +153,16 @@ public enum ScoreHistory {
     static func snapshot(of path: String, lockTimeout: TimeInterval) throws -> Data? {
         // O_NONBLOCK: opening a pipe does not wait for the other end
         let descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
-        guard descriptor >= 0 else {
+        guard descriptor != -1 else {
             if errno == ENOENT { return nil }
             throw FileError(description: "cannot open it: \(String(cString: strerror(errno)))")
         }
         // Closing the descriptor also releases the lock
         defer { close(descriptor) }
         guard try isRegular(descriptor) else { return Data() }
-        _ = try lock(descriptor, LOCK_SH, timeout: lockTimeout)
-        do { return try FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).readToEnd() ?? Data() }
+        try lock(descriptor, LOCK_SH, timeout: lockTimeout)
+        // This initializer leaves the descriptor open: the defer above closes it
+        do { return try FileHandle(fileDescriptor: descriptor).readToEnd() ?? Data() }
         catch { throw FileError(description: "cannot read it: \(error.localizedDescription)") }
     }
 
@@ -199,7 +200,7 @@ public enum ScoreHistory {
         defer { close(descriptor) }
         var bytes = line
         if try isRegular(descriptor) {
-            _ = try lock(descriptor, LOCK_EX, timeout: lockTimeout)
+            try lock(descriptor, LOCK_EX, timeout: lockTimeout)
             var info = stat()
             guard fstat(descriptor, &info) == 0 else { throw FileError(description: "cannot read its size: \(String(cString: strerror(errno)))") }
             var last: UInt8 = 0x0A
@@ -235,24 +236,19 @@ public enum ScoreHistory {
         return (info.st_mode & S_IFMT) == S_IFREG
     }
 
-    /// Takes `flock` (`LOCK_SH` or `LOCK_EX`), waiting at most `timeout` seconds while another process holds it. False
-    /// when `flock` fails otherwise (the file system does not support it): the caller goes on without the lock.
-    static func lock(_ descriptor: Int32, _ operation: Int32, timeout: TimeInterval) throws -> Bool {
+    /// Takes `flock` (`LOCK_SH` or `LOCK_EX`), waiting at most `timeout` seconds while another process holds it. When
+    /// `flock` fails otherwise (the file system does not support it), returns without the lock: the caller goes on
+    /// as the file was appended to before.
+    static func lock(_ descriptor: Int32, _ operation: Int32, timeout: TimeInterval) throws {
         let deadline = Date().addingTimeInterval(timeout)
-        while true {
-            if flock(descriptor, operation | LOCK_NB) == 0 { return true }
-            let error = errno
-            if error == EINTR { continue }
-            if error == EAGAIN {  // EWOULDBLOCK: another process holds it
-                guard Date() < deadline else {
-                    throw FileError(description: "another process held its lock for the whole wait of \(String(format: "%g", timeout)) seconds")
-                }
-                usleep(10_000)
-                continue
+        // LOCK_NB: flock does not wait, so it is not interrupted by a signal (no EINTR)
+        while flock(descriptor, operation | LOCK_NB) != 0 {
+            // ENOLCK, ENOTSUP, EINVAL, ENOSYS, ...: a file system without flock (some network and FUSE mounts)
+            guard errno == EAGAIN else { return }  // EAGAIN (EWOULDBLOCK): another process holds it
+            guard Date() < deadline else {
+                throw FileError(description: "another process held its lock for the whole wait of \(String(format: "%g", timeout)) seconds")
             }
-            // ENOLCK, ENOTSUP, EINVAL, ENOSYS, ...: a file system without flock (some network and FUSE mounts), where
-            // the file was appended to without a lock before
-            return false
+            usleep(10_000)
         }
     }
 
