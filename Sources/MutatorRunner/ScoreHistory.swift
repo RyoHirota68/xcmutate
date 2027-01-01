@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// `--history <file>`: one line per run (JSON Lines) in a file that CI keeps between runs, and the change of the score
@@ -128,20 +133,131 @@ public enum ScoreHistory {
                       points: (score - before) * 100, mutants: current.mutants, withinSampleNoise: noise)
     }
 
+    /// Why the file could not be read or appended to.
+    public struct FileError: Error, CustomStringConvertible, Equatable {
+        public var description: String
+    }
+
+    /// How long a process waits for another one that holds the lock of the file. Each holds it only while it reads
+    /// the file or appends one line, so a longer wait means that the holder is stuck (stopped, or on a file system
+    /// that hangs).
+    static let lockTimeout: TimeInterval = 30
+
+    /// The bytes of the file as one appending process left them: read under a shared lock, so that a line that
+    /// another process is appending is either all there or not at all. Nil when there is no file. A file that is not
+    /// a regular file (`/dev/null`, a pipe) is not read: it holds no earlier runs.
+    public static func snapshot(of file: URL) throws -> Data? {
+        try snapshot(of: file.path, lockTimeout: lockTimeout)
+    }
+
+    static func snapshot(of path: String, lockTimeout: TimeInterval) throws -> Data? {
+        // O_NONBLOCK: opening a pipe does not wait for the other end
+        let descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        guard descriptor != -1 else {
+            if errno == ENOENT { return nil }
+            throw FileError(description: "cannot open it: \(String(cString: strerror(errno)))")
+        }
+        // Closing the descriptor also releases the lock
+        defer { close(descriptor) }
+        guard try isRegular(descriptor) else { return Data() }
+        try lock(descriptor, LOCK_SH, timeout: lockTimeout)
+        // This initializer leaves the descriptor open: the defer above closes it
+        do { return try FileHandle(fileDescriptor: descriptor).readToEnd() ?? Data() }
+        catch { throw FileError(description: "cannot read it: \(error.localizedDescription)") }
+    }
+
     /// Appends one line, creating the file (and its directory) when it does not exist.
+    ///
+    /// Processes that append to the same file at the same time (two runs with other work directories, or a run and a
+    /// merge) take turns: each opens the file for appending (`O_APPEND`, never truncated) and holds an exclusive
+    /// `flock` on it while it reads the last byte and writes its whole line, so no line overwrites or splits another.
+    /// A last line without its line break (a job cut short while writing) is kept as it is, and the new line starts
+    /// on a line of its own. Only processes that take the lock (this tool) are coordinated, on a file system that
+    /// supports `flock`; on one that does not (some network file systems), lines are appended with `O_APPEND` alone.
+    /// A file that is not a regular file (`/dev/null`, a pipe) is written to without the lock and without that check.
     public static func append(_ entry: Entry, to file: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         var line = try encoder.encode(entry)
         line.append(0x0A)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil) }
-        let handle = try FileHandle(forWritingTo: file)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
-        // A file whose last line has no line break (cut short): start this one on a line of its own
-        if try handle.offset() > 0, let last = try? Data(contentsOf: file).last, last != 0x0A { line.insert(0x0A, at: 0) }
-        try handle.write(contentsOf: line)
+        try appendLine(line, to: file.path)
+    }
+
+    /// - Parameters:
+    ///   - afterChecking: for tests only: called with the lock held, after the last byte was read and before the
+    ///     line is written.
+    ///   - writeBytes: for tests only: writes in place of `write(2)` (to make it fail).
+    static func appendLine(_ line: Data, to path: String, lockTimeout: TimeInterval = lockTimeout, afterChecking: (() -> Void)? = nil,
+                           writeBytes: ((Int32, UnsafeRawBufferPointer) -> Int)? = nil) throws {
+        // A file that can be written to and not read (mode 0222) is still appended to
+        var descriptor = open(path, O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK, 0o644)
+        if descriptor == -1, errno == EACCES {
+            descriptor = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NONBLOCK, 0o644)
+        }
+        guard descriptor != -1 else { throw FileError(description: "cannot open it: \(String(cString: strerror(errno)))") }
+        // Closing the descriptor also releases the lock, however this function ends
+        defer { close(descriptor) }
+        var bytes = line
+        if try isRegular(descriptor) {
+            try lock(descriptor, LOCK_EX, timeout: lockTimeout)
+            var info = stat()
+            guard fstat(descriptor, &info) == 0 else { throw FileError(description: "cannot read its size: \(String(cString: strerror(errno)))") }
+            var last: UInt8 = 0x0A
+            // A last byte that cannot be read (the file was opened write-only) counts as a line without its line break
+            if info.st_size > 0, pread(descriptor, &last, 1, info.st_size - 1) != 1 { last = 0 }
+            // A last line without its line break: start this one on a line of its own (an empty line is skipped when
+            // the file is read)
+            if last != 0x0A { bytes.insert(0x0A, at: 0) }
+        }
+        afterChecking?()
+        try bytes.withUnsafeBytes { buffer in
+            var offset = 0
+            while offset < buffer.count {
+                let rest = UnsafeRawBufferPointer(rebasing: buffer[offset...])
+                let count = writeBytes?(descriptor, rest) ?? write(descriptor, rest.baseAddress, rest.count)
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw FileError(description: "cannot write to it: \(String(cString: strerror(errno)))")
+                }
+                if count == 0 { throw FileError(description: "cannot write to it: nothing was written") }
+                offset += count
+            }
+        }
+    }
+
+    /// Whether the descriptor is of a regular file; then it is made blocking again (`O_NONBLOCK` only kept `open`
+    /// from waiting).
+    static func isRegular(_ descriptor: Int32) throws -> Bool {
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw FileError(description: "cannot read what it is: \(String(cString: strerror(errno)))") }
+        // F_GETFL fails only for a descriptor that is not open, and fstat has just read this one
+        _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) & ~O_NONBLOCK)
+        return (info.st_mode & S_IFMT) == S_IFREG
+    }
+
+    /// Takes `flock` (`LOCK_SH` or `LOCK_EX`), waiting at most `timeout` seconds while another process holds it. When
+    /// `flock` fails otherwise (the file system does not support it), returns without the lock: the caller goes on
+    /// as the file was appended to before.
+    /// - Parameter tryLock: for tests only: called in place of `flock(2)`.
+    static func lock(_ descriptor: Int32, _ operation: Int32, timeout: TimeInterval,
+                     tryLock: (Int32, Int32) -> Int32 = flock) throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while tryLock(descriptor, operation | LOCK_NB) != 0 {
+            switch errno {
+            case EINTR:
+                // A signal arrived (a network file system may ask its server even with LOCK_NB): ask again at once
+                break
+            case EAGAIN:  // EWOULDBLOCK: another process holds it
+                guard Date() < deadline else {
+                    throw FileError(description: "another process held its lock for the whole wait of \(String(format: "%g", timeout)) seconds")
+                }
+                usleep(10_000)
+            default:
+                // ENOLCK, ENOTSUP, EINVAL, ENOSYS, ...: a file system without flock (some network and FUSE mounts)
+                return
+            }
+        }
     }
 
     /// One sentence for the text, Markdown and comment reports.

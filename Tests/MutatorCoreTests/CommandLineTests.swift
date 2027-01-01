@@ -1025,6 +1025,39 @@ extension CommandLineTests {
         }
     }
 
+    /// `merge`s at the same time with one `--history` file (#654) each append their line whole, once; a history that
+    /// cannot be appended to is a warning, and the exit status stays that of the gate.
+    @Test(.enabled(if: Self.available)) func mergesAppendToOneHistoryAtTheSameTime() throws {
+        try withTemporaryDirectory("xcmutate-cli") { directory in
+            let survivor = ShardTests.keys.first { ShardAssignment.share(of: $0, count: 2) == 0 }!
+            try JSONEncoder().encode(JSONReport(report: ShardTests.shard(1, of: 2, survived: [survivor]))).write(to: directory.appendingPathComponent("a.json"))
+            try JSONEncoder().encode(JSONReport(report: ShardTests.shard(2, of: 2))).write(to: directory.appendingPathComponent("b.json"))
+            let processes = try (1...6).map { index in
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: try #require(Self.executable))
+                process.arguments = ["merge", "a.json", "b.json", "--report", "json:out-\(index).json", "--history", "history.jsonl", "--fail-on-survived"]
+                process.currentDirectoryURL = directory
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                return process
+            }
+            for process in processes { try process.run() }
+            for process in processes {
+                process.waitUntilExit()
+                #expect(process.terminationStatus == ExitCodes.survived)
+            }
+            let text = String(decoding: try #require(FileManager.default.contents(atPath: directory.appendingPathComponent("history.jsonl").path)), as: UTF8.self)
+            let read = ScoreHistory.read(text)
+            #expect(read.entries.count == 6 && read.unreadable == 0, "\(text)")
+            #expect(text.split(separator: "\n", omittingEmptySubsequences: false).count == 7, "\(text)")
+            // A directory at the path of the history: warned about, and the gate decides the exit status
+            try FileManager.default.createDirectory(at: directory.appendingPathComponent("history-dir"), withIntermediateDirectories: true)
+            let warned = try run(["merge", "a.json", "b.json", "--report", "json:out.json", "--history", "history-dir", "--fail-on-survived"], in: directory)
+            #expect(warned.status == ExitCodes.survived, "\(warned.output)")
+            #expect(warned.output.contains("--history: could not append to"), "\(warned.output)")
+        }
+    }
+
     /// `merge` refuses an output at the path of an input or of another output before it reads or writes anything
     /// (#648): exit status 64, the inputs unchanged, no report and no line of history. Distinct paths keep the result
     /// of the gate, and a shard given twice the merge error.
