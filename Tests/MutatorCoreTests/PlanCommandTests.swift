@@ -273,6 +273,37 @@ import Testing
         }
     }
 
+    /// `--baseline` and `--baseline-report` are one setting (#653): in either spelling, with a configured report and
+    /// without one, the plan names the report of the command line once, as `--baseline-report`, and the command it
+    /// offers keeps the typed spelling and selects the same report when it is planned again. The configured report is
+    /// then not read.
+    @Test(.enabled(if: available)) func bothSpellingsOfTheBaselineAreOneSetting() throws {
+        for configured in [false, true] {
+            let config = "run:\n  package: .\n  runner: swiftpm\n" + (configured ? "  baselineReport: old.json\n" : "")
+            // The configured report is not a report: a plan that read it would ask about it instead of offering a run
+            let report = #"{"version": 1, "keyVersion": \#(MutantKeyScheme.version), "tool": {"name": "xcmutate", "version": "\#(ToolInfo.version)"}, "results": []}"#
+            try withRepository(extra: ["xcmutate.yml": config, "old.json": "{}\n", "new.json": report]) { directory in
+                try append(Self.added, to: "Sources/Lib/A.swift", in: directory)
+                for spelling in [["--baseline-report", "new.json"], ["--baseline-report=new.json"], ["--baseline", "new.json"], ["--baseline=new.json"]] {
+                    let result = try xcmutate(["plan", "--json", "--since", "HEAD"] + spelling, in: directory)
+                    #expect(result.status == 0, "\(spelling): \(result.stdout)\(result.stderr)")
+                    let plan = try result.plan()
+                    let baselines = try #require(plan["settings"] as? [[String: String]]).filter { $0["option"]?.hasPrefix("--baseline") == true }
+                    #expect(baselines == [["option": "--baseline-report", "value": "new.json", "source": "command line"]], "configured \(configured), \(spelling): \(baselines)")
+                    let arguments = try #require((plan["run"] as? [String: Any])?["arguments"] as? [String])
+                    #expect(arguments == ["xcmutate", "run", "--since", "HEAD"] + spelling, "\(arguments)")
+                    let replayed = try xcmutate(["plan", "--json"] + arguments.dropFirst(2), in: directory)
+                    let again = try #require(try replayed.plan()["settings"] as? [[String: String]]).filter { $0["option"]?.hasPrefix("--baseline") == true }
+                    #expect(again == baselines, "\(again)")
+                }
+                // Without the option, the configured report (relative to the file's directory), or none
+                let plain = try #require(try xcmutate(["plan", "--json", "--since", "HEAD"], in: directory).plan()["settings"] as? [[String: String]])
+                let fromFile = plain.filter { $0["option"]?.hasPrefix("--baseline") == true }
+                #expect(fromFile.count == (configured ? 1 : 0) && fromFile.allSatisfy { $0["value"]?.hasSuffix("/old.json") == true && $0["source"] == "config" }, "\(fromFile)")
+            }
+        }
+    }
+
     /// Files named like options after `--` are files (#478): the config file's base and gate stay, the mutants are
     /// those of the changed lines only, and the command offered keeps the files byte for byte. The same option before
     /// the separator still replaces the file's value.

@@ -585,6 +585,9 @@ extension CommandLineTests {
         let help = try run(["run", "--help"], in: FileManager.default.temporaryDirectory).output
         for key in RunProfile.keys {
             #expect(help.contains(key.option + " ") || help.contains(key.option + ",") || help.contains(key.option + "\n") || key.kind == .sharedProcess && help.contains("--shared-process"), "\(key.name): \(key.option) is not an option of run")
+            for alias in key.aliases {
+                #expect(help.contains(alias + " ") || help.contains(alias + ",") || help.contains(alias + "\n"), "\(key.name): \(alias) is not an option of run")
+            }
         }
         #expect(Set(RunProfile.keys.map(\.name)).count == RunProfile.keys.count)
         try withTemporaryDirectory { directory in

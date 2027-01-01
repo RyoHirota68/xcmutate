@@ -73,6 +73,35 @@ struct ConfigFileTests {
         }
     }
 
+    /// The spellings of a run option on the command line (#653): `--baseline` is `--baseline-report`, the shared
+    /// process has its flags for `auto` and `off`, and values are read after a space or `=`, in order, up to `--`.
+    @Test func everySpellingOfARunOptionIsRead() throws {
+        let baseline = try #require(RunProfile.key(named: "baselineReport"))
+        let shared = try #require(RunProfile.key(named: "sharedProcess"))
+        let scheme = try #require(RunProfile.key(named: "scheme"))
+        let flag = try #require(RunProfile.key(named: "failOnSurvived"))
+        #expect(baseline.spellings == ["--baseline-report", "--baseline"])
+        #expect(shared.spellings == ["--shared-process", "--shared-process-auto", "--shared-process-off"])
+        #expect(scheme.spellings == ["--scheme"])
+        for form in [["--shared-process"], ["--shared-process-off"], ["--shared-process-auto"], ["--shared-process=off"]] {
+            #expect(RunProfile.gives(shared, in: ["run"] + form), "\(form)")
+        }
+        #expect(!RunProfile.gives(shared, in: ["run", "--", "--shared-process-off"]))
+        #expect(!RunProfile.gives(baseline, in: ["run", "--baselines", "a"]) && !RunProfile.gives(scheme, in: ["run", "--scheme-x=a"]))
+
+        let given = ["run", "--baseline", "a.json", "--scheme", "S", "--baseline-report=b.json", "--baseline=c.json", "--fail-on-survived", "--baseline-report", "d.json", "--", "--baseline", "e.json"]
+        #expect(RunProfile.values(of: baseline, in: given) == ["a.json", "b.json", "c.json", "d.json"])
+        #expect(RunProfile.values(of: scheme, in: given) == ["S"])
+        #expect(RunProfile.values(of: flag, in: given).isEmpty && RunProfile.gives(flag, in: given))
+        // An option last among the options has no value; a flag takes none, so the next argument stays an argument
+        #expect(RunProfile.values(of: baseline, in: ["run", "--baseline"]).isEmpty)
+        #expect(RunProfile.values(of: baseline, in: ["run", "--baseline", "--", "x"]).isEmpty)
+        #expect(RunProfile.values(of: flag, in: ["run", "--fail-on-survived", "--baseline", "a.json"]).isEmpty)
+        #expect(RunProfile.values(of: baseline, in: ["run", "--fail-on-survived", "--baseline", "a.json"]) == ["a.json"])
+        #expect(RunProfile.values(of: shared, in: ["run", "--shared-process", "--baseline=a.json", "--shared-process=auto"]) == ["auto"])
+        #expect(RunProfile.values(of: scheme, in: ["run", "--scheme", "A", "--scheme", "B"]) == ["A", "B"])
+    }
+
     /// The run options in YAML go through the same checks as the command line: a value of YAML 1.1 that looks like a
     /// boolean is not one, `none` for confirmKills is refused, and errors and warnings say where the keys are documented.
     @Test func runOptionsInYAMLAreCheckedLikeTheCommandLine() throws {

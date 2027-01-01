@@ -279,33 +279,6 @@ struct Planner {
     /// The simulators, as `xcrun simctl list devices -j` lists them: read only for a destination by id.
     var simctlJSON: () -> Data? = SimulatorCheck.deviceListJSON
 
-    /// Whether the command line (not the config file) gives `option`.
-    func typedOption(_ option: String) -> Bool {
-        for argument in typed {
-            if argument == "--" { break }
-            if argument == option || argument.hasPrefix(option + "=") { return true }
-        }
-        return false
-    }
-
-    /// The values that the command line gives for `option`, in order.
-    func typedValues(_ option: String) -> [String] {
-        var values: [String] = []
-        var index = 0
-        while index < typed.count {
-            let argument = typed[index]
-            if argument == "--" { break }
-            if argument == option, index + 1 < typed.count {
-                values.append(typed[index + 1])
-                index += 2
-                continue
-            }
-            if argument.hasPrefix(option + "=") { values.append(String(argument.dropFirst(option.count + 1))) }
-            index += 1
-        }
-        return values
-    }
-
     func make() throws -> PlanDocument {
         let target = plan.target
         let projectOptions = plan.projectOptions
@@ -326,9 +299,8 @@ struct Planner {
 
         // The settings that the command line and the config file give, with their sources
         for key in RunProfile.keys {
-            let options = key.kind == .sharedProcess ? ["--shared-process", "--shared-process-auto", "--shared-process-off"] : [key.option]
-            if options.contains(where: typedOption) {
-                var values = typedValues(key.option)
+            if RunProfile.gives(key, in: typed) {
+                var values = RunProfile.values(of: key, in: typed)
                 if key.kind == .sharedProcess {
                     // The forms with a value (`--shared-process off`, `--shared-process=auto`) as the parser sees them
                     let flags = XCMutate.rewrittenArguments(typed).prefix { $0 != "--" }
