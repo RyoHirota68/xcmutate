@@ -1486,10 +1486,16 @@ public struct Gate: Sendable {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any], let results = json["results"] as? [[String: Any]] else {
             throw GateError.notAReport
         }
-        // A report that names no key scheme was not written by this tool in its current form
-        guard let keyVersion = json["keyVersion"] as? Int else { throw GateError.notAReport }
-        guard keyVersion == MutantKeyScheme.version else {
-            throw GateError.keyVersion(found: keyVersion, tool: (json["tool"] as? [String: Any])?["version"] as? String)
+        // A report that names no key scheme was not written by this tool in its current form; keys of another scheme
+        // never match (#644)
+        do {
+            try ReportKeyScheme.check(json)
+        } catch {
+            switch error {
+            case .malformed, .missing(nil): throw GateError.notAReport
+            case let .missing(found?): throw GateError.invalidKeyVersion(found)
+            case let .unsupported(found, tool): throw GateError.keyVersion(found: found, tool: tool)
+            }
         }
         var earlier = EarlierReport()
         earlier.interrupted = json["interrupted"] as? Bool ?? false
@@ -1524,6 +1530,8 @@ public struct Gate: Sendable {
     public enum GateError: Error, CustomStringConvertible {
         case notAReport
         case keyVersion(found: Int, tool: String?)
+        /// `keyVersion` is not an integer (null, a string, a Boolean, a fraction): what it is
+        case invalidKeyVersion(String)
         case partialScope(String)
         case sampleWithoutKeys
 
@@ -1537,6 +1545,8 @@ public struct Gate: Sendable {
                 "the report is of a sample (--max-mutants) and does not list the mutants that were left out, so they would all count as new. Make it again with this version"
             case let .keyVersion(found, tool):
                 "the report was written\(tool.map { " by \(ToolInfo.name) \($0)" } ?? "") with stable keys of scheme \(found); this version uses scheme \(MutantKeyScheme.version), and keys of different schemes never match (every undetected mutant would count as new). Make the earlier report again with this version"
+            case let .invalidKeyVersion(found):
+                "the report's scheme of stable keys (`keyVersion`) is \(found), not an integer: it was not written by \(ToolInfo.name) in this form, and its keys cannot be matched (every undetected mutant would count as new). Make the earlier report again with this version"
             }
         }
     }

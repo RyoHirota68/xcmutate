@@ -291,12 +291,17 @@ struct Compare: ParsableCommand {
         func load(_ path: String) throws -> RunReport {
             let url = URL(fileURLWithPath: path, relativeTo: cwd)
             guard let data = FileManager.default.contents(atPath: url.path) else { throw ValidationError("\(path): cannot be read") }
-            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            guard let scheme = json?["keyVersion"] as? Int else { throw ValidationError("\(path): not a JSON report of \(ToolInfo.name) (no keyVersion)") }
-            if scheme != MutantKeyScheme.version {
-                throw ValidationError("\(path): written with stable keys of scheme \(scheme), and this version uses scheme \(MutantKeyScheme.version): its keys cannot be matched. Run both again with this version.")
+            do {
+                return try ReportKeyScheme.decodeReport(data)
+            } catch let problem as ReportKeyScheme.Problem {
+                switch problem {
+                case .malformed: throw ValidationError("\(path): not a JSON report of \(ToolInfo.name) (\(problem))")
+                case .missing: throw ValidationError("\(path): not a JSON report of \(ToolInfo.name) in its current form: \(problem), so its keys cannot be matched. Run both again with this version.")
+                case .unsupported: throw ValidationError("\(path): \(problem): its keys cannot be matched. Run both again with this version.")
+                }
+            } catch {
+                throw ValidationError("\(path): not a JSON report of \(ToolInfo.name) (\(error))")
             }
-            do { return try JSONDecoder().decode(RunReport.self, from: data) } catch { throw ValidationError("\(path): not a JSON report of \(ToolInfo.name) (\(error))") }
         }
         let beforeReport = try load(before)
         let afterReport = try load(after)

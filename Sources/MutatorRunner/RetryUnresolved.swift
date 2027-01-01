@@ -96,6 +96,8 @@ public enum RetryUnresolved {
         case notJSON
         case notAReport
         case keyVersion(found: Int, tool: String?)
+        /// `keyVersion` is not an integer (null, a string, a Boolean, a fraction): what it is
+        case invalidKeyVersion(String)
         case unsafePath(String)
         case controlCharacters(String)
 
@@ -105,6 +107,8 @@ public enum RetryUnresolved {
             case .notAReport: "not a \(ToolInfo.name) JSON report (no `results` array, or no `keyVersion`)"
             case let .keyVersion(found, tool):
                 "the report was written\(tool.map { " by \(ToolInfo.name) \($0)" } ?? "") with stable keys of scheme \(found); this version uses scheme \(MutantKeyScheme.version), and keys of different schemes never match. Make the earlier report again with this version, or name the mutants with --only"
+            case let .invalidKeyVersion(found):
+                "the report's scheme of stable keys (`keyVersion`) is \(found), not an integer: it was not written by \(ToolInfo.name) in this form, and its keys cannot be matched. Make the earlier report again with this version, or name the mutants with --only"
             case let .unsafePath(path):
                 "the report names the file \(path), which is not a path inside the root (absolute, or with a `..` component); a report of this tool names files relative to its root"
             case let .controlCharacters(file):
@@ -118,11 +122,18 @@ public enum RetryUnresolved {
     public static func read(_ data: Data) throws -> Source {
         let object: Any
         do { object = try JSONSerialization.jsonObject(with: data) } catch { throw ReadError.notJSON }
-        guard let json = object as? [String: Any], let results = json["results"] as? [Any], let keyVersion = json["keyVersion"] as? Int else {
-            throw ReadError.notAReport
+        guard let json = object as? [String: Any], let results = json["results"] as? [Any] else { throw ReadError.notAReport }
+        // Keys of another scheme, or of a report that names none, never match (#644)
+        let toolVersion: String?
+        do {
+            toolVersion = try ReportKeyScheme.check(json).tool
+        } catch {
+            switch error {
+            case .malformed, .missing(nil): throw ReadError.notAReport
+            case let .missing(found?): throw ReadError.invalidKeyVersion(found)
+            case let .unsupported(found, tool): throw ReadError.keyVersion(found: found, tool: tool)
+            }
         }
-        let toolVersion = (json["tool"] as? [String: Any])?["version"] as? String
-        guard keyVersion == MutantKeyScheme.version else { throw ReadError.keyVersion(found: keyVersion, tool: toolVersion) }
         var source = Source()
         // Shown in the reports only: one line each
         source.scope = oneLine(json["scope"] as? String)

@@ -440,6 +440,62 @@ import Testing
     }
 }
 
+extension CommandLineTests {
+    /// Every command that matches keys from a JSON report refuses one whose `keyVersion` is missing, not an integer or
+    /// of another scheme (#644), with exit status 64 and a message that names the report, what is wrong and what to do,
+    /// before it writes anything: `merge` writes no report in either order of a valid and an invalid shard, and
+    /// `accept --report` leaves the accepted file as it was, byte for byte.
+    @Test(.enabled(if: Self.available)) func commandsThatMatchKeysRefuseAReportWithoutTheirKeyScheme() throws {
+        try withRepository { directory in
+            func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) }
+            let current = "\(MutantKeyScheme.version)"
+            try ReportKeySchemeTests.report(keyVersion: current, shard: (1, 2)).write(to: directory.appendingPathComponent("first.json"))
+            try ReportKeySchemeTests.report(keyVersion: current, shard: (2, 2)).write(to: directory.appendingPathComponent("second.json"))
+            // The valid reports pass every command
+            let merged = try run(["merge", "first.json", "second.json", "--report", "json:out.json"], in: directory)
+            #expect(merged.status == 0, "\(merged.output)")
+            #expect(exists("out.json"))
+            try FileManager.default.removeItem(at: directory.appendingPathComponent("out.json"))
+            let compared = try run(["compare", "first.json", "first.json"], in: directory)
+            #expect(compared.status == 0, "\(compared.output)")
+            let key = ShardTests.keys.first { ShardAssignment.share(of: $0, count: 2) == 1 }!
+            let accepted = try run(["accept", key, "--reason", "equivalent", "--file", "accepted.json", "--report", "second.json"], in: directory)
+            #expect(accepted.status == 0, "\(accepted.output)")
+            let acceptedFile = try Data(contentsOf: directory.appendingPathComponent("accepted.json"))
+            #expect(String(decoding: acceptedFile, as: UTF8.self).contains("App/Cart.swift:"), "the location from the report")
+
+            for (name, json, outcome) in ReportKeySchemeTests.table where outcome != .accepted {
+                try ReportKeySchemeTests.report(keyVersion: json, shard: (2, 2)).write(to: directory.appendingPathComponent("bad.json"))
+                let advice = outcome == .missing ? "keyVersion" : "scheme \(json ?? "")"
+                var results: [(String, (status: Int32, output: String))] = []
+                for inputs in [["bad.json"], ["first.json", "bad.json"], ["bad.json", "first.json"]] {
+                    let result = try run(["merge"] + inputs + ["--report", "json:out.json", "--reporter", "markdown"], in: directory)
+                    results.append(("merge \(inputs)", result))
+                    #expect(result.output.contains(outcome == .missing ? "Merge the JSON reports that run --shard wrote, unchanged" : "Merge the reports with the version"),
+                            "\(name): \(result.output)")
+                    #expect(!exists("out.json") && !exists("report"), "\(name), \(inputs): a report was written")
+                }
+                for inputs in [["first.json", "bad.json"], ["bad.json", "first.json"]] {
+                    let result = try run(["compare"] + inputs, in: directory)
+                    results.append(("compare \(inputs)", result))
+                    #expect(result.output.contains("Run both again with this version"), "\(name): \(result.output)")
+                }
+                let accept = try run(["accept", key, "--reason", "other", "--file", "accepted.json", "--report", "bad.json"], in: directory)
+                results.append(("accept --report", accept))
+                #expect(accept.output.contains("Run again and accept from the new report"), "\(name): \(accept.output)")
+                #expect(try Data(contentsOf: directory.appendingPathComponent("accepted.json")) == acceptedFile, "\(name): the accepted file changed")
+                results.append(("run --baseline-report", try run(runArguments(directory, ["--baseline-report", "bad.json", "Sources/A.swift"]), in: directory)))
+                results.append(("run --retry-unresolved", try run(runArguments(directory, ["--retry-unresolved", "bad.json"]), in: directory)))
+                for (command, result) in results {
+                    #expect(result.status == 64, "\(name), \(command): \(result.output)")
+                    #expect(result.output.contains("bad.json"), "\(name), \(command): \(result.output)")
+                    #expect(result.output.contains(advice), "\(name), \(command): \(result.output)")
+                }
+            }
+        }
+    }
+}
+
 // MARK: The guide for coding agents
 
 extension CommandLineTests {
