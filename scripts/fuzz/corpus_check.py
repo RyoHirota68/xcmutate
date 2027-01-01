@@ -3,7 +3,7 @@
 P3 (still type-checks, with --typecheck), P6 (same lines) and P7 (deterministic).
 usage: python3 -I corpus_check.py <tool> <corpus_root> <filelist> <outdir> [--typecheck] [--default-ops] [--jobs 3]
 Results are appended to <outdir>/results.jsonl, one line per file (files already done are skipped on a rerun)."""
-import sys, os, json, subprocess, time, re, hashlib, shutil, argparse
+import os, json, subprocess, time, re, shutil, argparse
 from concurrent.futures import ThreadPoolExecutor
 
 ap = argparse.ArgumentParser()
