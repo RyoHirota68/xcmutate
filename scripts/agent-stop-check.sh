@@ -39,6 +39,7 @@ elif [[ ! -t 0 ]]; then
   # Up to its end or a NUL; at the time limit (a status above 128) what was read is not the whole of anything
   IFS= read -r -d '' -t 5 input
   (( $? > 128 )) && input=""
+  [[ -n "${input//[[:space:]]/}" ]] || input=""   # only blank lines (`echo |`): no input, as $(cat) gave
 fi
 exec </dev/null   # nothing below reads the caller's standard input
 session="" tops=()

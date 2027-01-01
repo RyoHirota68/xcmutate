@@ -292,6 +292,8 @@ import Testing
         let piped = try repo.sh(#"printf '{"session_id":"reader","transcript_path":"/nonexistent.jsonl"}' | scripts/agent-stop-check.sh"#)
         #expect(piped.status == 0 && piped.output.isEmpty, "\(piped.output)")
         #expect(try repo.sh("scripts/agent-stop-check.sh </dev/null").status == 2)
+        // Only a blank line is no input: the current directory is checked
+        #expect(try repo.sh("echo | scripts/agent-stop-check.sh").status == 2)
     }
 
     /// What the search for secrets matched is not repeated to the agent, only where it is.
