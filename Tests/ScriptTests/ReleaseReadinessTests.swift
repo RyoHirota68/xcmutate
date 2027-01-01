@@ -977,6 +977,9 @@ import Testing
             # Runs that ended at the same time: the one given later decides
             "equal times": decided([run([("K", "Killed")]), run([("K", "CompileError")])]),
             "equal times swapped": decided([run([("K", "CompileError")]), run([("K", "Killed")])]),
+            # A malformed run (a status that is a list, a finish time that is a number) that names no key of the row
+            # stops nothing
+            "malformed other run": decided([run([("K", "Killed")]), run([("L", ["x"])], only=("L",), finished=5)]),
         }
         print(json.dumps(cases, sort_keys=True))
         # Lists that count the elements visited
@@ -1023,6 +1026,7 @@ import Testing
         expect("reached", [0, 0, "NotReached", 0, "NotReached"])
         expect("equal times", [nil, 1, "CompileError", 0, nil])
         expect("equal times swapped", [nil, 1, "Killed", 0, nil])
+        expect("malformed other run", [nil, 0, "Killed", 0, nil])
         // 500 keys, each given once and with one result: one run of 500, 50 of 10, 500 of one. Each argument and each
         // result is visited once (1,000 in all), also for two rows
         #expect(lines.dropFirst().first == "[[1000, true], [1000, true], [1000, true]]", "\(result.output)")

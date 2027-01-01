@@ -3020,28 +3020,29 @@ def reruns_at(directories, candidate):
 
 class Rerun:
     """A run again at the candidate (an entry of reruns_at), read once (#646): the keys it was given with --only, and
-    for each of them the statuses of its results, an empty set for a key it has no result for. A result of a key it was
-    not given is no evidence and is not kept."""
+    for each of them the statuses of its results, none for a key it has no result for. A result of a key it was not
+    given is no evidence and is not kept. The statuses are taken as they are: retest_decision reads them only for the
+    keys of a row, so a malformed run that names no such key stops nothing."""
     __slots__ = ("order", "selection", "label", "whole", "plain", "has_report", "finished", "statuses")
 
     def __init__(self, order, report, selection, label, whole, plain):
         self.order, self.selection, self.label, self.whole, self.plain = order, selection, label, whole, plain
         self.has_report = report is not None
         self.finished = (report or {}).get("finishedAt") or selection.get("finishedAt") or ""
-        self.statuses = {key: set() for key in only_keys(selection.get("arguments"))}
+        self.statuses = {key: [] for key in only_keys(selection.get("arguments"))}
         for result in (report or {}).get("results") or []:
             if isinstance(result, dict) and isinstance(result.get("mutant"), dict):
                 key = result["mutant"].get("key")
                 if isinstance(key, str) and key in self.statuses:
-                    self.statuses[key].add(result.get("status"))
+                    self.statuses[key].append(result.get("status"))
 
 
 def rerun_index(reruns):
-    """{key: [Rerun]}: for each key given with --only to a run of reruns_at, the runs that name it, in the order they
-    ended (runs that ended at the same time in the order reruns_at found them). Each run's arguments and results are
-    read here once, for every row that needs one of its keys (#646)."""
+    """{key: [Rerun]}: for each key given with --only to a run of reruns_at, the runs that name it, in the order
+    reruns_at found them. Each run's arguments and results are read here once, for every row that needs one of its keys
+    (#646)."""
     index = {}
-    for run in sorted((Rerun(i, *found) for i, found in enumerate(reruns)), key=lambda r: r.finished):
+    for run in (Rerun(i, *found) for i, found in enumerate(reruns)):
         for key in run.statuses:
             index.setdefault(key, []).append(run)
     return index
@@ -3057,8 +3058,7 @@ class RetestDecision:
 
 
 def retest_decision(key, runs, unreached):
-    """The decision for one key of a row of runs again (#617), from the runs that name it (rerun_index: in the order
-    they ended) and whether no test reached its mutant on the earlier head (a NotReached there is then no weakness,
+    """The decision for one key of a row of runs again (#617), from the runs that name it (rerun_index) and whether no test reached its mutant on the earlier head (a NotReached there is then no weakness,
     #586). The results of two runs are never merged for one key.
 
     - survivor: the newest run given nothing but --only that did not detect it (Survived, or NotReached of a key that
@@ -3069,12 +3069,15 @@ def retest_decision(key, runs, unreached):
     - doubted: a run given other options than --only did not detect it, which no later run hides;
     - weakness: what the survivor said of it (Survived, else NotReached)."""
     def weak(run):
-        got = run.statuses[key]
+        got = set(run.statuses[key])
         return "Survived" in got or ("NotReached" in got and not unreached)
-    plain = [run for run in runs if run.plain]
-    survivor = next((run for run in reversed(plain) if weak(run)), None)
+    # The plain runs in the order they ended (runs that ended at the same time in the order reruns_at found them), each
+    # looked at; of the others, those up to the first that did not detect it
+    plain = sorted((run for run in runs if run.plain), key=lambda run: run.finished)
+    survivors = [run for run in plain if weak(run)]
+    survivor = survivors[-1] if survivors else None
     deciding = survivor or next((run for run in reversed(plain) if run.whole), None)
-    got = deciding.statuses[key] if deciding else set()
+    got = set(deciding.statuses[key]) if deciding else set()
     status = None if not got else next(iter(got)) if len(got) == 1 else "conflicting results"
     doubted = any(not run.plain and weak(run) for run in runs)
     weakness = None if survivor is None else "Survived" if "Survived" in survivor.statuses[key] else "NotReached"
