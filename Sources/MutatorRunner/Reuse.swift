@@ -127,10 +127,17 @@ public struct ReuseState: Sendable, Equatable {
     }
 
     /// Reads every file under `root` (as the work copy would copy it) once.
-    /// - Parameter ignoring: absolute paths left out (the reports this tool writes).
+    /// - Parameter ignoring: absolute paths of the files this tool writes (`RunConfiguration.outputFiles`), matched as
+    ///   `RunSession.pathsInside` resolves them. Under git only untracked ones are left out: an output at the path of a
+    ///   tracked file (a source or a test) does not hide a change of that file.
     public static func scan(root: URL, ignoring: Set<String> = [], interruptedBy stop: RunStop?) -> ReuseState {
         let files = ((try? WorkCopy.listFiles(root: root, interruptedBy: stop)) ?? []).sorted()
-        return scan(paths: files.filter { !ignoring.contains(root.appendingPathComponent($0).standardizedFileURL.path) }) {
+        var excluded = Set(RunSession.pathsInside(top: root, Array(ignoring)))
+        if !excluded.isEmpty, let tracked = try? Subprocess.capture(["git", "-C", root.path, "ls-files", "-z", "--cached"], interruptedBy: stop),
+           tracked.status == 0 {
+            excluded.subtract(tracked.output.split(separator: "\0").map(String.init))
+        }
+        return scan(paths: files.filter { !excluded.contains($0) }) {
             try? Data(contentsOf: root.appendingPathComponent($0))
         }
     }

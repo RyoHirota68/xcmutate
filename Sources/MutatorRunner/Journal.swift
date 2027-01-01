@@ -571,10 +571,12 @@ enum RunFingerprint {
     }
 
     /// HEAD, the diff against it and the contents of untracked files. Outside git: the contents of every file.
+    /// - Parameter ignoring: absolute paths of untracked files (outside git: of files) left out, matched as
+    ///   `RunSession.pathsInside` resolves them (also through a symbolic link to a directory). A tracked file is never
+    ///   left out: its diff is part of the state.
     static func repositoryState(_ root: URL, ignoring: Set<String> = [], interruptedBy stop: RunStop?) -> String {
-        func ignored(_ path: Substring) -> Bool {
-            ignoring.contains(root.appendingPathComponent(String(path)).standardizedFileURL.path)
-        }
+        let excluded = Set(RunSession.pathsInside(top: root, Array(ignoring)))
+        func ignored(_ path: Substring) -> Bool { excluded.contains(String(path)) }
         func git(_ arguments: [String]) -> String? {
             guard let result = try? Subprocess.capture(["git", "-C", root.path] + arguments, timeout: 300, interruptedBy: stop), result.status == 0 else { return nil }
             return result.output

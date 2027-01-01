@@ -64,10 +64,9 @@ public struct RunConfiguration: Sendable {
     public var excluded = RunReport.Excluded()
     /// Caller-side configuration strings added to the record fingerprint (contents of the config file and the accepted file, etc.).
     public var fingerprintParts: [String] = []
-    /// Files left out of the record fingerprint (output destinations of the reports this tool writes; absolute paths).
-    public var fingerprintIgnoredPaths: Set<String> = []
-    /// `--history`: the file, as absolute paths (as given and resolved). The run writes it, so an untracked one is
-    /// left out of the fingerprint that `--resume` compares.
+    /// The files that the reports are written to, as absolute paths (as given and resolved); part of `outputFiles`.
+    public var reportPaths: Set<String> = []
+    /// `--history`: the file, as absolute paths (as given and resolved); part of `outputFiles`.
     public var historyPaths: Set<String> = []
     /// `--shared-process`: run several mutants in one test process where that can be done without changing verdicts.
     public var sharedProcess = false
@@ -155,6 +154,17 @@ public struct RunConfiguration: Sendable {
         self.maxRebuilds = maxRebuilds
         self.keepResultBundles = keepResultBundles
         self.generatorOptions = generatorOptions
+    }
+
+    /// The files that the run writes besides its work directory, as absolute paths (each as given and resolved): the
+    /// reports, `--history`, `--progress-file` and `--write-impact-map`. An untracked one is left out of what `--resume`
+    /// compares (`RunFingerprint.repositoryState`) and what `--reuse` compares (`ReuseState.scan`), and a change of one
+    /// does not make the working tree dirty (`RunSession.ownPaths`). The inputs are not among them: `--impact-map`,
+    /// `--baseline-report`, the config file and the accepted file count with their contents (`FileUses` refuses a path
+    /// that is both an input and an output).
+    public var outputFiles: Set<String> {
+        let written = [progressFile, writeImpactMap].compactMap { $0 }.flatMap { [$0.standardizedFileURL.path, CanonicalPath.of($0)] }
+        return reportPaths.union(historyPaths).union(written)
     }
 }
 
@@ -894,9 +904,9 @@ public final class RunSession {
     }
 
     /// The files that the run writes, whose changes do not make the working tree dirty (`commit(of:ignoring:configFiles:)`):
-    /// the work directory, the reports, `--progress-file`, `--history` and `--write-impact-map`.
+    /// the work directory and `RunConfiguration.outputFiles`.
     var ownPaths: [String] {
-        [config.workDirectory.path, config.writeImpactMap?.path, config.progressFile?.path].compactMap { $0 } + config.fingerprintIgnoredPaths.sorted()
+        [config.workDirectory.path] + config.outputFiles.sorted()
     }
 
     /// What the baseline shows of `--only-testing` and `--skip-testing` values that match no test (`TestFilterCheck`).
