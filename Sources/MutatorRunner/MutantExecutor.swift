@@ -1476,6 +1476,23 @@ final class MutantExecutor: @unchecked Sendable {
         results[mutant.id]?.killedByIncomplete = Self.killedByIncomplete(record.status, record.observations)
     }
 
+    /// What the texts of a failure outside the reach that did not repeat add when not every failed test is named (#633):
+    /// where those tests are was not seen.
+    static func unnamedSuitesNote(_ incomplete: Bool) -> String {
+        incomplete ? "; the suites of the failed tests that are not named are not known" : ""
+    }
+
+    /// The cause that the warning of such a failure gives.
+    static func reportedCause(_ incomplete: Bool) -> String {
+        incomplete ? unnamedFailureNotRepeated : "the failure came from a test that does not always pass, or from state that an earlier run left behind"
+    }
+
+    /// The test that does not always pass, in the texts of a failure after the suites run first that did not repeat.
+    static func flakyCause(_ incomplete: Bool) -> String {
+        incomplete ? "a test that does not always pass (the suites of the failed tests that are not named are not known)"
+            : "a test outside its reach that does not always pass"
+    }
+
     /// Why a run whose failed tests are not all named and did not fail again is Survived (#633): no cause was seen.
     static let unnamedFailureNotRepeated = "the failure did not repeat, and whether a failed test that is not named reaches the mutant was not seen"
 
@@ -3584,7 +3601,7 @@ final class MutantExecutor: @unchecked Sendable {
                         // Failed tests that are not named: where they are was not seen (#633)
                         let outside = first.killedByIncomplete ? "no failed test that is named is in a suite that reaches it"
                             : "only tests of suites that do not reach it failed"
-                        let unknown = first.killedByIncomplete ? "; the suites of the failed tests that are not named are not known" : ""
+                        let unknown = Self.unnamedSuitesNote(first.killedByIncomplete)
                         let clean = inputs.restore != nil ? "the tests had passed without mutants or the destination had been put back (--confirm-kills restore)"
                             : "the tests had passed without mutants"
                         let passedOwn = rechecking ? "passed the tests that reach it; " : ""
@@ -3595,8 +3612,7 @@ final class MutantExecutor: @unchecked Sendable {
                         let cause = first.killedByIncomplete ? Self.unnamedFailureNotRepeated
                             : ownLeftoverPossible ? "the failure came from a test that does not always pass, or from state that an earlier run left behind"
                             : "the failure was not the mutant's doing"
-                        let reported = first.killedByIncomplete ? Self.unnamedFailureNotRepeated
-                            : "the failure came from a test that does not always pass, or from state that an earlier run left behind"
+                        let reported = Self.reportedCause(first.killedByIncomplete)
                         outcome?.detail = "\(passedOwn)against the whole selection, \(outside) (\(tests); \(first.detail ?? first.status.rawValue))\(unknown), and the run right after \(clean) passed: \(cause)"
                         let ran = rechecking ? "passed the tests that reach it, and in its run against the whole selection"
                             : "was run against the whole selection, and"
@@ -3607,8 +3623,7 @@ final class MutantExecutor: @unchecked Sendable {
                         // Only tests outside the reach failed, after the mutant passed the suites run first: what an earlier
                         // run left is one cause, a test that does not always pass is the other, and neither was seen
                         // A failed test that is not named may be in a suite that reaches it (#633)
-                        let flaky = first.killedByIncomplete ? "a test that does not always pass (the suites of the failed tests that are not named are not known)"
-                            : "a test outside its reach that does not always pass"
+                        let flaky = Self.flakyCause(first.killedByIncomplete)
                         let cause = outsideReach ? "state left by an earlier run, or \(flaky)" : "state left by an earlier run"
                         outcome?.detail = "the first run failed (\(first.detail ?? first.status.rawValue)), the run right after the tests had passed without mutants passed: the first failure came from \(cause)"
                         warn(about: mutant, RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(Self.failedTestsText(first.killedBy, incomplete: first.killedByIncomplete))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from \(outsideReach ? "state that an earlier run left behind, or from \(flaky)" : "state that an earlier run left behind").", key: mutant.key))

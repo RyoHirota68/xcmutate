@@ -759,6 +759,12 @@ struct SwiftTestingIncompleteFileTests {
         #expect(MutantExecutor.failedTestsText(["A/a()"], incomplete: true) == "A/a(), and failed tests that are not named")
         #expect(MutantExecutor.failedTestsText([], incomplete: true) == "no failed test is named")
         #expect(!MutantExecutor.unnamedFailureNotRepeated.contains("not the mutant's doing"))
+        #expect(MutantExecutor.unnamedSuitesNote(true) == "; the suites of the failed tests that are not named are not known")
+        #expect(MutantExecutor.unnamedSuitesNote(false) == "")
+        #expect(MutantExecutor.reportedCause(true) == MutantExecutor.unnamedFailureNotRepeated)
+        #expect(MutantExecutor.reportedCause(false) == "the failure came from a test that does not always pass, or from state that an earlier run left behind")
+        #expect(MutantExecutor.flakyCause(true) == "a test that does not always pass (the suites of the failed tests that are not named are not known)")
+        #expect(MutantExecutor.flakyCause(false) == "a test outside its reach that does not always pass")
         // The run that decided is the last one
         #expect(MutantExecutor.killedByIncomplete(.killed, [observation, complete]) == nil)
         #expect(MutantExecutor.killedByIncomplete(.killed, [complete, observation]) == true)
@@ -780,6 +786,23 @@ struct SwiftTestingIncompleteFileTests {
         var mixed = compared
         mixed.entries.append(DetectionComparison.Entry(key: "k3", file: "App/Cart.swift", before: "Survived", after: "Killed", outcome: .added, killedBy: ["CartTests/testB()"], bySelectedTest: nil))
         #expect(DetectionComparison.unattributedReasons(mixed) == "the failing test is named without its target, and the run does not tell which target it is in, or not every failed test is named")
+        // Only detected entries whose attribution cannot be told count: a complete one by a selected test and one
+        // that was not detected leave the reason as it is
+        var others = compared
+        others.entries.append(DetectionComparison.Entry(key: "k4", file: "App/Cart.swift", before: "Survived", after: "Killed", outcome: .added, killedBy: ["CartTests/testNew()"], bySelectedTest: true))
+        others.entries.append(DetectionComparison.Entry(key: "k5", file: "App/Cart.swift", before: "Survived", after: "Survived", outcome: .undetected, killedBy: [], bySelectedTest: nil))
+        #expect(DetectionComparison.unattributedReasons(others) == "not every failed test is named")
+        // Without such an entry the reason is the target alone
+        var targetOnly = compared
+        targetOnly.entries = [mixed.entries.last!]
+        #expect(DetectionComparison.unattributedReasons(targetOnly) == "the failing test is named without its target, and the run does not tell which target it is in")
+        // A detection without a named test says in its line that not every failed test is named
+        var unnamedOnly = compared
+        unnamedOnly.entries = [DetectionComparison.Entry(key: "k6", file: "App/Cart.swift", before: "Survived", after: "Killed", outcome: .added, killedBy: [], bySelectedTest: nil, killedByIncomplete: true),
+                               DetectionComparison.Entry(key: "k7", file: "App/Cart.swift", before: "Survived", after: "Timeout", outcome: .added, killedBy: [], bySelectedTest: nil)]
+        let unnamedText = DetectionComparison.text(unnamedOnly)
+        #expect(unnamedText.contains("    after: detected (Killed); the run named no failing test (it did not name every failed test)\n"), "\(unnamedText)")
+        #expect(unnamedText.hasSuffix("    after: detected (Timeout); the run named no failing test"), "\(unnamedText)")
         // Without --test the entry and the text still say that not every failed test is named; so does a lost detection
         var unselected = DetectionComparison.compare(before: before, after: after, sourceDifference: { _ in nil }, selectedTests: [])
         #expect(unselected.entries.first { $0.key == "k1" }?.killedByIncomplete == true)

@@ -666,6 +666,9 @@ struct ControlRunTests {
             #expect(warning?.key == ConfigJournalAndReportTests.mutant(0).key)
             #expect(warning?.message.contains("was run against the whole selection, and only tests of suites that do not reach it failed (B/one())") == true,
                     "\(warning?.message ?? "")")
+            // Every failed test is named: nothing is said of tests that are not, and the warning gives the usual causes
+            #expect(warning?.message.hasSuffix("(B/one()). Run again right after the tests had passed without mutants, it passed. It is reported as Survived; the failure came from a test that does not always pass, or from state that an earlier run left behind.") == true,
+                    "\(warning?.message ?? "")")
             #expect(executor.results[0]?.attempts == 2)
             #expect(executor.results[1]?.detail?.contains("confirmed: failed again right after the tests had passed without mutants") == true)
 
