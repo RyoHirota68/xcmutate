@@ -232,6 +232,20 @@ import Testing
         }
     }
 
+    /// So does a work directory of the tool (its marker file): the walk goes on after it.
+    @Test func theWalkGoesOnAfterAWorkDirectory() throws {
+        try withDirectory { base in
+            let root = base.appendingPathComponent("plain")
+            let names = (0..<10).map { "d\($0)" }
+            for name in names {
+                try write("x\n", "\(name)/xcm/src/A.swift", in: root)
+                WorkDirectoryInfo.write(to: root.appendingPathComponent("\(name)/xcm"), root: root, interruptedBy: nil)
+                try write("x\n", "\(name)/f.txt", in: root)
+            }
+            #expect(try WorkCopy.listFiles(root: root, interruptedBy: nil).sorted() == names.map { "\($0)/f.txt" })
+        }
+    }
+
     /// Outside a repository every file is taken but those under build directories and the directories excluded, on
     /// whole path components.
     @Test func outsideARepositoryTheDirectoryIsWalked() throws {
