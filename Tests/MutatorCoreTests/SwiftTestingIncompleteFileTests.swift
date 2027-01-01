@@ -400,15 +400,21 @@ struct SwiftTestingIncompleteFileTests {
         // T.t() has a display name: with `-v` its record names the function
         let aka = Self.macLog.replacingOccurrences(of: "✘ Test t() failed after", with: #"✘ Test "T fails" (aka 't()') failed after"#)
         #expect(try Self.reason(Self.macFile, aka, known: Self.macKnown) == nil)
-        // Without it, the case of the file has no record under its function's name
         // Without it, the case of the file has no record under its function's name: the case is named from the file, and
         // no record is matched to a test, since one of them is its own (#633)
         let display = Self.macLog.replacingOccurrences(of: "✘ Test t() failed after", with: #"✘ Test "T fails" failed after"#)
         let read = try #require(try Self.partial(Self.macFile, display, known: Self.macKnown))
         #expect(read.why.contains("T/t() has no line that it failed under its function's name"))
+        #if os(Linux)
+        // Linux's XMLParser reads the `<failure` that the cut ended: nulToo() is a failed case of the file, with its
+        // record; aFails() and escapesNUL() are left
+        #expect(read.named == ["EscTests/param(x:)", "S/nulToo()", "T/t()"])
+        #expect(read.unnamed == 2)
+        #else
         #expect(read.named == ["EscTests/param(x:)", "T/t()"])
         // aFails(), escapesNUL() and nulToo(): 5 records, 2 failed cases of the file
         #expect(read.unnamed == 3)
+        #endif
         let summary = try #require(try Self.summary(Self.macFile, display, known: Self.macKnown))
         #expect(summary.failedTests == 5 && summary.totalTestCount == 8)
     }
@@ -419,9 +425,16 @@ struct SwiftTestingIncompleteFileTests {
         let noRecord = Self.macLog.replacingOccurrences(of: "↳ out: c✘ Test param(x:) with 2 test cases failed after 0.001 seconds with 1 issue.",
                                                         with: "↳ out: c✘ Test aFails() failed after 0.001 seconds with 1 issue.")
         let read = try #require(try Self.partial(Self.macFile, noRecord, known: Self.macKnown))
+        #if os(Linux)
+        // nulToo() is a failed case of the file there (Linux's XMLParser reads the `<failure` that the cut ended), with
+        // its record: aFails() twice and escapesNUL() are left, one of them param(x:)'s
+        #expect(read.named == ["EscTests/param(x:)", "S/nulToo()", "T/t()"])
+        #expect(read.unnamed == 2)
+        #else
         #expect(read.named == ["EscTests/param(x:)", "T/t()"])
         // aFails() twice, escapesNUL() and nulToo(): 4 records left, one of them param(x:)'s
         #expect(read.unnamed == 3)
+        #endif
         #expect(read.why.contains("param(x:) has no line that it failed under its function's name"))
         let summary = try #require(try Self.summary(Self.macFile, noRecord, known: Self.macKnown))
         #expect(summary.failedTests == 5 && summary.totalTestCount == 8 && summary.passedTests == 2)
@@ -451,6 +464,10 @@ struct SwiftTestingIncompleteFileTests {
         let one = "✘ Test \"A\" failed after 0.001 seconds with 2 issues.\n✘ Test run with 3 tests in 0 suites failed after 0.001 seconds with 2 issues."
         #expect(try Self.reason(file, one, known: [:])?.contains("name fewer tests than it holds as failed") == true)
         let two = "✘ Test \"A\" failed after 0.001 seconds with 1 issue.\n✘ Test \"C\" failed after 0.001 seconds with 1 issue.\n✘ Test run with 3 tests in 0 suites failed after 0.001 seconds with 2 issues."
+        #if os(Linux)
+        // Linux's XMLParser reads the `<failure` that the cut ended: b() failed too, 3 failed cases for 2 records
+        #expect(try Self.reason(file, two, known: [:])?.contains("name fewer tests than it holds as failed") == true)
+        #else
         guard case .rebuilt(let cases, _, _) = SwiftPMResults.swiftTesting(try Self.file(file), log: two, knownTests: [:]) else {
             Issue.record("not rebuilt"); return
         }
@@ -460,6 +477,7 @@ struct SwiftTestingIncompleteFileTests {
         #expect(summary.totalTestCount == 3)
         #expect(summary.failuresIncomplete == nil)
         #expect(summary.failures.allSatisfy { $0.namesATest })
+        #endif
     }
 
     @Test func anXCTestCrashKeepsItsVerdictWhenTheFileGivesNoEvidence() throws {
