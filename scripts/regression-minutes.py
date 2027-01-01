@@ -80,6 +80,7 @@ NAME = batches_module.NAME
 
 PLAN_LINE = re.compile(r"^batch (\d+): (\S.*?) \(about ([0-9.]+) min, timeout (\d+) min")
 ONLY_LINE = re.compile(r"^only (\S+): a run to look into one fixture")
+ALLOW_ESCAPES = "--allow-escape-sequences"
 TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT[0-9:.]+Z ")
 
 
@@ -454,7 +455,16 @@ def api(path, binary=False):
 def log_lines(job_id):
     """The lines of a job's log without their timestamps; a log that cannot be read raises (the run is not recorded,
     so that the next fetch tries it again)."""
-    text = api(f"repos/{GITHUB_REPO}/actions/jobs/{job_id}/logs", binary=True).decode(errors="replace")
+    path = f"repos/{GITHUB_REPO}/actions/jobs/{job_id}/logs"
+    # gh 2.102 and later refuse to print a text answer that holds terminal escape sequences (a job's log holds the
+    # colors of the script of each step) unless given the flag; an older gh answers "unknown flag" (#678). The text
+    # is then the same as an older gh printed.
+    try:
+        text = gh("api", ALLOW_ESCAPES, path, binary=True).decode(errors="replace")
+    except RuntimeError as e:
+        if f"unknown flag: {ALLOW_ESCAPES}" not in str(e):
+            raise
+        text = api(path, binary=True).decode(errors="replace")
     return [TIMESTAMP.sub("", line) for line in text.splitlines()]
 
 

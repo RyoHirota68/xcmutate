@@ -104,6 +104,10 @@ PLANNING = re.compile(r"^planning: (\S+); build: (\S+); the batches: (\S+)$")
 NOT_PASSED = "not passed: "
 NO_RESULT = re.compile(r"^(\S+): no result$")
 KEPT = [CHECKING, PLAN_BATCH, ONLY, PLANNING, re.compile(r"^not passed: "), re.compile(r"^all \d+ planned fixture")]
+# gh 2.102 and later refuse to print a text answer that holds terminal escape sequences (a job's log holds the colors
+# of the script of each step) and exit 1 unless given this flag; an older gh does not know it and answers "unknown
+# flag" (#678). The text is then the same as an older gh printed: the patterns above read it as before.
+ALLOW_ESCAPES = "--allow-escape-sequences"
 
 
 class Stop(Exception):
@@ -125,6 +129,8 @@ class Source:
 
     def __init__(self, repo, gh, replay=None):
         self.gh = gh
+        self.escapes = True         # whether to give gh ALLOW_ESCAPES for a text answer
+        self.unread_log = ""        # why the last log that could not be read was not
         self.answers = None
         self.recorded = {}
         if replay:
@@ -151,7 +157,7 @@ class Source:
             if path not in self.answers:
                 raise Stop(f"the replayed file has no answer for {path}")
             return self.answers[path]
-        result = self._call("api", "-H", "Accept: application/vnd.github+json", path)
+        result = self._api(path, text)
         if result.returncode != 0:
             raise Stop(f"gh api {path}: {(result.stderr or result.stdout).strip()}")
         try:
@@ -160,6 +166,14 @@ class Source:
             raise Stop(f"gh api {path}: not JSON ({e})")
         self.recorded[path] = keep(answer) if keep else answer
         return answer
+
+    def _api(self, path, text):
+        if text and self.escapes:
+            result = self._call("api", ALLOW_ESCAPES, "-H", "Accept: application/vnd.github+json", path)
+            if not (result.returncode != 0 and f"unknown flag: {ALLOW_ESCAPES}" in (result.stderr or "")):
+                return result
+            self.escapes = False    # a gh older than 2.102: it prints such text without the flag
+        return self._call("api", "-H", "Accept: application/vnd.github+json", path)
 
     def maybe(self, path, text=False, keep=None):
         """The answer, or None when it cannot be read."""
@@ -227,9 +241,13 @@ def log_lines(source, job):
     def useful(text):
         lines = [LOG_PREFIX.sub("", line) for line in (text or "").splitlines()]
         return [line for line in lines if any(p.match(line) for p in KEPT)]
-    text = source.maybe(f"repos/{source.repo}/actions/jobs/{job['id']}/logs", text=True,
-                        keep=lambda t: "\n".join(useful(t)) + "\n")
-    return None if text is None else useful(text)
+    try:
+        text = source.get(f"repos/{source.repo}/actions/jobs/{job['id']}/logs", text=True,
+                          keep=lambda t: "\n".join(useful(t)) + "\n")
+    except Stop as e:
+        source.unread_log = str(e)      # what gh answered: the stop names it (an expired log, or a refusal of gh)
+        return None
+    return useful(text)
 
 
 def read_artifacts(source, run_id):
@@ -341,8 +359,8 @@ class Watcher:
                        "log) or a failure; a rerun fails the same way", plan.get("html_url"))
         plan_log = log_lines(self.source, plan)
         if plan_log is None:
-            raise Stop("the log of the job plan cannot be read: the fixtures of each batch and the commit it checked "
-                       "are unknown", plan.get("html_url"))
+            raise Stop(f"the log of the job plan cannot be read ({self.source.unread_log}): the fixtures of each batch "
+                       "and the commit it checked are unknown", plan.get("html_url"))
         checked = [m.group(1) for m in map(CHECKING.match, plan_log) if m]
         if checked != [self.head]:
             raise Stop(f"the job plan checked {', '.join(checked) or 'no commit it names'}, not --head {self.head}",
@@ -468,8 +486,8 @@ class Watcher:
             raise Stop(f"the job {SUMMING} did not run either", url)
         lines = log_lines(self.source, summing)
         if lines is None:
-            raise Stop(f"the log of the job {SUMMING} cannot be read: whether it failed only for the missing jobs is "
-                       "unknown", url)
+            raise Stop(f"the log of the job {SUMMING} cannot be read ({self.source.unread_log}): whether it failed "
+                       "only for the missing jobs is unknown", url)
         planning = [m for m in map(PLANNING.match, lines) if m]
         if len(planning) != 1 or planning[0].group(1) != "success":
             raise Stop(f"the log of the job {SUMMING} does not say that planning passed", url)

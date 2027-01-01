@@ -62,6 +62,7 @@ RUN_FIELDS = ["id", "name", "path", "display_title", "event", "head_branch", "he
 JOB_FIELDS = ["id", "run_id", "name", "run_attempt", "status", "conclusion", "created_at", "started_at",
               "completed_at", "runner_name", "labels", "html_url"]
 STEP_FIELDS = ["number", "name", "status", "conclusion", "started_at", "completed_at"]
+ALLOW_ESCAPES = "--allow-escape-sequences"
 LOG_LINE = re.compile(r"^(\S+Z) (checking [0-9a-f]{40}\b.*|run-checks: [A-Za-z0-9_-]+(?: \(log: .*\)|: .*))$")
 CHECK_START = re.compile(r"run-checks: ([A-Za-z0-9_-]+) \(log: ")
 CHECK_END = re.compile(r"run-checks: ([A-Za-z0-9_-]+): (passed|FAILED[^,]*), (\d+) min")
@@ -80,6 +81,7 @@ class Source:
     def __init__(self, repo, replay=None, gh=None):
         self.repo = repo
         self.gh = gh or os.environ.get("CI_TIMING_GH", "gh")
+        self.escapes = True         # whether to give gh ALLOW_ESCAPES for a text answer
         self.answers = None
         self.recorded = {}
         if replay:
@@ -102,11 +104,24 @@ class Source:
             if path not in self.answers:
                 raise Failure(f"the replayed file has no answer for {path}")
             return self.answers[path]
-        result = subprocess.run([self.gh, "api", "-H", "Accept: application/vnd.github+json", path],
-                                capture_output=True, text=True)
+        result = self._api(path, text)
         if result.returncode != 0:
             raise Failure(f"gh api {path}: {(result.stderr or result.stdout).strip()}")
         return result.stdout if text else json.loads(result.stdout or "null")
+
+    def _api(self, path, text):
+        # gh 2.102 and later refuse to print a text answer that holds terminal escape sequences (a job's log holds the
+        # colors of the script of each step) unless given ALLOW_ESCAPES; an older gh answers "unknown flag" (#678).
+        # The text is then the same as an older gh printed.
+        def call(*flags):
+            return subprocess.run([self.gh, "api", *flags, "-H", "Accept: application/vnd.github+json", path],
+                                  capture_output=True, text=True)
+        if text and self.escapes:
+            result = call(ALLOW_ESCAPES)
+            if not (result.returncode != 0 and f"unknown flag: {ALLOW_ESCAPES}" in (result.stderr or "")):
+                return result
+            self.escapes = False    # a gh older than 2.102: it prints such text without the flag
+        return call()
 
     def keep(self, path, value):
         self.recorded[path] = value
@@ -181,7 +196,7 @@ def annotations_of(source, job):
 
 
 def log_of(source, job):
-    """The lines of the job's log that matter here; None when it cannot be read (logs expire)."""
+    """The lines of the job's log that matter here; None when it cannot be read (the warning says why)."""
     path = f"repos/{source.repo}/actions/jobs/{job['id']}/logs"
     try:
         text = source.get(path, text=True) or ""
