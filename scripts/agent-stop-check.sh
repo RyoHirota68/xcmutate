@@ -22,13 +22,26 @@
 # Exit status 0 lets the agent stop; 2 (with the problems on standard error, at most 40 lines; the text of a match of
 # the search for secrets is left out) makes Claude Code continue the turn, so that the agent fixes them. The same
 # problems (the failing checks and the files they name) block a session at most twice. What was not checked (a script
-# that the branch changed, problems that blocked twice) is said in a systemMessage on standard output. Run by hand (no hook input), it
-# checks the worktree of the current directory, every time.
+# that the branch changed, problems that blocked twice) is said in a systemMessage on standard output.
+#
+# The hook in .claude/settings.json passes --hook: then standard input is read to its end, as the hook's JSON. Run by
+# hand (without --hook), it checks the worktree of the current directory, every time. An agent's shell often gives it a
+# standard input that never closes (#685): without --hook, standard input that is not a terminal is read for at most
+# 5 seconds, and only what ended in that time counts as the hook's JSON (a session that started before the hook
+# passed --hook keeps the command it started with). `scripts/agent-stop-check.sh < /dev/null` does not wait.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 
 input=""
-[[ -t 0 ]] || input="$(cat 2>/dev/null || true)"   # the hook's JSON: session_id, transcript_path
+if [[ "${1:-}" == --hook ]]; then
+  input="$(cat 2>/dev/null || true)"   # the hook's JSON: session_id, transcript_path
+elif [[ ! -t 0 ]]; then
+  # Up to its end or a NUL; at the time limit (a status above 128) what was read is not the whole of anything
+  IFS= read -r -d '' -t 5 input
+  (( $? > 128 )) && input=""
+  [[ -n "${input//[[:space:]]/}" ]] || input=""   # only blank lines (`echo |`): no input, as $(cat) gave
+fi
+exec </dev/null   # nothing below reads the caller's standard input
 session="" tops=()
 if [[ -n "$input" ]]; then
   # The session id, then the directories of the files that the session and its subagents edited
