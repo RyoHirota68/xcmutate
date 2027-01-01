@@ -1300,13 +1300,15 @@ struct LimitsAndReportingTests {
             #expect(stallResumed.timedOut)
             #expect(stallResumed.watchLimit == "stall")
             #expect(stallResumed.hostEnding?.withdrawn == true)
-            #expect(stallResumed.duration > 2.4 && stallResumed.duration < 4)
+            // Stopped before the time given once more ran out. Measured from where the limit was reached, not from the
+            // start: how late a busy runner sees the first test line does not count (#679)
+            #expect(stallResumed.duration > 2.4 && (stallResumed.hostEnding?.afterLimit ?? 9) < 2)
             #expect(Self.reachedWhereTheTimeGivenOnceMoreBegan(stallResumed, limit: 2))
             #expect(resumed.timedOut)
             #expect(resumed.watchLimit == "afterStart")
             #expect(resumed.hostEnding?.withdrawn == true)
             #expect(resumed.hostEnding?.line.hasSuffix("NSParagraphStyleAttributeName.") == true)
-            #expect(resumed.duration > 2.4 && resumed.duration < 3.9)
+            #expect(resumed.duration > 2.4 && (resumed.hostEnding?.afterLimit ?? 9) < 2)
             // Without the limit for one test only the look at the line, once a second, sees the test that started
             #expect((resumed.hostEnding?.afterLimit ?? 0) >= 1)
             #expect(Self.reachedWhereTheTimeGivenOnceMoreBegan(resumed, limit: 2))
