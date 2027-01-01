@@ -211,14 +211,18 @@ struct ScoreHistoryTests {
         let (first, second) = try Self.twoLines()
         try first.write(to: URL(fileURLWithPath: path))
         var calls = 0
-        #expect(throws: ScoreHistory.FileError.self) {
+        let failed = ScoreHistory.FileError(description: "cannot write to it: \(String(cString: strerror(EIO)))")
+        #expect(throws: failed) {
             try ScoreHistory.appendLine(second, to: path, writeBytes: { descriptor, buffer in
                 calls += 1
                 if calls == 1 { return write(descriptor, buffer.baseAddress, buffer.count / 2) }
+                // A writer that kept asking after the failure gets another error, not an endless loop
+                if calls > 10 { return 0 }
                 errno = EIO
                 return -1
             })
         }
+        #expect(calls == 2)
         // A second writer would wait for a lock left behind: it must not
         try ScoreHistory.appendLine(second, to: path, lockTimeout: 1)
         let bytes = try #require(FileManager.default.contents(atPath: path))
@@ -248,7 +252,11 @@ struct ScoreHistoryTests {
         #expect(calls == 2 * first.count)
         #expect(FileManager.default.contents(atPath: path) == first)
         #expect(throws: ScoreHistory.FileError(description: "cannot write to it: nothing was written")) {
+            var empty = 0
             try ScoreHistory.appendLine(second, to: path, writeBytes: { _, _ in
+                empty += 1
+                // A writer that kept asking gets another error, not an endless loop
+                if empty > 10 { errno = EIO; return -1 }
                 errno = 0
                 return 0
             })
