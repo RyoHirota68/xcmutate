@@ -689,10 +689,12 @@ struct LimitsAndReportingTests {
         // One target: the mapped product file's suite and the new suites, `@Suite` or a struct holding `@Test`
         #expect(select(["App/Cart.swift", "AppTests/Discounts.swift", "AppTests/Rounding.swift"])
                 == .suites(["AppTests/CartTests", "AppTests/Discounts", "AppTests/Rounding"], newSuites: ["Discounts", "Rounding"]))
-        // A protocol conformance, a framework's superclass or a name is not a suite, with one target or several
-        #expect(select(["AppTests/PriceTests.swift"]) == .suites(["AppTests/PriceTests"], newSuites: []))
-        #expect(select(["AppTests/PriceTests.swift"], targets: ["AppTests", "WidgetTests"], atMapCommit: ["AppTests/PriceTests.swift": "final class PriceTests: XCTestCase { func testOld() {} }"])
-                == .suites(["AppTests/PriceTests"], newSuites: []))
+        // A protocol conformance, a framework's superclass or a name is not a suite, with one target or several; as
+        // helpers at file level, any suite may use them
+        let helpers = "AppTests/PriceTests.swift declares struct MockStore, struct FixtureTests, class FakeController, class Spy, class MockAPI at file level besides its suites: a suite that is not selected may use it"
+        #expect(reasons(["AppTests/PriceTests.swift"]) == [helpers])
+        #expect(reasons(["AppTests/PriceTests.swift"], targets: ["AppTests", "WidgetTests"], atMapCommit: ["AppTests/PriceTests.swift": "final class PriceTests: XCTestCase { func testOld() {} }"])
+                == [helpers])
         // A class that inherits tests runs them under its own name: from a known suite, along a chain, from Quick
         #expect(select(["AppTests/SpecialCartTests.swift"]) == .suites(["AppTests/Other", "AppTests/SpecialCartTests"], newSuites: ["Other", "SpecialCartTests"]))
         #expect(select(["AppTests/A.swift", "AppTests/C.swift"])
@@ -777,7 +779,7 @@ struct LimitsAndReportingTests {
         // A nested suite, or one extended by a qualified name: its identifier is not Target/Name
         for file in ["AppTests/Nested.swift", "AppTests/Qualified.swift", "AppTests/Twins.swift"] {
             let found = reasons(["App/Cart.swift", file])
-            #expect(found.count == 1 && found[0].contains("inside another type"), "\(found)")
+            #expect(found.first?.contains("inside another type") == true && found.dropFirst().allSatisfy { $0.contains("at file level") }, "\(found)")
         }
     }
 
@@ -926,7 +928,7 @@ struct LimitsAndReportingTests {
         }
         #expect(select(["AppTests/SpecialCartTests.swift"]) == .suites(["AppTests/Rules", "AppTests/SpecialCartTests"], newSuites: ["Rules", "SpecialCartTests"]))
         guard case let .all(reasons) = select(["AppTests/AHelper.swift", "AppTests/BNested.swift"]) else { Issue.record("a helper chose suites"); return }
-        #expect(reasons.count == 2 && reasons[0].contains("is a test helper") && reasons.contains { $0.hasPrefix("AppTests/BNested.swift") }, "\(reasons)")
+        #expect(reasons.count >= 2 && reasons[0].contains("is a test helper") && reasons.contains { $0.hasPrefix("AppTests/BNested.swift") }, "\(reasons)")
     }
 
     /// `--select-tests impact`: what the file's own class says about methods named test…, subclasses along a chain in
@@ -938,7 +940,8 @@ struct LimitsAndReportingTests {
             "AppTests/Fake.swift": "import XCTest\nclass FakeTests: AppBase { func testA() {} }",
             "AppTests/SubFake.swift": "import XCTest\nimport Testing\n@Suite struct Checks { @Test func a() {} }\nfinal class SubFakeTests: FakeTests {}",
             "AppTests/Twin.swift": "import XCTest\nimport Testing\nenum Box { final class Foo: NSObject {} }\nextension Foo { func testOther() {} }\n@Suite struct Rules { @Test func a() {} }",
-            "AppTests/Base.swift": "import XCTest\nclass BaseTests: XCTestCase { func testBase() {} }\ntypealias StoreBase = BaseTests",
+            "AppTests/Base.swift": "import XCTest\nclass BaseTests: XCTestCase { func testBase() {} }",
+            "AppTests/BaseAlias.swift": "import XCTest\ntypealias StoreBase = BaseTests",
             "AppTests/A.swift": "import XCTest\nfinal class LeafTests: MiddleTests {}",
             "AppTests/B.swift": "import XCTest\nclass MiddleTests: BaseTests {}",
             "AppTests/Mixed.swift": "import XCTest\nimport Testing\n@Suite struct ARules { @Test func a() {} }\nfinal class BTests: XCTestCase { func testB() {} }",
@@ -984,8 +987,12 @@ struct LimitsAndReportingTests {
             guard case let .all(reasons) = select(unknown) else { Issue.record("\(unknown) was not reported"); continue }
             #expect(reasons.contains { $0.contains("declares the class") }, "\(unknown): \(reasons)")
         }
-        #expect(select("final class Plain: NSObject {}") == .suites(["AppTests/S"], newSuites: ["S"]))
-        #expect(select("final class Root {}") == .suites(["AppTests/S"], newSuites: ["S"]))
+        // A class that holds no tests: a helper at file level, which any suite may use
+        for helper in ["final class Plain: NSObject {}", "final class Root {}"] {
+            guard case let .all(reasons) = select(helper) else { Issue.record("\(helper) was left out"); continue }
+            #expect(reasons == ["AppTests/Changed.swift declares class \(helper.split(separator: " ")[2].trimmingCharacters(in: [":"])) at file level besides its suites: a suite that is not selected may use it"], "\(reasons)")
+        }
+        #expect(select("private final class Plain: NSObject {}") == .suites(["AppTests/S"], newSuites: ["S"]))
         #expect(select("final class MoreTests: BaseTests {}") == .suites(["AppTests/MoreTests", "AppTests/S"], newSuites: ["MoreTests", "S"]))
     }
 
@@ -1130,15 +1137,27 @@ struct LimitsAndReportingTests {
             "AppTests/Protocol.swift": "import XCTest\nextension Comparable { func testOrder() {} }",
             "AppTests/ZHelper.swift": "import XCTest\nstruct Builder {}",
         ]
-        func select(_ files: [String], _ declaration: String = "") -> ImpactMap.Selection {
+        func select(_ files: [String], _ declaration: String = "", targets: [String] = ["AppTests"]) -> ImpactMap.Selection {
             let sources = common.merging(["AppTests/Changed.swift": "import XCTest\nimport Testing\n@Suite struct S { @Test func a() {} }\n" + declaration]) { first, _ in first }
-            return map.selection(changed: files, source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+            return map.selection(changed: files, source: { sources[$0] }, testTargets: targets, testFiles: Array(sources.keys))
         }
-        // Extending a type that holds no tests with a helper adds no suite
-        for helper in ["extension Equatable { func helper() {} }", "extension Hashable { func helper() {} }", "extension Helper { func other() {} }",
-                       "extension Unknown { func helper() {} }"] {
-            #expect(select(["AppTests/Changed.swift"], helper) == .suites(["AppTests/S"], newSuites: ["S"]), "\(helper)")
+        // Extending a type that holds no tests with a helper: any suite may use it, and the type is no suite (with two
+        // targets, a suite of the file would add that its target cannot be told)
+        for (type, helper) in [("Equatable", "extension Equatable { func helper() {} }"), ("Hashable", "extension Hashable { func helper() {} }"),
+                               ("Helper", "extension Helper { func other() {} }"), ("Unknown", "extension Unknown { func helper() {} }")] {
+            guard case let .all(reasons) = select(["AppTests/Changed.swift"], helper, targets: ["AppTests", "WidgetTests"]) else { Issue.record("\(helper) was left out"); continue }
+            #expect(reasons.count == 2 && reasons[0].contains("suite S,")
+                    && reasons[1] == "AppTests/Changed.swift declares extension \(type) at file level besides its suites: a suite that is not selected may use it", "\(reasons)")
         }
+        #expect(select(["AppTests/Changed.swift"], "private extension Helper { func other() {} }") == .suites(["AppTests/S"], newSuites: ["S"]))
+        // What else the file offers at file level; members of its suite, and a class that the file's suite runs, are run with it
+        for (entry, declaration) in [("func make", "func make() -> Int { 1 }"), ("var limit", "var limit = 3"), ("typealias Amount = Int", "typealias Amount = Int"),
+                                     ("protocol Pricing {}", "protocol Pricing {}")] {
+            guard case let .all(reasons) = select(["AppTests/Changed.swift"], declaration) else { Issue.record("\(declaration) was left out"); continue }
+            #expect(reasons == ["AppTests/Changed.swift declares \(entry) at file level besides its suites: a suite that is not selected may use it"], "\(reasons)")
+        }
+        #expect(select(["AppTests/Changed.swift"], "extension S { static func make() -> Int { 1 }\n static var limit: Int { 3 }\n subscript(i: Int) -> Int { i } }")
+                == .suites(["AppTests/S"], newSuites: ["S"]))
         guard case let .all(root) = select(["AppTests/Changed.swift"], "final class SubTests: Root {}") else { Issue.record("a class under Root was left out"); return }
         #expect(root.contains { $0.contains("declares the class SubTests") }, "\(root)")
         // Every type of the fixed lists that the file extends with methods named test…, and the files after it

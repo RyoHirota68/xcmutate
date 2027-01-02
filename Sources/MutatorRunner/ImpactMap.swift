@@ -286,6 +286,17 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                     reasons.append("\(file) is a test helper that declares no tests that a suite runs: any suite may use it")
                     continue
                 }
+                // What the file declares at file level for other files (a function, a variable, a type that holds no tests, an
+                // extension of one, a type alias, a protocol): a suite that is not selected may use it. The suites selected
+                // from the file (the map's and the candidates) and their extensions are run; members of a suite are not
+                // counted here
+                let selectedHere = Set(candidates.map(\.type)).union(declarations.types.keys.filter { !known($0).isEmpty })
+                let shared = declarations.sharedDeclarations.filter { entry in
+                    let words = entry.split(separator: " ", maxSplits: 1).map(String.init)
+                    if ["class", "struct", "enum", "actor", "extension"].contains(words[0]) { return !selectedHere.contains(words.last ?? "") }
+                    // ("Suite.member" and "Suite: …" are members of a test type; anything else starts at file level)
+                    return !(words[0].contains(".") || words[0].hasSuffix(":"))
+                }
                 for candidate in candidates { candidates += subclasses(of: candidate.type) }
                 // Each candidate once, by type and then file ("\n" sorts before every character of a name)
                 let unique = Dictionary(candidates.map { ("\($0.type)\n\($0.file)", $0) }, uniquingKeysWith: { first, _ in first })
@@ -357,6 +368,10 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                                        + (testTargets.isEmpty ? "the selection has no test target"
                                                               : "the selection has \(testTargets.count) test targets (\(testTargets.sorted().joined(separator: ", ")))"))
                     }
+                }
+                // (after what the suites say, which names the more specific cause)
+                if !shared.isEmpty {
+                    reasons.append("\(file) declares \(shared.joined(separator: ", ")) at file level besides its suites: a suite that is not selected may use it")
                 }
                 continue
             }
