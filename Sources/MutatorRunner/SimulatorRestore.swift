@@ -178,6 +178,9 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
         let keychains = device.appendingPathComponent("Library/Keychains")
         if fm.fileExists(atPath: keychains.path) { try copyContents(of: keychains, into: snapshot.appendingPathComponent("keychains")) }
         var print = try fingerprint(groups: Array(found.groups.keys))
+        if let rows = Self.sqlite(device.appendingPathComponent("Library/Keychains/keychain-2-debug.db").path, "select agrp,count(*),max(mdat) from genp group by agrp union all select 'inet',count(*),max(mdat) from inet union all select 'keys',count(*),max(mdat) from keys", interruptedBy: nil) {
+            FileHandle.standardError.write(Data("DIAG699 take: keychain=\(print["keychain"] ?? "nil") status=\(rows.status) rows=\(rows.output.replacingOccurrences(of: "\n", with: " ; ")) files=\(((try? FileManager.default.contentsOfDirectory(atPath: device.appendingPathComponent("Library/Keychains").path)) ?? []).sorted())\n".utf8))
+        }
         // A value that could not be read would make every later comparison a difference, so it is read again, as the
         // pasteboard is (a database that never answers, such as another runtime's schema, stays unreadable)
         for _ in 0..<2 where print.values.contains(Self.unreadable) {
@@ -288,10 +291,39 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
                 }
                 return expected[key] != now[key] || now[key] == Self.unreadable
             }
+            if differing.contains("keychain") { diagnoseKeychain(device: device, expected: expected["keychain"], now: now["keychain"]) }
             if !differing.isEmpty { return "what the copy does not cover differs from the snapshot: \(differing.joined(separator: ", "))" }
             return calendarAdded ? Self.calendarAddedReason : nil
         } catch {
             return "putting the copy back failed: \(error)"
+        }
+    }
+
+    func diagnoseKeychain(device: URL, expected: String?, now: String?) {
+        func say(_ text: String) { FileHandle.standardError.write(Data("DIAG699 \(text)\n".utf8)) }
+        let folder = device.appendingPathComponent("Library/Keychains")
+        let keychain = folder.appendingPathComponent("keychain-2-debug.db")
+        let query = "select agrp,count(*),max(mdat) from genp group by agrp union all select 'inet',count(*),max(mdat) from inet union all select 'keys',count(*),max(mdat) from keys"
+        func files(_ dir: URL) -> String {
+            ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).sorted().map { name in
+                let size = (try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(name).path)[.size] as? Int) ?? -1
+                return "\(name)=\(size)"
+            }.joined(separator: " ")
+        }
+        say("expected=\(expected ?? "nil") now=\(now ?? "nil")")
+        say("snapshot files: \(files(snapshot.appendingPathComponent("keychains")))")
+        if let saved = Self.sqlite(snapshot.appendingPathComponent("keychains/keychain-2-debug.db").path, query, interruptedBy: nil) {
+            say("snapshot copy read: status=\(saved.status) rows=\(saved.output.replacingOccurrences(of: "\n", with: " ; "))")
+        }
+        for (index, wait) in [0, 500_000, 1_500_000, 5_000_000].enumerated() {
+            usleep(useconds_t(wait))
+            say("[\(index)] live files: \(files(folder))")
+            if let direct = Self.sqlite(keychain.path, query, interruptedBy: nil) {
+                say("[\(index)] read-only: status=\(direct.status) rows=\(direct.output.replacingOccurrences(of: "\n", with: " ; "))")
+            }
+            if let read = Self.sqliteRead(keychain, query, copyingInto: snapshot, interruptedBy: nil) {
+                say("[\(index)] sqliteRead: status=\(read.status) rows=\(read.output.replacingOccurrences(of: "\n", with: " ; "))")
+            }
         }
     }
 
