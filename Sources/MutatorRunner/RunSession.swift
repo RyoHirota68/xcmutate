@@ -21,7 +21,8 @@ public struct RunConfiguration: Sendable {
     /// The config file that the run read (`--config`, or the one at the root), whether or not it exists. Its changes do
     /// not make the working tree dirty (`RunSession.commit(of:ignoring:)`).
     public var configFile: URL?
-    /// `--progress-file`, which the run writes from its start. Its changes do not make the working tree dirty either.
+    /// `--progress-file`, which the run writes from its start, as the file that is written (the links of its directory
+    /// resolved, a link at its own path kept): part of `outputFiles`.
     public var progressFile: URL?
     public var timeoutFactor: Double
     public var timeoutConstant: Double
@@ -64,10 +65,9 @@ public struct RunConfiguration: Sendable {
     public var excluded = RunReport.Excluded()
     /// Caller-side configuration strings added to the record fingerprint (contents of the config file and the accepted file, etc.).
     public var fingerprintParts: [String] = []
-    /// Files left out of the record fingerprint (output destinations of the reports this tool writes; absolute paths).
-    public var fingerprintIgnoredPaths: Set<String> = []
-    /// `--history`: the file, as absolute paths (as given and resolved). The run writes it, so an untracked one is
-    /// left out of the fingerprint that `--resume` compares.
+    /// The files that the reports are written to, as absolute paths (as given and resolved); part of `outputFiles`.
+    public var reportPaths: Set<String> = []
+    /// `--history`: the file, as absolute paths (as given and resolved); part of `outputFiles`.
     public var historyPaths: Set<String> = []
     /// `--shared-process`: run several mutants in one test process where that can be done without changing verdicts.
     public var sharedProcess = false
@@ -155,6 +155,22 @@ public struct RunConfiguration: Sendable {
         self.maxRebuilds = maxRebuilds
         self.keepResultBundles = keepResultBundles
         self.generatorOptions = generatorOptions
+    }
+
+    /// The files that the run writes besides its work directory, as absolute paths (each as given and resolved): the
+    /// reports, `--history`, `--progress-file` and `--write-impact-map`. An untracked one is left out of what `--resume`
+    /// compares (`RunFingerprint.repositoryState`) and what `--reuse` compares (`ReuseState.scan`), and a change of one
+    /// does not make the working tree dirty (`RunSession.ownPaths`). The inputs are not among them: `--impact-map`,
+    /// `--baseline-report`, the config file and the accepted file count with their contents (`FileUses` refuses a path
+    /// that is both an input and an output).
+    public var outputFiles: Set<String> { reportPaths.union(historyPaths).union(progressAndImpactMapPaths) }
+
+    /// `--progress-file` and `--write-impact-map`, as given and resolved: the outputs of `outputFiles` that `--resume`
+    /// and `--reuse` leave out only when they are known to be untracked (`RunSession.untrackedFiles`), so that one at the
+    /// path of a tracked source or test never hides its change. The reports and the history are left out also when
+    /// tracked by `--reuse`, as before these two were added (#647).
+    public var progressAndImpactMapPaths: Set<String> {
+        Set([progressFile, writeImpactMap].compactMap { $0 }.flatMap { [$0.standardizedFileURL.path, CanonicalPath.of($0)] })
     }
 }
 
@@ -874,6 +890,27 @@ public final class RunSession {
         return inside.sorted()
     }
 
+    /// The untracked files among `paths` (absolute) in the tree at `root`, relative to it as `pathsInside` makes them:
+    /// those that git lists as untracked (neither tracked nor ignored), or all of them when `root` is in no git
+    /// repository, where nothing is tracked. When git could not be asked (it failed, timed out or was stopped), none:
+    /// a file left out for being untracked must be known to be untracked (#647).
+    static func untrackedFiles(among paths: Set<String>, root: URL, interruptedBy stop: RunStop?) -> Set<String> {
+        let inside = Set(pathsInside(top: root, Array(paths)))
+        guard !inside.isEmpty else { return [] }
+        // Standard output alone: a warning of git on standard error is not a path
+        let listing = ["/bin/sh", "-c", "exec \"$@\" 2>/dev/null", "sh", "git", "-C", root.path, "ls-files", "-z", "--others", "--exclude-standard"]
+        if let listed = try? Subprocess.capture(listing, timeout: 300, interruptedBy: stop), listed.status == 0 {
+            return inside.intersection(listed.output.split(separator: "\0").map(String.init))
+        }
+        // git's messages in English, which is what they are read for (as `GitOwnership.refusal` reads them)
+        let probeCommand = ["/usr/bin/env", "-u", "LANGUAGE", "LC_ALL=C", "git", "-C", root.path, "rev-parse", "--is-inside-work-tree"]
+        if let probe = try? Subprocess.capture(probeCommand, timeout: 60, interruptedBy: stop),
+           probe.status != 0, probe.output.contains("not a git repository") {
+            return inside
+        }
+        return []
+    }
+
     /// The paths of the lines of `git status --porcelain` (`commit(of:ignoring:configFiles:)`). A line that is not an
     /// entry counts as one, to be safe.
     static func changedPaths(porcelain: String) -> [String] {
@@ -894,9 +931,9 @@ public final class RunSession {
     }
 
     /// The files that the run writes, whose changes do not make the working tree dirty (`commit(of:ignoring:configFiles:)`):
-    /// the work directory, the reports, `--progress-file`, `--history` and `--write-impact-map`.
+    /// the work directory and `RunConfiguration.outputFiles`.
     var ownPaths: [String] {
-        [config.workDirectory.path, config.writeImpactMap?.path, config.progressFile?.path].compactMap { $0 } + config.fingerprintIgnoredPaths.sorted()
+        [config.workDirectory.path] + config.outputFiles.sorted()
     }
 
     /// What the baseline shows of `--only-testing` and `--skip-testing` values that match no test (`TestFilterCheck`).

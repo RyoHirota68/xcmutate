@@ -169,6 +169,254 @@ import Testing
         }
     }
 
+    // MARK: - The files that the run writes (#647)
+
+    /// `withRepository` with a test file, both committed: the state that `--resume` compares starts from a real HEAD
+    /// (the fast path of `RunFingerprint.repositoryState`, which reads the untracked files).
+    func withCommittedRepository(_ body: (_ root: URL, _ config: RunConfiguration) throws -> Void) throws {
+        try withRepository { root, config in
+            try Self.testSource.write(to: root.appendingPathComponent("CalcTests.swift"), atomically: true, encoding: .utf8)
+            try Self.git(["add", "."], in: root)
+            try Self.git(["commit", "-q", "-m", "first"], in: root)
+            try body(root, config)
+        }
+    }
+
+    private static let testSource = "import XCTest\nfinal class CalcTests: XCTestCase { func testPositive() { XCTAssertTrue(isPositive(1)) } }\n"
+
+    @discardableResult
+    static func git(_ arguments: [String], in root: URL) throws -> String {
+        let result = try Subprocess.capture(["git", "-C", root.path, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                                             "-c", "commit.gpgsign=false"] + arguments, timeout: 60, interruptedBy: nil)
+        #expect(result.status == 0, "git \(arguments.joined(separator: " ")): \(result.output)")
+        return result.output
+    }
+
+    /// Starts the journal of a run of `config`, lets `change` act on the repository, and resumes with the same inputs:
+    /// nil when the resume continues, its message when it is refused.
+    func resume(_ config: RunConfiguration, after change: () throws -> Void) throws -> String? {
+        let (first, selected) = try session(config)
+        _ = try first.startJournal(selected: selected)
+        first.journal.close()
+        try change()
+        var resuming = config
+        resuming.resume = true
+        let (second, _) = try session(resuming)
+        defer { second.journal.close() }
+        do {
+            _ = try second.startJournal(selected: selected)
+            return nil
+        } catch let RunError.stage(stage, message, _) {
+            #expect(stage == "resume")
+            return message
+        }
+    }
+
+    /// The untracked files that git lists in `root` (neither ignored nor committed).
+    static func untracked(in root: URL) throws -> Set<String> {
+        Set(try git(["ls-files", "-z", "--others", "--exclude-standard"], in: root).split(separator: "\0").map(String.init))
+    }
+
+    /// A progress file that the run appended to, and an impact map that it wrote after its journal started, both
+    /// untracked in the tree that is copied: a second invocation with the same inputs continues. The paths are given
+    /// as the command line resolves them (relative to a directory, standardized), as the root is spelled and with its
+    /// symbolic links resolved, and through a symbolic link to a directory.
+    @Test func aResumeContinuesAfterTheRunWroteItsProgressFileAndImpactMap() throws {
+        try withCommittedRepository { root, config in
+            var outputs = config
+            outputs.progressFile = URL(fileURLWithPath: "logs/../progress.jsonl", relativeTo: URL(fileURLWithPath: root.path, isDirectory: true)).standardizedFileURL
+            outputs.writeImpactMap = root.appendingPathComponent("impact.json")
+            try Data().write(to: try #require(outputs.progressFile))
+            var listed: Set<String> = []
+            let written = try resume(outputs) {
+                try Self.append("{\"event\":\"progress\"}\n", to: try #require(outputs.progressFile))
+                try "{}\n".write(to: try #require(outputs.writeImpactMap), atomically: true, encoding: .utf8)
+                listed = try Self.untracked(in: root)
+            }
+            #expect(written == nil)
+            // The test shows something only if git lists both files as untracked
+            #expect(listed == ["progress.jsonl", "impact.json"])
+
+            // The root's path as written (under a temporary directory that may be a symbolic link) and the output's
+            // path with every link resolved
+            var resolved = config
+            resolved.progressFile = URL(fileURLWithPath: CanonicalPath.of(root)).appendingPathComponent("progress.jsonl")
+            #expect(try resume(resolved, after: { try Self.append("{}\n", to: root.appendingPathComponent("progress.jsonl")) }) == nil)
+
+            // Through a link to a directory of the tree: git lists the file by the directory's own path
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("out"), withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: root.appendingPathComponent("out"))
+            try Self.git(["add", "link"], in: root)
+            try Self.git(["commit", "-q", "-m", "link"], in: root)
+            var linked = config
+            linked.progressFile = root.appendingPathComponent("link/progress.jsonl")
+            try Data().write(to: root.appendingPathComponent("out/progress.jsonl"))
+            let throughLink = try resume(linked) {
+                try Self.append("{}\n", to: root.appendingPathComponent("link/progress.jsonl"))
+                listed = try Self.untracked(in: root)
+            }
+            #expect(throughLink == nil)
+            #expect(listed.contains("out/progress.jsonl"))
+        }
+    }
+
+    /// What the run does not write still stops a resume, also next to its outputs: a new untracked source beside the
+    /// progress file, an edited test, a changed input map, and a tracked file named as an output.
+    @Test func whatTheRunDoesNotWriteStillStopsAResume() throws {
+        try withCommittedRepository { root, config in
+            var outputs = config
+            outputs.progressFile = root.appendingPathComponent("progress.jsonl")
+            outputs.writeImpactMap = root.appendingPathComponent("impact.json")
+            try Data().write(to: root.appendingPathComponent("progress.jsonl"))
+            let source = try resume(outputs) {
+                try "func other() {}\n".write(to: root.appendingPathComponent("Other.swift"), atomically: true, encoding: .utf8)
+            }
+            #expect(source?.contains("the sources") == true)
+            try FileManager.default.removeItem(at: root.appendingPathComponent("Other.swift"))
+
+            #expect(try resume(outputs) {
+                try (Self.testSource + "// changed\n").write(to: root.appendingPathComponent("CalcTests.swift"), atomically: true, encoding: .utf8)
+            }?.contains("the sources") == true)
+            try Self.git(["checkout", "--", "CalcTests.swift"], in: root)
+
+            // --impact-map is an input: its contents count, also when the run writes another map
+            var input = outputs
+            input.impactMap = root.appendingPathComponent("map.json")
+            try "{}\n".write(to: root.appendingPathComponent("map.json"), atomically: true, encoding: .utf8)
+            #expect(try resume(input) {
+                try "{\"changed\":true}\n".write(to: root.appendingPathComponent("map.json"), atomically: true, encoding: .utf8)
+            } != nil)
+            try FileManager.default.removeItem(at: root.appendingPathComponent("map.json"))
+
+            // A tracked file named as the progress file: its change is a change of the sources
+            var tracked = config
+            tracked.progressFile = root.appendingPathComponent("CalcTests.swift")
+            #expect(try resume(tracked) {
+                try Self.append("// appended\n", to: root.appendingPathComponent("CalcTests.swift"))
+            }?.contains("the sources") == true)
+        }
+    }
+
+    /// `--reuse` compares the tree as `--resume` does: the run's untracked outputs are left out, a new source is not;
+    /// a tracked file named as the progress file still counts, a tracked report stays left out as before.
+    @Test func reuseLeavesOutTheRunsOutputs() throws {
+        try withCommittedRepository { root, config in
+            func scan(_ config: RunConfiguration) -> ReuseState {
+                ReuseState.scan(root: root, ignoring: config.reportPaths.union(config.historyPaths),
+                                ignoringUntracked: config.progressAndImpactMapPaths, interruptedBy: nil)
+            }
+            var outputs = config
+            outputs.progressFile = URL(fileURLWithPath: "progress.jsonl", relativeTo: URL(fileURLWithPath: root.path, isDirectory: true)).standardizedFileURL
+            outputs.writeImpactMap = URL(fileURLWithPath: CanonicalPath.of(root)).appendingPathComponent("impact.json")
+            try Data().write(to: root.appendingPathComponent("progress.jsonl"))
+            let before = scan(outputs)
+            try Self.append("{}\n", to: root.appendingPathComponent("progress.jsonl"))
+            try "{}\n".write(to: root.appendingPathComponent("impact.json"), atomically: true, encoding: .utf8)
+            #expect(scan(outputs) == before)
+            // Without them left out, the same change is one
+            #expect(scan(config).productState != before.productState)
+
+            try "func other() {}\n".write(to: root.appendingPathComponent("Other.swift"), atomically: true, encoding: .utf8)
+            #expect(scan(outputs).productState != before.productState)
+            try FileManager.default.removeItem(at: root.appendingPathComponent("Other.swift"))
+
+            // A tracked test named as the progress file still counts
+            var tracked = outputs
+            tracked.progressFile = root.appendingPathComponent("CalcTests.swift")
+            let withTest = scan(tracked)
+            #expect(withTest.testFiles["CalcTests.swift"] != nil)
+            try Self.append("// appended\n", to: root.appendingPathComponent("CalcTests.swift"))
+            #expect(scan(tracked).testFiles["CalcTests.swift"] != withTest.testFiles["CalcTests.swift"])
+
+            // A committed report is left out, tracked or not, as before #647
+            try "{}\n".write(to: root.appendingPathComponent("mutation.json"), atomically: true, encoding: .utf8)
+            try Self.git(["add", "mutation.json"], in: root)
+            try Self.git(["commit", "-q", "-m", "report"], in: root)
+            var report = config
+            report.reportPaths = [root.appendingPathComponent("mutation.json").path]
+            let committed = scan(report)
+            try "{\"score\":1}\n".write(to: root.appendingPathComponent("mutation.json"), atomically: true, encoding: .utf8)
+            #expect(scan(report) == committed)
+        }
+    }
+
+    /// A file is left out for being untracked only when that is known: listed by git as untracked, or in a tree that
+    /// is in no git repository. When git cannot list the files, nothing is.
+    @Test func onlyFilesKnownToBeUntrackedAreLeftOut() throws {
+        try withCommittedRepository { root, _ in
+            try Data().write(to: root.appendingPathComponent("progress.jsonl"))
+            let paths: Set<String> = [root.appendingPathComponent("progress.jsonl").path, root.appendingPathComponent("CalcTests.swift").path]
+            #expect(RunSession.untrackedFiles(among: paths, root: root, interruptedBy: nil) == ["progress.jsonl"])
+            // A damaged index: git fails to list, so neither file is known to be untracked
+            try Data("not an index".utf8).write(to: root.appendingPathComponent(".git/index"))
+            #expect(RunSession.untrackedFiles(among: paths, root: root, interruptedBy: nil).isEmpty)
+            // No git repository: nothing is tracked
+            try FileManager.default.removeItem(at: root.appendingPathComponent(".git"))
+            #expect(RunSession.untrackedFiles(among: paths, root: root, interruptedBy: nil) == ["progress.jsonl", "CalcTests.swift"])
+        }
+    }
+
+    /// Before the first commit the state is read from every file: a staged test named as the progress file still
+    /// counts, an untracked progress file does not.
+    @Test func withoutACommitAStagedFileNamedAsAnOutputCounts() throws {
+        try withRepository { root, _ in
+            try "import XCTest\n".write(to: root.appendingPathComponent("CalcTests.swift"), atomically: true, encoding: .utf8)
+            try Self.git(["add", "CalcTests.swift"], in: root)
+            try Data().write(to: root.appendingPathComponent("progress.jsonl"))
+            func state(_ paths: Set<String>) -> String { RunFingerprint.repositoryState(root, ignoringUntracked: paths, interruptedBy: nil) }
+            let staged: Set<String> = [root.appendingPathComponent("CalcTests.swift").path]
+            let untracked: Set<String> = [root.appendingPathComponent("progress.jsonl").path]
+            let before = (staged: state(staged), untracked: state(untracked))
+            try Self.append("// appended\n", to: root.appendingPathComponent("CalcTests.swift"))
+            try Self.append("{}\n", to: root.appendingPathComponent("progress.jsonl"))
+            #expect(state(staged) != before.staged)
+            try Self.git(["add", "CalcTests.swift"], in: root)
+            let afterTest = state(untracked)
+            try Self.append("{}\n", to: root.appendingPathComponent("progress.jsonl"))
+            #expect(state(untracked) == afterTest)
+        }
+    }
+
+    /// A progress file that is itself a symbolic link: git lists the link by its own path, and both the link and its
+    /// target are the run's; the tree is not dirty, and a resume after the run appended through the link continues.
+    @Test func aProgressFileThatIsALinkIsLeftOutByItsOwnPathAndItsTarget() throws {
+        try withCommittedRepository { root, config in
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("out"), withIntermediateDirectories: true)
+            try Data().write(to: root.appendingPathComponent("out/p.jsonl"))
+            try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("progress.jsonl").path, withDestinationPath: "out/p.jsonl")
+            var linked = config
+            linked.progressFile = root.appendingPathComponent("progress.jsonl")
+            let session = RunSession(config: linked)
+            #expect(RunSession.commit(of: root, ignoring: session.ownPaths, interruptedBy: nil)?.changes == [])
+            var listed: Set<String> = []
+            let resumed = try resume(linked) {
+                try Self.append("{}\n", to: root.appendingPathComponent("progress.jsonl"))
+                listed = try Self.untracked(in: root)
+            }
+            #expect(resumed == nil)
+            #expect(listed == ["progress.jsonl", "out/p.jsonl"])
+        }
+    }
+
+    /// The untracked files that the run writes are not copied into the work copy, which is built from what --resume
+    /// and --reuse compare; a tracked file at such a path is copied.
+    @Test func theWorkCopyLeavesOutTheUntrackedOutputs() throws {
+        try withCommittedRepository { root, config in
+            var outputs = config
+            outputs.progressFile = root.appendingPathComponent("progress.jsonl")
+            outputs.writeImpactMap = root.appendingPathComponent("Calc.swift")
+            outputs.reportPaths = [root.appendingPathComponent("report.json").path]
+            for name in ["progress.jsonl", "report.json", "data.json"] {
+                try "{}\n".write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
+            }
+            let session = RunSession(config: outputs)
+            try FileManager.default.createDirectory(at: session.logsDirectory, withIntermediateDirectories: true)
+            _ = try session.prepareWorkCopy()
+            let files = try FileManager.default.contentsOfDirectory(atPath: session.sourceDirectory.path).sorted()
+            #expect(files == [".gitignore", "Calc.swift", "CalcTests.swift", "data.json"])
+        }
+    }
+
     // MARK: - A damaged journal (#649)
 
     /// The result of one mutant, as a line of the journal.

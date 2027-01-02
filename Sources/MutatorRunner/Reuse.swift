@@ -127,10 +127,17 @@ public struct ReuseState: Sendable, Equatable {
     }
 
     /// Reads every file under `root` (as the work copy would copy it) once.
-    /// - Parameter ignoring: absolute paths left out (the reports this tool writes).
-    public static func scan(root: URL, ignoring: Set<String> = [], interruptedBy stop: RunStop?) -> ReuseState {
+    /// - Parameters:
+    ///   - ignoring: absolute paths of files this tool writes that are left out (the reports and the history), matched
+    ///     as `RunSession.pathsInside` resolves them.
+    ///   - ignoringUntracked: absolute paths of files this tool writes that are left out only when they are known to be
+    ///     untracked (`--progress-file`, `--write-impact-map`; `RunSession.untrackedFiles`): one at the path of a
+    ///     tracked file (a source or a test) does not hide a change of that file.
+    public static func scan(root: URL, ignoring: Set<String> = [], ignoringUntracked: Set<String> = [], interruptedBy stop: RunStop?) -> ReuseState {
         let files = ((try? WorkCopy.listFiles(root: root, interruptedBy: stop)) ?? []).sorted()
-        return scan(paths: files.filter { !ignoring.contains(root.appendingPathComponent($0).standardizedFileURL.path) }) {
+        let excluded = RunSession.untrackedFiles(among: ignoringUntracked, root: root, interruptedBy: stop)
+            .union(RunSession.pathsInside(top: root, Array(ignoring)))
+        return scan(paths: files.filter { !excluded.contains($0) }) {
             try? Data(contentsOf: root.appendingPathComponent($0))
         }
     }

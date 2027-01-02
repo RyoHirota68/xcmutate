@@ -1556,7 +1556,7 @@ struct Run: ParsableCommand {
         config.accepted = try AcceptedFile.load(acceptedURL)
         config.copyRoot = layout.copyRoot
         config.configFile = configURL
-        config.progressFile = reports.progressFile.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL }
+        config.progressFile = reports.progressFile.map { FileUses.written(URL(fileURLWithPath: $0, relativeTo: cwd)) }
         config.resume = resume
         config.giveUpUnfinished = workChoice?.ownUnfinishedElsewhere ?? []
         config.settings = RunProfile.settings(of: invocation.expansion)
@@ -1581,7 +1581,7 @@ struct Run: ParsableCommand {
         config.retryingGaps = retrySource != nil
         let historyURL = reports.history.map { URL(fileURLWithPath: $0, relativeTo: cwd).standardizedFileURL }
         config.historyPaths = Set(historyURL.map { [$0.path, Paths.canonical($0)] } ?? [])
-        config.fingerprintIgnoredPaths = Set(outputs.compactMap { $0.path }.flatMap { [$0.standardizedFileURL.path, Paths.canonical($0)] }).union(config.historyPaths)
+        config.reportPaths = Set(outputs.compactMap { $0.path }.flatMap { [$0.standardizedFileURL.path, Paths.canonical($0)] })
         config.fingerprintParts = ["since=\(since ?? "")", "files=\(targetFiles.joined(separator: ","))", "maxRebuilds=\(maxRebuilds)", "maxBisectBuilds=\(maxBisectBuilds)", "shard=\(limits.shard ?? "")"]
 
         let (gate, earlierCommit) = try Self.gate(failUnder: failUnder, failOnSurvived: failOnSurvived, baselineReport: baselineReport, cwd: cwd)
