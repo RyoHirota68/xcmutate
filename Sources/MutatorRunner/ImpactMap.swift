@@ -286,17 +286,31 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                     reasons.append("\(file) is a test helper that declares no tests that a suite runs: any suite may use it")
                     continue
                 }
-                // What the file declares at file level for other files (a function, a variable, a type that holds no tests, an
-                // extension of one, a type alias, a protocol): a suite that is not selected may use it. The suites selected
-                // from the file (the map's and the candidates) and their extensions are run; members of a suite are not
-                // counted here
-                let selectedHere = Set(candidates.map(\.type)).union(declarations.types.keys.filter { !known($0).isEmpty })
-                let shared = declarations.sharedDeclarations.filter { entry in
-                    let words = entry.split(separator: " ", maxSplits: 1).map(String.init)
-                    if ["class", "struct", "enum", "actor", "extension"].contains(words[0]) { return !selectedHere.contains(words.last ?? "") }
-                    // ("Suite.member" and "Suite: …" are members of a test type; anything else starts at file level)
-                    return !(words[0].contains(".") || words[0].hasSuffix(":"))
+                // What the file declares for other files (a function, a variable, a type that holds no tests, an extension of
+                // one, a type alias, a protocol, an `#if` block at file level, whose contents are not judged; a member of a
+                // type that is not selected), now or at the map's commit (a removed overload or default can change what
+                // other suites call): a suite that is not selected may use it. A type counts as selected when this file's
+                // declaration holds tests, when it is a class of this file that inherits them, when the file only extends it,
+                // or when the file declares it and no other one does; its members and extensions run with it (members that
+                // other suites reach by its name: #698)
+                let selectedHere = Set((candidates.map(\.type) + declarations.types.keys.filter { !known($0).isEmpty }).filter { type in
+                    declarations.testTypes.contains(type) || !declarations.declaredTypes.contains(type)
+                        || declarations.classes.contains { $0.name == type && superclass(of: $0) != nil }
+                        // (a struct or enum whose tests other files add: selected when no other file declares that name)
+                        || (scanned.values.filter { $0.declaredTypes.contains(type) }.count == 1 && declaredOnceInTree(type))
+                })
+                func offered(_ entries: [String]) -> [String] {
+                    entries.filter { entry in
+                        let words = entry.split(separator: " ", maxSplits: 1).map(String.init)
+                        if ["class", "struct", "enum", "actor", "extension"].contains(words[0]) { return !selectedHere.contains(words.last ?? "") }
+                        // "Type.member" and "Type: …" are members of a type that holds tests in this file
+                        guard let end = words[0].firstIndex(where: { $0 == "." || $0 == ":" }) else { return true }
+                        return !selectedHere.contains(String(words[0][..<end]))
+                    }
                 }
+                let now = offered(declarations.sharedDeclarations)
+                let removed = offered(atMapCommit(file)?.sharedDeclarations ?? []).filter { !declarations.sharedDeclarations.contains($0) }
+                let shared = now + removed.map { "\($0) (removed since the map's commit)" }
                 for candidate in candidates { candidates += subclasses(of: candidate.type) }
                 // Each candidate once, by type and then file ("\n" sorts before every character of a name)
                 let unique = Dictionary(candidates.map { ("\($0.type)\n\($0.file)", $0) }, uniquingKeysWith: { first, _ in first })

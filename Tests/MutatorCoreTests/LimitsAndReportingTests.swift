@@ -928,7 +928,8 @@ struct LimitsAndReportingTests {
         }
         #expect(select(["AppTests/SpecialCartTests.swift"]) == .suites(["AppTests/Rules", "AppTests/SpecialCartTests"], newSuites: ["Rules", "SpecialCartTests"]))
         guard case let .all(reasons) = select(["AppTests/AHelper.swift", "AppTests/BNested.swift"]) else { Issue.record("a helper chose suites"); return }
-        #expect(reasons.count >= 2 && reasons[0].contains("is a test helper") && reasons.contains { $0.hasPrefix("AppTests/BNested.swift") }, "\(reasons)")
+        #expect(reasons.count == 3 && reasons[0].contains("is a test helper") && reasons[1].hasPrefix("AppTests/BNested.swift declares the suite InnerTests")
+                && reasons[2] == "AppTests/BNested.swift declares enum Box at file level besides its suites: a suite that is not selected may use it", "\(reasons)")
     }
 
     /// `--select-tests impact`: what the file's own class says about methods named test…, subclasses along a chain in
@@ -961,7 +962,7 @@ struct LimitsAndReportingTests {
         #expect(select("AppTests/SubFake.swift") == .suites(["AppTests/Checks", "AppTests/SubFakeTests"], newSuites: ["Checks", "SubFakeTests"]))
         // A nested class of the name does not say what the extension at file level extends
         guard case let .all(twin) = select("AppTests/Twin.swift") else { Issue.record("a nested twin hid an extension"); return }
-        #expect(twin.contains { $0.contains("Foo") }, "\(twin)")
+        #expect(twin.first?.contains("adds methods named test… to Foo, which the map does not know") == true, "\(twin)")
         // LeafTests (A.swift) inherits through MiddleTests (B.swift, read after it); the search outside looks for the alias
         #expect(select("AppTests/Base.swift") == .suites(["AppTests/BaseTests", "AppTests/LeafTests", "AppTests/MiddleTests"], newSuites: ["BaseTests", "LeafTests", "MiddleTests"]))
         #expect(searched.contains(["BaseTests", "StoreBase"]), "\(searched)")
@@ -993,6 +994,7 @@ struct LimitsAndReportingTests {
             #expect(reasons == ["AppTests/Changed.swift declares class \(helper.split(separator: " ")[2].trimmingCharacters(in: [":"])) at file level besides its suites: a suite that is not selected may use it"], "\(reasons)")
         }
         #expect(select("private final class Plain: NSObject {}") == .suites(["AppTests/S"], newSuites: ["S"]))
+        #expect(select("private final class Root {}") == .suites(["AppTests/S"], newSuites: ["S"]))
         #expect(select("final class MoreTests: BaseTests {}") == .suites(["AppTests/MoreTests", "AppTests/S"], newSuites: ["MoreTests", "S"]))
     }
 
@@ -1006,7 +1008,7 @@ struct LimitsAndReportingTests {
                                  sourceAtMapCommit: { $0 == "AppTests/Foo.swift" ? "import XCTest\nimport Testing\n" + then : nil }, declaredOnceInTree: { _ in true })
         }
         for held in ["@Suite struct Foo { @Test func a() {} }", "final class Foo: XCTestCase { func testA() {} }", "final class Foo: BaseTests {}",
-                     "final class Foo: XCTestCase { func testA() {} }\n@objc(Renamed) final class Other: XCTestCase {}"] {
+                     "final class Foo: XCTestCase { func testA() {} }\n@objc(Renamed) private final class Other: XCTestCase {}"] {
             #expect(select(then: held) == .suites(["AppTests/Foo"], newSuites: []), "\(held)")
         }
         for notHeld in ["final class Foo: XCTestCase {}", "final class Foo: Kit.XCTestCase { func testA() {} }", "final class Other: XCTestCase { func testA() {} }",
@@ -1088,13 +1090,46 @@ struct LimitsAndReportingTests {
             "AppTests/Kept.swift": "import Testing\nstruct Kept { static let limit = 3 }\n@Suite struct Other2 { @Test func a() {} }",
         ]
         func select(_ file: String, _ map: ImpactMap) -> ImpactMap.Selection {
-            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys), declaredOnceInTree: { _ in true })
         }
         let empty = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: [], files: [:], wholeSuites: true)
         #expect(select("AppTests/Rules.swift", empty) == .suites(["AppTests/Other", "AppTests/Rules"], newSuites: ["Other", "Rules"]))
         // A suite of the map (whose tests the test files do not show)
-        let mapped = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: ["AppTests/Kept"], files: [:], wholeSuites: true)
+        let mapped = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: ["AppTests/Kept", "WidgetTests/Formatting"], files: [:], wholeSuites: true)
         #expect(select("AppTests/Kept.swift", mapped) == .suites(["AppTests/Kept", "AppTests/Other2"], newSuites: ["Other2"]))
+        // A helper named like a suite of another target, or declared elsewhere too, is no suite of this file
+        let formatting = ["AppTests/Cart.swift": "import Testing\nenum Formatting { static func price() -> Int { 1 } }\n@Suite struct Cart { @Test func a() {} }",
+                          "WidgetTests/Formatting.swift": "import Testing\n@Suite struct Formatting { @Test func a() {} }"]
+        for (files, once) in [(formatting, false), (formatting, true)] {
+            let selection = mapped.selection(changed: ["AppTests/Cart.swift"], source: { files[$0] }, testTargets: ["AppTests"], testFiles: Array(files.keys),
+                                             declaredOnceInTree: { _ in once })
+            guard case let .all(reasons) = selection else { Issue.record("a helper named like a suite was taken for it"); continue }
+            #expect(reasons.last == "AppTests/Cart.swift declares enum Formatting at file level besides its suites: a suite that is not selected may use it", "\(reasons)")
+        }
+        let alone = ["AppTests/Cart.swift": formatting["AppTests/Cart.swift"]!]
+        guard case .all = mapped.selection(changed: ["AppTests/Cart.swift"], source: { alone[$0] }, testTargets: ["AppTests"], testFiles: Array(alone.keys),
+                                           declaredOnceInTree: { _ in false }) else { Issue.record("a name declared elsewhere in the tree was taken for this suite"); return }
+        // What the file offered at the map's commit and no longer does
+        let removed = mapped.selection(changed: ["AppTests/Kept.swift"], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys),
+                                       sourceAtMapCommit: { ($0 == "AppTests/Kept.swift" ? sources[$0] : nil).map { $0 + "\nfunc assertSame(_ a: Int, _ b: Int) {}" } },
+                                       declaredOnceInTree: { _ in true })
+        #expect(removed == .all(reasons: ["AppTests/Kept.swift declares func assertSame (removed since the map's commit) at file level besides its suites: a suite that is not selected may use it"]))
+        // What it offered then and still offers is named once; an extension of the map's suite declared elsewhere is run with
+        // it, a class of the file without a superclass named like a suite of the map is not that suite
+        let more: [String: String] = [
+            "AppTests/Kept.swift": sources["AppTests/Kept.swift"]! + "\nfunc keep() {}",
+            "AppTests/KeptHelpers.swift": "import Testing\nextension Kept { static func make() -> Int { 1 } }\n@Suite struct Other3 { @Test func a() {} }",
+            "AppTests/Plain.swift": "import Testing\nfinal class Plain {}\n@Suite struct Other4 { @Test func a() {} }",
+        ]
+        let withPlain = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: ["AppTests/Kept", "AppTests/Plain"], files: [:], wholeSuites: true)
+        func selectMore(_ file: String) -> ImpactMap.Selection {
+            withPlain.selection(changed: [file], source: { more[$0] }, testTargets: ["AppTests"], testFiles: Array(more.keys),
+                                sourceAtMapCommit: { more[$0] }, declaredOnceInTree: { _ in false })
+        }
+        #expect(selectMore("AppTests/Kept.swift") == .all(reasons: ["AppTests/Kept.swift declares struct Kept, func keep at file level besides its suites: a suite that is not selected may use it"]))
+        #expect(selectMore("AppTests/KeptHelpers.swift") == .suites(["AppTests/Kept", "AppTests/Other3"], newSuites: ["Other3"]))
+        guard case let .all(plain) = selectMore("AppTests/Plain.swift") else { Issue.record("a class without a superclass was taken for the map's suite"); return }
+        #expect(plain.last == "AppTests/Plain.swift declares class Plain at file level besides its suites: a suite that is not selected may use it", "\(plain)")
     }
 
     /// `--select-tests impact`: the Swift name of a suite written in backticks, or nil for a raw identifier (#659).
@@ -1158,6 +1193,12 @@ struct LimitsAndReportingTests {
         }
         #expect(select(["AppTests/Changed.swift"], "extension S { static func make() -> Int { 1 }\n static var limit: Int { 3 }\n subscript(i: Int) -> Int { i } }")
                 == .suites(["AppTests/S"], newSuites: ["S"]))
+        // A type with a method named test… that is no suite, and an `#if` block, whose contents are not judged
+        for (entry, declaration) in [("Factory.testValue, Factory.make", "final class Factory { func testValue(_ x: Int) {}\n static func make() -> Int { 1 } }"),
+                                     ("#if DEBUG", "#if DEBUG\nlet verbose = true\n#endif")] {
+            guard case let .all(reasons) = select(["AppTests/Changed.swift"], declaration) else { Issue.record("\(declaration) was left out"); continue }
+            #expect(reasons == ["AppTests/Changed.swift declares \(entry) at file level besides its suites: a suite that is not selected may use it"], "\(reasons)")
+        }
         guard case let .all(root) = select(["AppTests/Changed.swift"], "final class SubTests: Root {}") else { Issue.record("a class under Root was left out"); return }
         #expect(root.contains { $0.contains("declares the class SubTests") }, "\(root)")
         // Every type of the fixed lists that the file extends with methods named test…, and the files after it
