@@ -5,8 +5,10 @@
 #   1. a run of whole files writes the map (which suites ran which file);
 #   2. a change of Price.swift: impact selects the suites that ran it, and gives the verdicts of --select-tests reach;
 #   3. a new test file: its suite is added, the map does not know it;
-#   4. a changed test helper: the whole selection runs, and the warning says why;
-#   5. a map whose commit is not in the history: the whole selection runs.
+#   4. a change of Cart.swift and a new Swift Testing suite without the Tests suffix that detects a mutant of it: both
+#      the map's suite and the new one are selected, and the verdicts are those of --select-tests reach;
+#   5. a changed test helper: the whole selection runs, and the warning says why;
+#   6. a map whose commit is not in the history: the whole selection runs.
 #
 #   scripts/verify-impact.sh
 set -uo pipefail
@@ -74,16 +76,41 @@ run newtest --since HEAD~2 --select-tests impact --impact-map "$OUT/map.json"
 check "the new suite is added to the suites of Price.swift" \
   test "$(json newtest "r['testSelection']['onlyTesting'], r['testSelection']['impact']['newSuites']")" = "['ShopTests/BulkTests', 'ShopTests/PriceTests', 'ShopTests/ReceiptTests'] ['BulkTests']"
 
-echo "== 4. a changed test helper"
+echo "== 4. a change of Cart.swift and a new Swift Testing suite without the Tests suffix"
+# CartTests (the map's suite for Cart.swift) does not use hasMany; only the new suite, a struct without @Suite, does
+sed -i '' 's/    public var isEmpty: Bool { items.count == 0 }/&\
+    public var hasMany: Bool { items.count > 2 }/' "$PROJECT/Sources/Shop/Cart.swift"
+cat >"$PROJECT/Tests/ShopTests/Thresholds.swift" <<'EOF'
+import Testing
+@testable import Shop
+
+struct Thresholds {
+    @Test func many() {
+        #expect(!Cart(items: [1, 2]).hasMany)
+        #expect(Cart(items: [1, 2, 3]).hasMany)
+    }
+}
+EOF
+git_ add -A && git_ commit -q -m "thresholds"
+run swifttesting --since HEAD~1 --select-tests impact --impact-map "$OUT/map.json"
+check "the map's suite for Cart.swift and the new suite are selected" \
+  test "$(json swifttesting "r['testSelection']['onlyTesting'], r['testSelection']['impact']['newSuites']")" = "['ShopTests/BulkTests', 'ShopTests/CartTests', 'ShopTests/PriceTests', 'ShopTests/ReceiptTests', 'ShopTests/Thresholds'] ['BulkTests', 'Thresholds']"
+check "the new suite ran and detected a mutant of hasMany" \
+  test "$(json swifttesting "any(x['status'] == 'Killed' and 'hasMany' in x['mutant']['key'] and any('Thresholds' in t for t in x.get('killedBy') or []) for x in r['results'])")" = "True"
+run swifttesting-reach --since HEAD~1 --select-tests reach
+check "the verdicts are those of --select-tests reach over all tests" \
+  test "$(json swifttesting "sorted((x['mutant']['key'], x['status']) for x in r['results'])")" = "$(json swifttesting-reach "sorted((x['mutant']['key'], x['status']) for x in r['results'])")"
+
+echo "== 5. a changed test helper"
 echo "func moreItems() -> [Int] { [4] }" >>"$PROJECT/Tests/ShopTests/Helpers.swift"
 git_ commit -q -am "helper"
-run helper --since HEAD~3 --select-tests impact --impact-map "$OUT/map.json"
+run helper --since HEAD~4 --select-tests impact --impact-map "$OUT/map.json"
 check "the whole selection runs, and the warning names the helper" \
   test "$(json helper "r['testSelection']['onlyTesting'], any(w['kind'] == 'impactFallback' and 'Helpers.swift' in w['message'] for w in r['warnings'])")" = "[] True"
 
-echo "== 5. a map of a commit that is not in this history"
+echo "== 6. a map of a commit that is not in this history"
 /usr/bin/python3 -c "import json,sys; m=json.load(open(sys.argv[1])); m['commit']='0'*40; json.dump(m, open(sys.argv[2],'w'))" "$OUT/map.json" "$OUT/foreign-map.json"
-run foreign --since HEAD~3 --select-tests impact --impact-map "$OUT/foreign-map.json"
+run foreign --since HEAD~4 --select-tests impact --impact-map "$OUT/foreign-map.json"
 check "the whole selection runs, and the warning says why" \
   test "$(json foreign "any(w['kind'] == 'impactFallback' and 'not an ancestor' in w['message'] for w in r['warnings'])")" = "True"
 

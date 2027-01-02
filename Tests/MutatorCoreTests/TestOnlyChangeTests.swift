@@ -22,6 +22,79 @@ struct TestOnlyChangeTests {
         #expect(declarations.topLevelTests == ["free"])
     }
 
+    /// What `--select-tests impact` reads of a test file's declarations (#659).
+    @Test func theDeclarationsThatImpactReadsAreRecorded() {
+        let source = """
+        import XCTest
+        import Testing
+        @Suite struct Empty {}
+        protocol Contract {}
+        @objc(LegacyCartTests) final class CartTests: XCTestCase { func testA() {} }
+        @objc class PlainObjc: XCTestCase {}
+        @available(macOS 14, *) final class Available: XCTestCase {}
+        private(set) var counter = 0
+        private class Hidden: XCTestCase {}
+        fileprivate class AlsoHidden: XCTestCase {}
+        class Open: TestKit.BaseTests {}
+        class Unchecked: @unchecked Sendable {}
+        class Root {}
+        enum Outer {
+            struct Inner {}
+            protocol NestedContract {}
+            typealias Local = Root
+        }
+        extension Outer.Inner { func helper() {} }
+        extension Root { func helper() {} }
+        typealias MemoryBase = BaseStoreTests<Int>
+        typealias Qualified = TestKit.ContractTests
+        """
+        let declarations = TestDeclarations.scan(source: source)
+        #expect(declarations.swiftTestingTypes == ["Empty"])
+        #expect(declarations.protocols == ["Contract"])
+        #expect(declarations.nestedTypes == ["Inner"])
+        #expect(declarations.declaredTypes == ["Empty", "CartTests", "PlainObjc", "Available", "Hidden", "AlsoHidden", "Open", "Unchecked", "Root", "Outer", "Inner"])
+        #expect(declarations.typeAliases == ["Local": "Root", "MemoryBase": "BaseStoreTests", "Qualified": "ContractTests"])
+        let classes = Dictionary(declarations.classes.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        #expect(classes.keys.sorted() == ["AlsoHidden", "Available", "CartTests", "Hidden", "Open", "PlainObjc", "Root", "Unchecked"])
+        #expect(classes["Available"]?.objcRenamed == false)   // an attribute with arguments that is not @objc
+        #expect(classes["CartTests"].map { ($0.objcRenamed, $0.isFinal, $0.isPrivate) } ?? (false, false, false) == (true, true, false))
+        #expect(classes["PlainObjc"].map { ($0.objcRenamed, $0.isFinal) } ?? (true, true) == (false, false))
+        #expect(classes["Hidden"]?.isPrivate == true)
+        #expect(classes["AlsoHidden"]?.isPrivate == true)
+        #expect(classes["Open"].map { ($0.firstInherited, $0.firstInheritedQualified) } ?? (nil, false) == ("BaseTests", true))
+        #expect(classes["Unchecked"].map { ($0.firstInherited, $0.firstInheritedQualified) } ?? (nil, true) == ("Sendable", false))
+        #expect(classes["CartTests"].map { ($0.firstInherited, $0.firstInheritedQualified) } ?? (nil, true) == ("XCTestCase", false))
+        #expect(classes["Root"]?.firstInherited == nil)
+        // A private setter does not hide a class
+        let setter = TestDeclarations.scan(source: "import XCTest\nfinal class Store: XCTestCase { private(set) var count = 0 }\npublic final class Shown: XCTestCase {}")
+        #expect(setter.classes.map(\.isPrivate) == [false, false])
+        // An extension of a qualified name is of a nested type; one at file level of a plain name is not
+        let extended = TestDeclarations.scan(source: "extension Outer.Inner { @Test func a() {} }\nextension Plain { @Test func b() {} }")
+        #expect(extended.nestedTypes == ["Inner"])
+        #expect(extended.swiftTestingTypes == ["Inner", "Plain"])
+        #expect(extended.declaredTypes.isEmpty)
+        // Methods that XCTest runs: instance methods named test… without parameters
+        let runs = TestDeclarations.scan(source: """
+            class A: XCTestCase { func testA() {} }
+            extension B { static func testUser() {}\n func testValue(_ x: Int) {} }
+            extension C { class func testC() {} }
+            func testTop() {}
+            extension D { func testUser() -> Int { 1 }\n func testG<T>() {}\n @nonobjc func testN() {}\n func make() { func testLocal() {} } }
+            extension E { func testUnit() -> () {} }
+            extension F { func testVoid2() -> Void {} }
+            extension G { @objc(verifyLayout) func testLayout() {}\n func testParse() throws(ParseError) {} }
+            extension H { @objc func testShown() {} }\n            extension I { func testThrows() throws {} }
+            class Generic<T>: XCTestCase { func testRoundTrip() {} }
+            """)
+        #expect(runs.xctestTypes == ["A", "E", "F", "H", "I", "Generic"])
+        #expect(runs.testTypes == ["A", "B", "C", "D", "E", "F", "G", "H", "I", "Generic"])
+        #expect(runs.classes.map { ($0.name, $0.isGeneric) }.filter(\.1).map(\.0) == ["Generic"])
+        #expect(runs.xctestDeclaredTypes == ["A", "Generic"])
+        // What other files can use of a test class: its methods that XCTest does not run
+        let members = TestDeclarations.scan(source: "class FixtureTests: XCTestCase { func testableFixture() -> Int { 1 }\n func testA() {} }")
+        #expect(members.sharedDeclarations == ["FixtureTests.testableFixture"])
+    }
+
     @Test func aChangedTestFileNamesItsTestsAndTarget() {
         let swiftPM = TestScope.testFile(path: "Shop/Tests/ShopTests/ShippingTests.swift", source: "import Testing\n@Test func atFifty() {}\nstruct S { @Test func t() {} }", target: nil)
         #expect(swiftPM.target == "ShopTests")

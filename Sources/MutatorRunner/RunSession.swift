@@ -986,8 +986,100 @@ public final class RunSession {
         // file: a change of it can change the build and the tests, as any other file outside the root
         let (files, rootPrefix, problem) = ChangedPaths.forImpact(since: map.commit, root: root, ignoring: [url.path] + ownPaths, interruptedBy: stop)
         if let problem { return (nil, map.commit, files, [], [problem], digest) }
-        let targets = TestSelector.testTargets(xctestrun: xctestrun).filter { !$0.isUITest }.map(\.name)
-        switch map.selection(changed: files, source: { try? String(contentsOf: self.config.root.appendingPathComponent($0), encoding: .utf8) }, testTargets: targets, rootPrefix: rootPrefix) {
+        // Every test target that runs, UI test targets too: a new suite in a file of a UI test target must not be named
+        // in the unit-test target
+        let targets = TestSelector.testTargets(xctestrun: xctestrun).map(\.name).filter { !config.xcode.skipTesting.contains($0) }
+        // (--no-literal-pathspecs: GIT_LITERAL_PATHSPECS in the environment would make the patterns match nothing)
+        guard let listed = try? Subprocess.capture(["git", "--no-literal-pathspecs", "-C", root, "-c", "core.quotepath=false", "ls-files", "-z", "--cached", "--others",
+                                                    "--exclude-standard", "--", "*.swift"], timeout: 120, interruptedBy: stop),
+              listed.status == 0, !listed.output.isEmpty else {
+            return (nil, map.commit, files, [], ["git could not list the test files"], digest)
+        }
+        // With the Swift files under test paths that git ignores (generated sources), outside hidden directories (.build)
+        guard let ignored = try? Subprocess.capture(["git", "--no-literal-pathspecs", "-C", root, "-c", "core.quotepath=false", "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                                                     "--", "*.swift", "*.h", "*.m", "*.mm"],
+                                                    timeout: 120, interruptedBy: stop), ignored.status == 0 else {
+            return (nil, map.commit, files, [], ["git could not list the test files"], digest)
+        }
+        // (-z: NUL after each path, which git writes as it is; without it a path with a quote, a backslash or a control
+        // character comes back quoted and would not be found)
+        let lines = { (output: String) in output.split(separator: "\0").map(String.init) }
+        // Not hidden directories (.build) nor the checkouts of dependencies, which are built apart from the test targets
+        // and cannot subclass their classes
+        let dependencyDirectories: Set<String> = ["Pods", "Carthage", "DerivedData", "SourcePackages", "node_modules"]
+        let ignoredFiles = lines(ignored.output).filter { path in
+            !path.split(separator: "/").contains { $0.hasPrefix(".") || dependencyDirectories.contains(String($0)) }
+        }
+        let testFiles = (lines(listed.output) + ignoredFiles).filter { $0.hasSuffix(".swift") && TestSelector.isTestPath($0) }
+        // Ignored files that git grep does not search: generated sources outside the test paths, Objective-C
+        let ignoredOthers = ignoredFiles.filter { !($0.hasSuffix(".swift") && TestSelector.isTestPath($0)) }
+        // (a path of the root: `./` makes git read it from the root, which may lie below the top level)
+        let atMapCommit: (String) -> String? = { path in
+            guard let shown = try? Subprocess.capture(["git", "-C", root, "show", "\(map.commit):./\(path)"], timeout: 60, interruptedBy: self.stop),
+                  shown.status == 0 else { return nil }
+            return shown.output
+        }
+        // A file as text: UTF-8, else Latin-1 (an old Objective-C header), which reads any bytes
+        func read(_ path: String) -> String? {
+            guard let data = FileManager.default.contents(atPath: self.config.root.appendingPathComponent(path).path) else { return nil }
+            return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
+        }
+        // The files that match a pattern: git grep over the tracked and untracked files, and the ignored files above.
+        // Nil when git cannot search or an ignored file cannot be read
+        func filesMentioning(_ pattern: String) -> [String]? {
+            guard let found = try? Subprocess.capture(["git", "--no-literal-pathspecs", "-C", root, "-c", "core.quotepath=false", "grep", "-l", "-z", "--untracked", "-E", pattern,
+                                                       "--", "*.swift", "*.h", "*.m", "*.mm"], timeout: 120, interruptedBy: self.stop),
+                  found.status == 0 || found.status == 1,   // 1: no match
+                  let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+            var paths = found.status == 0 ? lines(found.output) : []
+            for path in ignoredOthers {
+                guard let text = read(path) else { return nil }
+                if regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil { paths.append(path) }
+            }
+            return paths
+        }
+        func objcClass(_ name: String, in text: String) -> Bool { text.range(of: "@interface[ \t]+\(name)([^A-Za-z0-9_]|$)", options: .regularExpression) != nil }
+        // Whether the tree declares exactly one type of a name (Swift and Objective-C): no
+        func declaredOnceInTree(_ name: String) -> Bool {
+            guard let paths = filesMentioning("(class|struct|enum|actor|@interface)[[:space:]]+`?\(name)`?([^A-Za-z0-9_]|$)") else { return false }
+            var count = 0
+            for path in paths {
+                guard let text = read(path) else { return false }
+                if path.hasSuffix(".swift") {
+                    let declarations = ImpactMap.plainNames(TestDeclarations.scan(source: text))
+                    count += declarations.declaredTypes.contains(name) ? 1 : 0
+                    if declarations.classes.filter({ $0.name == name }).count > 1 { return false }
+                } else if objcClass(name, in: text) {
+                    count += 1
+                }
+            }
+            return count == 1
+        }
+        // The files other than the Swift test files that declare a class inheriting from a name: Swift files outside the
+        // test paths, Objective-C files anywhere. The search looks for the name alone (a superclass may stand on the
+        // line after the colon), and the files it finds are read
+        let subclassesOutsideTestFiles: ([String]) -> [String]? = { names in
+            let alternatives = names.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+            guard let paths = filesMentioning("(^|[^A-Za-z0-9_])(\(alternatives))([^A-Za-z0-9_]|$)") else { return nil }
+            var found: [String] = []
+            for path in paths where !(path.hasSuffix(".swift") && TestSelector.isTestPath(path)) {
+                guard let text = read(path) else { return nil }
+                if path.hasSuffix(".swift") {
+                    // A class that inherits from it, or a type alias for it (through which a class may)
+                    let declarations = TestDeclarations.scan(source: text)
+                    let plain = ImpactMap.plainNames(declarations)
+                    if plain.classes.contains(where: { $0.firstInherited.map(names.contains) == true }) || plain.typeAliases.values.contains(where: names.contains) {
+                        found.append(path)
+                    }
+                } else if text.range(of: "@interface[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*:[[:space:]]*(\(alternatives))([^A-Za-z0-9_]|$)", options: .regularExpression) != nil {
+                    found.append(path)
+                }
+            }
+            return found.sorted()
+        }
+        switch map.selection(changed: files, source: { try? String(contentsOf: self.config.root.appendingPathComponent($0), encoding: .utf8) }, testTargets: targets,
+                             testFiles: testFiles, sourceAtMapCommit: atMapCommit, declaredOnceInTree: declaredOnceInTree,
+                             subclassesOutsideTestFiles: subclassesOutsideTestFiles, rootPrefix: rootPrefix) {
         case let .suites(suites, newSuites):
             if suites.isEmpty { return (nil, map.commit, files, [], ["none of the changed files is in the map or declares tests"], digest) }
             return (suites, map.commit, files, newSuites, [], digest)
