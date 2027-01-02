@@ -45,6 +45,50 @@ import Testing
         #expect(FileUses.resolved(canonical + "/l0") == canonical + "/l40")
     }
 
+    /// The progress file that a run leaves out of what --resume compares (`RunConfiguration.progressFile`) is the file
+    /// that `ProgressRecorder.open` writes through the path as given, relative or absolute, also with `..` after a
+    /// symbolic link to a directory: Foundation drops `..` by its text from a relative path only (#647).
+    @Test(arguments: [true, false])
+    func theProgressFileLeftOutIsTheOneThatIsWritten(relative: Bool) throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let canonical = FileUses.resolved(directory.path)
+        try FileManager.default.createDirectory(atPath: canonical + "/build/out/sub", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: canonical + "/logs", withDestinationPath: "build/out/sub")
+        let cwd = URL(fileURLWithPath: directory.path, isDirectory: true)
+        let given = URL(fileURLWithPath: relative ? "logs/../progress.jsonl" : directory.path + "/logs/../progress.jsonl", relativeTo: cwd)
+        let recorder = ProgressRecorder()
+        try recorder.open(given, append: false)
+        recorder.finish(exitCode: 0)
+        let leftOut = FileUses.written(given)
+        #expect(FileManager.default.fileExists(atPath: leftOut.path))
+        // No other file of that name was written
+        let candidates = [canonical + "/progress.jsonl", canonical + "/build/out/progress.jsonl"]
+        #expect(candidates.filter { FileManager.default.fileExists(atPath: $0) } == [leftOut.path])
+    }
+
+    /// A progress file that is itself a link keeps its own path (git lists the link so); its directory is resolved.
+    @Test func aProgressFileThatIsALinkKeepsItsOwnPath() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let canonical = FileUses.resolved(directory.path)
+        try FileManager.default.createDirectory(atPath: canonical + "/out", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: canonical + "/progress.jsonl", withDestinationPath: "out/p.jsonl")
+        try FileManager.default.createSymbolicLink(atPath: canonical + "/dir", withDestinationPath: "out")
+        #expect(FileUses.written(URL(fileURLWithPath: directory.path + "/progress.jsonl")).path == canonical + "/progress.jsonl")
+        #expect(FileUses.written(URL(fileURLWithPath: directory.path + "/dir/p.jsonl")).path == canonical + "/out/p.jsonl")
+    }
+
+    /// A path that ends in ".." names the directory above, resolved as a whole: not a file ".." in a directory.
+    @Test func aPathEndingInTwoDotsIsResolvedAsAWhole() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let canonical = FileUses.resolved(directory.path)
+        try FileManager.default.createDirectory(atPath: canonical + "/out/sub", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: canonical + "/dir", withDestinationPath: "out/sub")
+        #expect(FileUses.written(URL(fileURLWithPath: directory.path + "/dir/..")).path == canonical + "/out")
+    }
+
     @Test func casesOfFilesThatDoNotExistFollowTheVolume() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

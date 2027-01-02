@@ -113,7 +113,7 @@ Written by `xcmutate accept` and read by `run` from `--root` (or `--accepted <pa
 
 What one run leaves for the next is used only when it belongs to the same sources, so a directory shared by worktrees on different branches cannot carry a result from one branch to another:
 
-- `src/` is copied anew by every run, and the build is made from it.
+- `src/` is copied anew by every run, and the build is made from it. The untracked files that the run writes in the tree (the reports, `--history`, `--progress-file`, `--write-impact-map`) are not copied, as `--resume` and `--reuse` do not compare them.
 - `--resume` looks in the repository's directories (and in the directory that versions up to 0.15 made for the root) for the journal of the latest run with the same `--root`, and continues it there when that run did not finish (when it finished, there is nothing to continue and the run says so): a run of the same `--root`, the same repository state and the same options (the journal records them). When no directory holds a journal of that `--root`, it stops and names the directories it looked in; when a running process holds the directory, it stops and names the process.
 - `--reuse` takes over a Killed only while every file of the repository outside the tests, the shared test files and the test that killed the mutant are byte for byte the same ([usage.md](usage.md#reusing-results)). A run in a worktree whose product code differs keeps nothing of the stored results and replaces them, so runs that alternate between two branches each run their mutants again. Give one of them its own `--work-dir` to keep both.
 - `logs-previous/` and the reports under `report/` are those of the last run in the directory, which may have been made in another worktree.
