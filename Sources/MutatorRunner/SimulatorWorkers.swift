@@ -150,7 +150,7 @@ public enum SimulatorWorkers {
         let database = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Developer/CoreSimulator/Devices/\(udid)/data/Library/TCC/TCC.db")
         guard FileManager.default.fileExists(atPath: database.path) else { return Privacy() }   // nothing was ever decided
-        guard let result = SimulatorRestore.sqliteOnACopy(database, "SELECT service, client, auth_value FROM access WHERE client_type = 0", interruptedBy: stop),
+        guard let result = SimulatorRestore.sqlite(database.path, "SELECT service, client, auth_value FROM access WHERE client_type = 0", interruptedBy: stop),
               result.status == 0 else { return nil }
         return privacy(tccRows: result.output, bundles: bundles)
     }

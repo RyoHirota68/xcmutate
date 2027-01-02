@@ -433,7 +433,7 @@ struct SimulatorRestoreTests {
     }
 
     /// A database that a daemon left in a transaction when the restore stopped it, with a hot rollback journal: a
-    /// read-only connection fails on it (#699), and the copy that `sqliteOnACopy` reads is rolled back to what the
+    /// read-only connection fails on it (#699), and the copy that `sqliteRead` reads then is rolled back to what the
     /// daemon will find when it starts again. The database itself is left as it was.
     @Test func aDatabaseWithAHotJournalIsReadFromARolledBackCopy() throws {
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/sqlite3") else { return }
@@ -459,18 +459,22 @@ struct SimulatorRestoreTests {
 
         let readOnly = try #require(SimulatorRestore.sqlite(database.path, query, interruptedBy: nil))
         #expect(readOnly.status != 0)
-        let copied = try #require(SimulatorRestore.sqliteOnACopy(database, query, interruptedBy: nil))
+        let scratch = directory.appendingPathComponent("scratch")
+        let copied = try #require(SimulatorRestore.sqliteRead(database, query, copyingInto: scratch, interruptedBy: nil))
         #expect(copied.status == 0)
         #expect(copied.output == "group|2000\n")
         // The stopped daemon's files are not touched: the journal is still there for the daemon
         #expect(FileManager.default.fileExists(atPath: database.path + "-journal"))
         #expect(try #require(SimulatorRestore.sqlite(database.path, query, interruptedBy: nil)).status != 0)
+        // Nothing of the copy is left in the scratch directory
+        #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
         // A database that is not there is not read (sqlite3 would make an empty one)
-        #expect(SimulatorRestore.sqliteOnACopy(directory.appendingPathComponent("missing.db"), query, interruptedBy: nil) == nil)
+        #expect(SimulatorRestore.sqliteRead(directory.appendingPathComponent("missing.db"), query, copyingInto: scratch, interruptedBy: nil) == nil)
         #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("missing.db").path))
     }
 
-    /// A database in write-ahead mode: its `-wal` file, where the last changes are, is copied with it.
+    /// A database in write-ahead mode that a read-only connection cannot read: its `-wal` file, where the last changes
+    /// are (the table itself here), is copied with it, and its folder is not written to.
     @Test func aDatabaseIsCopiedWithItsWriteAheadLog() throws {
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/sqlite3") else { return }
         let directory = Scratch.unique("restore-wal")
@@ -481,12 +485,19 @@ struct SimulatorRestoreTests {
             pragma wal_autocheckpoint = 0;
             create table access (service text);
             insert into access values ('camera');
-            .shell cp live.db stopped/TCC.db && cp live.db-wal stopped/TCC.db-wal && cp live.db-shm stopped/TCC.db-shm
+            .shell cp live.db stopped/TCC.db && cp live.db-wal stopped/TCC.db-wal
             """, in: directory)
         let database = directory.appendingPathComponent("stopped/TCC.db")
-        let copied = try #require(SimulatorRestore.sqliteOnACopy(database, "select service from access", interruptedBy: nil))
+        // Without its `-shm` index, in a folder where it cannot be made, a read-only connection cannot read it; the
+        // copy's connection builds the index again
+        let stopped = database.deletingLastPathComponent().path
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: stopped)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stopped) }
+        #expect(try #require(SimulatorRestore.sqlite(database.path, "select service from access", interruptedBy: nil)).status != 0)
+        let copied = try #require(SimulatorRestore.sqliteRead(database, "select service from access", copyingInto: directory, interruptedBy: nil))
         #expect(copied.status == 0)
         #expect(copied.output == "camera\n")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: stopped).sorted() == ["TCC.db", "TCC.db-wal"])
     }
 
     /// A failed read of the keychain or the privacy permissions is unreadable, which never stands for the snapshot,

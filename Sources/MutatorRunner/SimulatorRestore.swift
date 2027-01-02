@@ -178,6 +178,12 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
         let keychains = device.appendingPathComponent("Library/Keychains")
         if fm.fileExists(atPath: keychains.path) { try copyContents(of: keychains, into: snapshot.appendingPathComponent("keychains")) }
         var print = try fingerprint(groups: Array(found.groups.keys))
+        // A value that could not be read would make every later comparison a difference, so it is read again, as the
+        // pasteboard is (a database that never answers, such as another runtime's schema, stays unreadable)
+        for _ in 0..<2 where print.values.contains(Self.unreadable) {
+            usleep(500_000)
+            print = try fingerprint(groups: Array(found.groups.keys))
+        }
         // The pasteboard's value and text from one reading, so that they describe the same pasteboard; tried again
         // when simctl did not answer, since an unreadable snapshot makes every later comparison a difference
         var pasteboard = readPasteboard()
@@ -307,15 +313,15 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
         }
         let keychain = device.appendingPathComponent("Library/Keychains/keychain-2-debug.db")
         if FileManager.default.fileExists(atPath: keychain.path) {
-            let rows = Self.sqliteOnACopy(keychain, "select agrp,count(*),max(mdat) from genp group by agrp union all select 'inet',count(*),max(mdat) from inet union all select 'keys',count(*),max(mdat) from keys",
-                                   interruptedBy: nil)
+            let rows = Self.sqliteRead(keychain, "select agrp,count(*),max(mdat) from genp group by agrp union all select 'inet',count(*),max(mdat) from inet union all select 'keys',count(*),max(mdat) from keys",
+                                   copyingInto: snapshot, interruptedBy: nil)
             print["keychain"] = Self.answered(rows, hash)
         }
         print["pasteboard"] = readPasteboard().value
         let tcc = device.appendingPathComponent("Library/TCC/TCC.db")
         if FileManager.default.fileExists(atPath: tcc.path) {
-            let rows = Self.sqliteOnACopy(tcc, "select service||'='||auth_value from access where client='\(bundleIdentifier.replacingOccurrences(of: "'", with: "''"))' order by service",
-                                   interruptedBy: nil)
+            let rows = Self.sqliteRead(tcc, "select service||'='||auth_value from access where client='\(bundleIdentifier.replacingOccurrences(of: "'", with: "''"))' order by service",
+                                   copyingInto: snapshot, interruptedBy: nil)
             print["privacy permissions"] = Self.answered(rows, hash)
         }
         // Pending and delivered notifications of this app (the folder holds the system's own files too)
@@ -332,7 +338,7 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
             // The first query that the database answers; the later ones are for a schema without what it needs
             var value = Self.unreadable
             for query in queries {
-                guard let rows = Self.sqliteOnACopy(file, query, interruptedBy: nil), rows.status == 0 else { continue }
+                guard let rows = Self.sqliteRead(file, query, copyingInto: snapshot, interruptedBy: nil), rows.status == 0 else { continue }
                 value = rows.output.trimmingCharacters(in: .whitespacesAndNewlines)
                 break
             }
@@ -583,26 +589,30 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
         return (answer.status, String(decoding: answer.output, as: UTF8.self))
     }
 
-    /// What sqlite3 answers to `query` on a copy of `database` with its journals, nil when the copy or sqlite3 could not
-    /// be made or started. The restore stops the simulator's daemons, and one stopped in a transaction leaves a hot
-    /// rollback journal (`-journal`) behind: a read-only connection cannot roll it back and fails ("attempt to write a
-    /// readonly database"), as it did in about one read in twenty of the keychain on the macOS runner of GitHub Actions
-    /// (#699). The copy is rolled back as the daemon will do when it starts again, and the simulator's files stay as
-    /// they are. The `-shm` index is left out: sqlite3 builds it again from the `-wal` file.
-    static func sqliteOnACopy(_ database: URL, _ query: String, interruptedBy stop: RunStop?) -> (status: Int32, output: String)? {
+    /// What sqlite3 answers to `query` on `database`, nil when it is not there or sqlite3 could not be started. First
+    /// with a read-only connection, as before: it takes a shared lock and sees one state while the daemons that the
+    /// restore does not stop write. When that fails, from a copy with its journals in `scratch` (removed after),
+    /// with a connection that may write: the restore stops the keychain's daemon, and one stopped in a transaction
+    /// leaves a hot rollback journal (`-journal`) that a read-only connection cannot roll back ("attempt to write a
+    /// readonly database"), as in 16 of 380 reads of the keychain on the macOS runner of GitHub Actions (#699).
+    /// sqlite3 rolls the copy back as the daemon will do when it starts again; the simulator's files stay as they are.
+    /// A journal or `-wal` file that is gone when it is copied was not there; the `-shm` index is left out, since
+    /// sqlite3 builds it again from the `-wal` file.
+    static func sqliteRead(_ database: URL, _ query: String, copyingInto scratch: URL,
+                           interruptedBy stop: RunStop?) -> (status: Int32, output: String)? {
         let fm = FileManager.default
-        let directory = fm.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-database-\(UUID().uuidString)")
+        guard fm.fileExists(atPath: database.path) else { return nil }
+        if let read = sqlite(database.path, query, interruptedBy: stop), read.status == 0 { return read }
+        let directory = scratch.appendingPathComponent("database-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: directory) }
         let copy = directory.appendingPathComponent(database.lastPathComponent)
-        guard fm.fileExists(atPath: database.path) else { return nil }
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-            for suffix in ["", "-wal", "-journal"] where fm.fileExists(atPath: database.path + suffix) {
-                try fm.copyItem(atPath: database.path + suffix, toPath: copy.path + suffix)
-            }
+            try fm.copyItem(atPath: database.path, toPath: copy.path)
         } catch {
             return nil
         }
+        for suffix in ["-wal", "-journal"] { try? fm.copyItem(atPath: database.path + suffix, toPath: copy.path + suffix) }
         return sqlite(copy.path, query, readOnly: false, interruptedBy: stop)
     }
 
