@@ -55,10 +55,12 @@ enum SwiftPMResults {
     /// The Swift Testing tests of a result file that is complete, by module, as `swift test --filter` names them
     /// ([Case.swiftTestingSpecifier]); empty when the file is missing or cut off.
     static func testsOfCompleteFile(_ file: URL) -> [String: Set<String>] {
-        guard let data = FileManager.default.contents(atPath: file.path),
-              String(decoding: data, as: UTF8.self).contains("</testsuites>") else { return [:] }
+        testsOfCompleteFile(SwiftPMAttempt(log: "", xctest: nil, testing: FileManager.default.contents(atPath: file.path)))
+    }
+
+    static func testsOfCompleteFile(_ attempt: SwiftPMAttempt) -> [String: Set<String>] {
+        guard attempt.testingClosed, let read = attempt.testingFile else { return [:] }
         // A file that SwiftPM merged from a target's file that was cut (#621) is closed, and holds fewer cases than its `tests`
-        let read = readSwiftTesting(data)
         guard !read.incomplete else { return [:] }
         // (The last case of a `<testsuite>` with fewer cases than its `tests` + `skipped` is uncertain, and ran)
         return Dictionary(grouping: read.cases + read.uncertain, by: \.module).mapValues { Set($0.map(\.swiftTestingSpecifier)) }
@@ -253,16 +255,20 @@ enum SwiftPMResults {
     /// `crashLog`: the lines in which SwiftPM's lines about a process that died are read, if not all of `log`
     /// ([withoutCrashLinesOfPassedTests]).
     static func swiftTesting(_ file: URL, log: String, crashLog: String? = nil, knownTests: [String: Set<String>] = [:]) -> SwiftTestingReading {
-        guard let data = FileManager.default.contents(atPath: file.path) else { return .asRead(nil) }
-        let read = readSwiftTesting(data)
+        swiftTesting(SwiftPMAttempt(log: log, xctest: nil, testing: FileManager.default.contents(atPath: file.path)), crashLog: crashLog, knownTests: knownTests)
+    }
+
+    static func swiftTesting(_ attempt: SwiftPMAttempt, crashLog: String? = nil, knownTests: [String: Set<String>] = [:]) -> SwiftTestingReading {
+        guard let read = attempt.testingFile else { return .asRead(nil) }
+        let log = attempt.log
         let records = swiftTestingRecords(inLog: log)
         let ran = records.runs.reduce(0, +)
-        guard read.incomplete || (read.belowCounts && ran > read.cases.count + read.uncertain.count) else { return .asRead(cases(data)) }
+        guard read.incomplete || (read.belowCounts && ran > read.cases.count + read.uncertain.count) else { return .asRead(attempt.testingCases) }
         // A crash of Swift Testing's process: the cases read so far are what ran, as before. So too a process that
         // ended without a line that its run ended (`exit(1)` in a test; fewer such lines than processes): its run did
         // not end, which the file as it reads tells with the test that did not end
         if swiftTestingProcessDied(inLog: crashLog ?? log) || records.runs.isEmpty || records.runs.count < read.suites {
-            return .asRead(cases(data))
+            return .asRead(attempt.testingCases)
         }
         guard let tests = read.tests, let skipped = read.skipped, let issues = read.issues else {
             return .noEvidence("Swift Testing's result file is incomplete, and its headers give no counts")
@@ -1117,11 +1123,15 @@ enum SwiftPMResults {
     /// this run selects them) and the result file holds none of its tests: a target whose process ran to its end is in
     /// the file.
     static func withoutCrashLinesOfPassedTests(_ log: String, cases: [Case], testing: URL, testingModules: Set<String> = []) -> String {
+        withoutCrashLinesOfPassedTests(SwiftPMAttempt(log: log, xctest: nil, testing: FileManager.default.contents(atPath: testing.path)),
+                                       cases: cases, testingModules: testingModules)
+    }
+
+    static func withoutCrashLinesOfPassedTests(_ attempt: SwiftPMAttempt, cases: [Case], testingModules: Set<String> = []) -> String {
         let failed = Set(cases.filter { $0.failure != nil }.map(\.identifier))
-        let testingData = FileManager.default.contents(atPath: testing.path)
-        let testingComplete = testingData.map { String(decoding: $0, as: UTF8.self).contains("</testsuites>") } ?? false
-        let modulesInFile = Set((testingData.flatMap(Self.cases) ?? []).map(\.module))
-        return log.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
+        let testingComplete = attempt.testingClosed
+        let modulesInFile = Set((attempt.testingCases ?? []).map(\.module))
+        return attempt.log.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
             guard line.contains("error: Process '"), line.contains("signal") else { return true }
             if line.contains("--testing-library swift-testing") {
                 guard testingComplete else { return true }
@@ -1206,18 +1216,26 @@ enum SwiftPMResults {
     /// `testingModules`: the test targets whose Swift Testing tests this run selects and that ran in a run without
     /// mutants ([withoutCrashLinesOfPassedTests]).
     /// The lines in which [parallelSummary] reads SwiftPM's lines about a process that died, nil without XCTest's result file.
-    static func parallelCrashLog(xctest xctestFile: URL, testing: URL, log: String, testingModules: Set<String> = []) -> String? {
-        guard let cases = FileManager.default.contents(atPath: xctestFile.path).flatMap(cases) else { return nil }
-        return withoutCrashLinesOfPassedTests(log, cases: cases, testing: testing, testingModules: testingModules)
+    static func parallelCrashLog(_ attempt: SwiftPMAttempt, testingModules: Set<String> = []) -> String? {
+        guard let cases = attempt.xctestCases else { return nil }
+        return withoutCrashLinesOfPassedTests(attempt, cases: cases, testingModules: testingModules)
     }
 
     static func parallelSummary(xctest xctestFile: URL, testing: URL, log: String, record: String? = nil,
                                 testingModules: Set<String> = [], knownTests: [String: Set<String>] = [:]) -> (summary: TestSummary?, noEvidence: (reason: String, printed: String?)?) {
-        guard var cases = FileManager.default.contents(atPath: xctestFile.path).flatMap(cases) else {
-            return (summary(xctest: xctestFile, testing: testing, log: log, knownTests: knownTests), nil)
+        parallelSummary(SwiftPMAttempt(log: log, record: record, xctest: FileManager.default.contents(atPath: xctestFile.path),
+                                       testing: FileManager.default.contents(atPath: testing.path)),
+                        testingModules: testingModules, knownTests: knownTests)
+    }
+
+    static func parallelSummary(_ attempt: SwiftPMAttempt, testingModules: Set<String> = [],
+                                knownTests: [String: Set<String>] = [:]) -> (summary: TestSummary?, noEvidence: (reason: String, printed: String?)?) {
+        let log = attempt.log, record = attempt.record
+        guard var cases = attempt.xctestCases else {
+            return (summary(xctest: nil, crashedXCTests: crashes(inLog: log).xctests, attempt, knownTests: knownTests), nil)
         }
         // SwiftPM's lines about a process that died, not a line like them that a test printed
-        let crashLog = withoutCrashLinesOfPassedTests(log, cases: cases, testing: testing, testingModules: testingModules)
+        let crashLog = withoutCrashLinesOfPassedTests(attempt, cases: cases, testingModules: testingModules)
         let crashed = crashes(inLog: crashLog).xctests
         let ends = parallelEnds(log: log, record: record, tests: cases.count)
         // A failure in the result file is evidence when its process wrote one ([ParallelEnds.failedInOutput]). When
@@ -1245,7 +1263,7 @@ enum SwiftPMResults {
             cases[i].failure = nil
             withoutEvidence.append(test)
         }
-        let result = summary(xctest: cases, crashedXCTests: crashed, testing: testing, log: log, crashLog: crashLog, knownTests: knownTests)
+        let result = summary(xctest: cases, crashedXCTests: crashed, attempt, crashLog: crashLog, knownTests: knownTests)
         if let result, result.failedTests > 0 { return (result, nil) }
         let unfinished = ends.unfinished.filter { !crashed.contains($0.identifier) }
         if let first = unfinished.first {
@@ -1290,7 +1308,11 @@ enum SwiftPMResults {
     /// test bundle is the module, the suite the type of the XCTest class or Swift Testing suite. A Swift Testing
     /// function outside a suite is a suite of its own.
     static func suites(xctest: URL, testing: URL) -> [TestSuiteInfo] {
-        suites([xctest, testing].flatMap { FileManager.default.contents(atPath: $0.path).flatMap(cases) ?? [] })
+        suites(SwiftPMAttempt(log: "", xctest: FileManager.default.contents(atPath: xctest.path), testing: FileManager.default.contents(atPath: testing.path)))
+    }
+
+    static func suites(_ attempt: SwiftPMAttempt) -> [TestSuiteInfo] {
+        suites((attempt.xctestCases ?? []) + (attempt.testingCases ?? []))
     }
 
     /// The suites of these tests (XCTest's read from its lines, then Swift Testing's from its result file).
@@ -1312,16 +1334,22 @@ enum SwiftPMResults {
     }
 
     static func summary(xctest xctestFile: URL, testing testingFile: URL, log: String, knownTests: [String: Set<String>] = [:]) -> TestSummary? {
-        summary(xctest: FileManager.default.contents(atPath: xctestFile.path).flatMap(cases), crashedXCTests: crashes(inLog: log).xctests,
-                testing: testingFile, log: log, knownTests: knownTests)
+        let attempt = SwiftPMAttempt(log: log, xctest: FileManager.default.contents(atPath: xctestFile.path),
+                                     testing: FileManager.default.contents(atPath: testingFile.path))
+        return summary(xctest: attempt.xctestCases, crashedXCTests: crashes(inLog: log).xctests, attempt, knownTests: knownTests)
     }
 
     /// The summary of a run without `--parallel`, from XCTest's lines in its log and the result file of Swift Testing.
     /// Nil when XCTest's lines cannot be read: that run gives no evidence.
     static func summary(console: ConsoleReading, testing testingFile: URL, log: String, knownTests: [String: Set<String>] = [:]) -> TestSummary? {
+        summary(console: console, SwiftPMAttempt(log: log, xctest: nil, testing: FileManager.default.contents(atPath: testingFile.path)), knownTests: knownTests)
+    }
+
+    static func summary(console: ConsoleReading, _ attempt: SwiftPMAttempt, knownTests: [String: Set<String>] = [:]) -> TestSummary? {
+        let log = attempt.log
         switch console {
         case .complete(let cases, let outside):
-            guard var summary = summary(xctest: cases, crashedXCTests: [], testing: testingFile, log: log, knownTests: knownTests) else { return nil }
+            guard var summary = summary(xctest: cases, crashedXCTests: [], attempt, knownTests: knownTests) else { return nil }
             guard !outside.isEmpty else { return summary }
             // Added to the count, which holds failed tests that are not named (#633)
             let counted = Set(summary.failures.map(\.test))
@@ -1338,7 +1366,7 @@ enum SwiftPMResults {
             return summary
         case .crashed(let cases, let open):
             // The test that was running when the process died; the tests after it did not run
-            return summary(xctest: cases, crashedXCTests: open.map { [$0.identifier] } ?? [], testing: testingFile, log: log,
+            return summary(xctest: cases, crashedXCTests: open.map { [$0.identifier] } ?? [], attempt,
                            crashedTargets: open.flatMap { test in test.target.map { [test.identifier: $0] } } ?? [:], knownTests: knownTests)
         case .unreadable: return nil
         }
@@ -1355,12 +1383,21 @@ enum SwiftPMResults {
     /// XCTest test crashed.
     static func summary(xctest: [Case]?, crashedXCTests: [String], testing testingFile: URL, log: String, crashLog: String? = nil,
                         crashedTargets: [String: String] = [:], knownTests: [String: Set<String>] = [:]) -> TestSummary? {
+        summary(xctest: xctest, crashedXCTests: crashedXCTests, SwiftPMAttempt(log: log, xctest: nil, testing: FileManager.default.contents(atPath: testingFile.path)),
+                crashLog: crashLog, crashedTargets: crashedTargets, knownTests: knownTests)
+    }
+
+    /// The summary from the XCTest cases as read (from XCTest's result file or lines) and the attempt's Swift Testing
+    /// result file and log.
+    static func summary(xctest: [Case]?, crashedXCTests: [String], _ attempt: SwiftPMAttempt, crashLog: String? = nil,
+                        crashedTargets: [String: String] = [:], knownTests: [String: Set<String>] = [:]) -> TestSummary? {
+        let log = attempt.log
         let testing: [Case]?
         var passedOutside = 0, skippedOutside = 0
         // Failed Swift Testing tests that are counted and not named, and why (#633)
         var unnamed = 0
         var incomplete: String?
-        switch swiftTesting(testingFile, log: log, crashLog: crashLog, knownTests: knownTests) {
+        switch swiftTesting(attempt, crashLog: crashLog, knownTests: knownTests) {
         case .asRead(let cases): testing = cases
         case .rebuilt(let cases, let passed, let skipped): testing = cases; passedOutside = passed; skippedOutside = skipped
         case .partial(let cases, let count, let passed, let skipped, let why):
@@ -1368,7 +1405,7 @@ enum SwiftPMResults {
         case .noEvidence:
             // A crash of an XCTest test decides without the count of tests (Crash), as before: the file as it reads
             guard !crashedXCTests.isEmpty || xctestCrashed(inLog: crashLog ?? log) else { return nil }
-            testing = FileManager.default.contents(atPath: testingFile.path).flatMap(cases)
+            testing = attempt.testingCases
         }
         let crash = crashes(inLog: crashLog ?? log)
         // The listing of the XCTest tests died from a signal: no XCTest test ran, and SwiftPM wrote no result file for

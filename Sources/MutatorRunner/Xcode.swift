@@ -65,6 +65,8 @@ struct Xcode {
     /// `--parallel`, the Swift Testing tests of the runs without mutants). One per `RunSession`: copies of this value (the
     /// chosen tests, the workers) share it, and another session, even one of the same work directory, starts with its own.
     var lineState = SwiftPMLineState()
+    /// `--runner swiftpm`: what loads the log and the result files of each run, once each (#645).
+    var inputReader: SwiftPMInputReader = FileSystemInputReader()
     /// The run that the commands belong to has been cut short.
     var isStopped: Bool { stop?.isStopped == true }
 
@@ -294,13 +296,9 @@ struct Xcode {
     /// The lines that say why a run of `--runner swiftpm` gives no evidence.
     static let noEvidenceNotes = [unreadableNote, swiftTestingIncompleteNote]
 
-    /// Appends to the log the line that says that Swift Testing's result file gives no evidence, when it does not.
-    /// For a run that got no summary. True when it was appended.
-    @discardableResult
-    private func noteSwiftTestingWithoutEvidence(testing: URL, log: URL, text: String, crashLog: String? = nil, knownTests: [String: Set<String>]) -> Bool {
-        guard case .noEvidence(let why) = SwiftPMResults.swiftTesting(testing, log: text, crashLog: crashLog, knownTests: knownTests) else { return false }
-        let note = (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + "xcmutate: \(why); no verdict without it; log: \(log.path)\n"
-        // Appended: the log stays as the run wrote it
+    /// Appends a line to the log, which stays as the run wrote it. `text`: the log as the attempt read it.
+    static func append(_ line: String, to log: URL, text: String) -> String {
+        let note = (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + line
         if let handle = try? FileHandle(forWritingTo: log) {
             _ = try? handle.seekToEnd()
             try? handle.write(contentsOf: Data(note.utf8))
@@ -308,8 +306,36 @@ struct Xcode {
         } else {
             try? (text + note).write(to: log, atomically: true, encoding: .utf8)
         }
-        return true
+        return text + note
     }
+
+    /// The line that the log of an attempt without evidence gets: it names the reason, and makes a run with a mutant
+    /// RunnerError and stops a run without mutants.
+    static func noEvidenceLine(_ why: SwiftPMAttemptResult.NoEvidence, log: URL) -> String {
+        switch why {
+        case .xctestLines(let reason, let printed):
+            return "\(unreadableNote) (\(reason)); no verdict without them\(printed.map { "; it printed last: \"\($0)\"" } ?? ""); log: \(log.path)\n"
+        case .swiftTesting(let why):
+            return "xcmutate: \(why); no verdict without it; log: \(log.path)\n"
+        }
+    }
+
+    /// Writes what an attempt gives into its result directory (the summary, the suites) and, when it gives no
+    /// evidence, the line that says why into its log. The log's text as it then ends.
+    @discardableResult
+    func write(_ result: SwiftPMAttemptResult, attempt: SwiftPMAttempt, resultBundle: URL, log: URL) -> String {
+        var text = attempt.log
+        if let summary = result.summary {
+            try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
+        } else if let why = result.noEvidence {
+            text = Self.append(Self.noEvidenceLine(why, log: log), to: log, text: text)
+        }
+        if let suites = result.suites {
+            try? JSONEncoder().encode(suites).write(to: resultBundle.appendingPathComponent(SwiftPMResults.suitesFileName))
+        }
+        return text
+    }
+
     private static let unreadableReasonPrefix = "XCTest's lines do not tell what ran: "
 
     /// The `swift test` command that runs XCTest with `--parallel`, one process per test, so that SwiftPM writes its
@@ -332,10 +358,10 @@ struct Xcode {
     /// a limit and a run without mutants of that mode of its own. A run without mutants shows that the project's tests
     /// print such lines: it is made again with `--parallel` in the time it has left, whose result files decide, and
     /// every later run of this session uses `--parallel` at once, as before XCTest's lines were read.
-    private func swiftTestAfterUnreadableLines(resultBundle: URL, log: URL, first: ProcessOutcome, reason: String, timeoutOfRun: TimeInterval?,
+    /// `firstText`: the log of the first run, as its attempt read it.
+    private func swiftTestAfterUnreadableLines(resultBundle: URL, log: URL, first: ProcessOutcome, firstText: String, reason: String, timeoutOfRun: TimeInterval?,
                                                isBaseline: Bool, variables: [String: String], state: SwiftPMLineState,
                                                run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
-        let firstText = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         let separated = firstText + (firstText.isEmpty || firstText.hasSuffix("\n") ? "" : "\n")
         // Only the first run without mutants (the baseline) decides the mode: the limits of the later runs come from it
         guard isBaseline else {
@@ -354,65 +380,43 @@ struct Xcode {
         if let trace = variables.first(where: { $0.key.hasPrefix(Instrumenter.traceEnvironmentVariable) && !$0.key.hasPrefix(Instrumenter.testTraceEnvironmentVariable) })?.value {
             try? Data().write(to: URL(fileURLWithPath: trace))
         }
-        var outcome = try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: .some(left), withoutMutants: true, run: run)
-        let parallelText = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        var (outcome, parallelText) = try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: .some(left), withoutMutants: true, run: run)
         try? (separated + "\(Self.parallelRerunNote) (\(reason)): it runs again with --parallel, whose result files decide, and so do all later runs\n" + parallelText)
             .write(to: log, atomically: true, encoding: .utf8)
         outcome.duration += first.duration
         return outcome
     }
 
-    /// A run with `--parallel`: one process per XCTest test, and SwiftPM's result files decide.
+    /// A run with `--parallel`: one process per XCTest test, and SwiftPM's result files decide. With the log's text as
+    /// it ends.
     private func swiftTestParallel(resultBundle: URL, log: URL, timeout: TimeInterval??, withoutMutants: Bool,
-                                   run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> ProcessOutcome {
+                                   run: ([String], URL, TimeInterval??) throws -> ProcessOutcome) throws -> (outcome: ProcessOutcome, log: String) {
         let parallel = resultBundle.appendingPathComponent("parallel")
         try FileManager.default.createDirectory(at: parallel, withIntermediateDirectories: true)
         let outcome = try run(swiftTestParallelArguments(resultBundle: resultBundle), log, timeout)
-        guard !outcome.timedOut, !isStopped else { return outcome }
+        guard !outcome.timedOut, !isStopped else { return (outcome, inputReader.load(log).map { String(decoding: $0, as: UTF8.self) } ?? "") }
         let xctest = parallel.appendingPathComponent("tests.xml")
-        writeParallelSummary(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest), resultBundle: resultBundle, log: log,
-                             withoutMutants: withoutMutants)
-        try? JSONEncoder().encode(SwiftPMResults.suites(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest)))
-            .write(to: resultBundle.appendingPathComponent(SwiftPMResults.suitesFileName))
-        return outcome
+        let text = finishParallelAttempt(xctest: xctest, testing: SwiftPMResults.swiftTestingFile(for: xctest), resultBundle: resultBundle, log: log,
+                                         withoutMutants: withoutMutants)
+        return (outcome, text)
     }
 
-    /// The summary of a run in which XCTest ran with `--parallel`, from SwiftPM's result files and XCTest's lines
-    /// ([SwiftPMResults.parallelSummary]). When an XCTest test did not end (its process ended in the middle, `exit`)
-    /// and no other test failed, the run passed or failed only as far as SwiftPM can tell: it gets no summary and a line
-    /// in its log that says why ([unreadableNote]), which makes a run with a mutant RunnerError and stops a run without
-    /// mutants. `record`: the file that holds XCTest's lines from the first switch on (the run that records the tests of
-    /// `--select-tests reach`). `withoutMutants`: a run with every mutant off, whose Swift Testing targets are recorded
-    /// ([testingModules]).
-    private func writeParallelSummary(xctest: URL, testing: URL, resultBundle: URL, log: URL, record: URL? = nil, withoutMutants: Bool) {
-        // Bytes that are not UTF-8 (a test that writes binary data) do not make the log unreadable
-        let text = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        let recordText = record.flatMap { try? String(decoding: Data(contentsOf: $0), as: UTF8.self) }
-        let modules = testingModules(testing: testing, withoutMutants: withoutMutants)
-        let knownTests = lineState.testingTests
-        let result = SwiftPMResults.parallelSummary(xctest: xctest, testing: testing, log: text, record: recordText,
-                                                    testingModules: modules, knownTests: knownTests)
-        if let (why, last) = result.noEvidence {
-            let printed = last.map { "; it printed last: \"\($0)\"" } ?? ""
-            let note = (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + "\(Self.unreadableNote) (\(why)); no verdict without them\(printed); log: \(log.path)\n"
-            // Appended: the log stays as the run wrote it
-            if let handle = try? FileHandle(forWritingTo: log) {
-                _ = try? handle.seekToEnd()
-                try? handle.write(contentsOf: Data(note.utf8))
-                try? handle.close()
-            } else {
-                try? note.write(to: log, atomically: true, encoding: .utf8)
-            }
-            return
-        }
-        if let summary = result.summary {
-            try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
-        } else {
-            // No summary because Swift Testing's result file gives no evidence (#621): that is the reason, read in the
-            // lines that parallelSummary read
-            let crashLog = SwiftPMResults.parallelCrashLog(xctest: xctest, testing: testing, log: text, testingModules: modules)
-            noteSwiftTestingWithoutEvidence(testing: testing, log: log, text: text, crashLog: crashLog, knownTests: knownTests)
-        }
+    /// The end of an attempt in which XCTest ran with `--parallel` (or the traced run): its inputs are loaded once and
+    /// read once ([SwiftPMResults.readParallel]), its summary (or the line of its log that says why it has none) and
+    /// its suites written, and the tests that it learnt added to the session. When an XCTest test did not end (its
+    /// process ended in the middle, `exit`) and no other test failed, the run passed or failed only as far as SwiftPM
+    /// can tell: it gets no summary and a line in its log that says why ([unreadableNote]). `logText`: the log's text
+    /// when the caller wrote it. `record`: the file that holds XCTest's lines from the first switch on (the run that
+    /// records the tests of `--select-tests reach`). `withoutMutants`: a run with every mutant off, whose Swift Testing
+    /// tests are recorded ([testingModules]). The log's text as it then ends.
+    @discardableResult
+    func finishParallelAttempt(xctest: URL, testing: URL, resultBundle: URL, log: URL, logText: String? = nil, record: URL? = nil,
+                               withoutMutants: Bool) -> String {
+        let attempt = SwiftPMAttempt(logFile: log, log: logText, record: record, xctest: xctest, testing: testing, reader: inputReader)
+        let result = SwiftPMResults.readParallel(attempt, withoutMutants: withoutMutants, knownTests: lineState.testingTests,
+                                                 only: options.onlyTesting, skip: options.skipTesting)
+        lineState.addTestingTests(result.learnedTests)
+        return write(result, attempt: attempt, resultBundle: resultBundle, log: log)
     }
 
     /// The test targets of which this run selects a Swift Testing test that ran in a run without mutants of this
@@ -466,6 +470,8 @@ struct Xcode {
         let outcome: ProcessOutcome
         let xctest: URL
         let testing: URL
+        // The log of the traced run, which is written here from its two parts
+        var tracedText: String?
         let traced = variables.keys.contains(where: { $0.hasPrefix(Instrumenter.testTraceEnvironmentVariable) })
         let commands = swiftTestArguments(resultBundle: resultBundle, traced: traced)
         // With --select-tests reach the run without mutants is traced and runs XCTest with --parallel, so it cannot show
@@ -490,8 +496,9 @@ struct Xcode {
                 combined.timedOut = second.timedOut
                 combined.duration += second.duration
             }
-            let text = [xctestLog, testingLog].compactMap { (try? Data(contentsOf: $0)).map { String(decoding: $0, as: UTF8.self) } }.joined(separator: "\n")
+            let text = [xctestLog, testingLog].compactMap { inputReader.load($0).map { String(decoding: $0, as: UTF8.self) } }.joined(separator: "\n")
             try? text.write(to: log, atomically: true, encoding: .utf8)
+            tracedText = text
             outcome = combined
         } else if readsXCTestLines {
             // XCTest runs in one process, and its lines in the log give the result of each test. Swift Testing follows
@@ -503,46 +510,35 @@ struct Xcode {
             let state = lineState
             let runParts: ([String], URL, TimeInterval??) throws -> ProcessOutcome = { try run($0, log: $1, timeout: $2) }
             let withMutant = variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) }
-            if state.parallelOnly { return try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: nil, withoutMutants: !withMutant, run: runParts) }
+            if state.parallelOnly { return try swiftTestParallel(resultBundle: resultBundle, log: log, timeout: nil, withoutMutants: !withMutant, run: runParts).outcome }
             let first = try run(commands.first, log: log)
             guard !first.timedOut, !isStopped else { return first }
-            let reading = SwiftPMResults.readConsole((try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? "")
+            // Its inputs, loaded once: a run again with --parallel is another attempt with its own
+            let attempt = SwiftPMAttempt(logFile: log, xctest: nil, testing: testing, reader: inputReader)
             let isBaseline = !withMutant && state.firstRunWithoutMutants()
-            if case .unreadable(let reason) = reading {
-                return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first, reason: Self.unreadableReasonPrefix + reason,
-                                                         timeoutOfRun: timeoutOfRun, isBaseline: isBaseline, variables: variables, state: state, run: runParts)
+            if case .unreadable(let reason) = attempt.console {
+                return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first, firstText: attempt.log,
+                                                         reason: Self.unreadableReasonPrefix + reason, timeoutOfRun: timeoutOfRun,
+                                                         isBaseline: isBaseline, variables: variables, state: state, run: runParts)
             }
-            let logText = (try? Data(contentsOf: log)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-            // The Swift Testing tests of the runs without mutants name a failed test that an incomplete result file lost (#621)
-            if !withMutant { state.addTestingTests(SwiftPMResults.testsOfCompleteFile(testing)) }
-            let knownTests = state.testingTests
-            let summary = SwiftPMResults.summary(console: reading, testing: testing, log: logText, knownTests: knownTests)
+            let result = SwiftPMResults.readSerial(attempt, withoutMutants: !withMutant, knownTests: state.testingTests)
+            state.addTestingTests(result.learnedTests)
             // Tests that pass with a process of their own and fail in one (state that one test leaves for another):
             // the run without mutants is made again with --parallel, as before XCTest's lines were read
             let xctestFailed: Bool = {
-                switch reading {
+                switch attempt.console {
                 case .complete(let cases, let outside): return !outside.isEmpty || cases.contains { $0.failure != nil }
                 case .crashed: return true
                 case .unreadable: return false
                 }
             }()
             if isBaseline, xctestFailed {
-                return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first,
-                                                         reason: "\(summary?.failures.first.map { "\($0.test): \($0.message)" } ?? "status \(first.status)")",
+                return try swiftTestAfterUnreadableLines(resultBundle: resultBundle, log: log, first: first, firstText: attempt.log,
+                                                         reason: "\(result.summary?.failures.first.map { "\($0.test): \($0.message)" } ?? "status \(first.status)")",
                                                          timeoutOfRun: timeoutOfRun, isBaseline: true, variables: variables, state: state, run: runParts)
             }
-            if let summary {
-                try? JSONEncoder().encode(summary).write(to: resultBundle.appendingPathComponent(SwiftPMResults.summaryFileName))
-            } else {
-                // Not before the run without mutants is made again with --parallel above: the log keeps this run's text
-                noteSwiftTestingWithoutEvidence(testing: testing, log: log, text: logText, knownTests: knownTests)
-            }
-            // (Only with the module in XCTest's names, as macOS writes them: -[Module.Suite test])
-            if case .complete(let cases, _) = reading, cases.allSatisfy({ $0.classname.contains(".") }) {
-                let testingCases = FileManager.default.contents(atPath: testing.path).flatMap(SwiftPMResults.cases) ?? []
-                try? JSONEncoder().encode(SwiftPMResults.suites(cases + testingCases))
-                    .write(to: resultBundle.appendingPathComponent(SwiftPMResults.suitesFileName))
-            }
+            // Not before the run without mutants is made again with --parallel above: the log keeps this run's text
+            write(result, attempt: attempt, resultBundle: resultBundle, log: log)
             return first
         } else {
             xctest = resultBundle.appendingPathComponent("tests.xml")
@@ -553,10 +549,8 @@ struct Xcode {
             // The traced run writes XCTest's lines from the first switch on into the trace file, not the log
             let record = traced ? variables.first(where: { $0.key.hasPrefix(Instrumenter.traceEnvironmentVariable) && !$0.key.hasPrefix(Instrumenter.testTraceEnvironmentVariable) })
                 .map { URL(fileURLWithPath: $0.value) } : nil
-            writeParallelSummary(xctest: xctest, testing: testing, resultBundle: resultBundle, log: log, record: record,
-                                 withoutMutants: !variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) })
-            try? JSONEncoder().encode(SwiftPMResults.suites(xctest: xctest, testing: testing))
-                .write(to: resultBundle.appendingPathComponent(SwiftPMResults.suitesFileName))
+            finishParallelAttempt(xctest: xctest, testing: testing, resultBundle: resultBundle, log: log, logText: tracedText, record: record,
+                                  withoutMutants: !variables.keys.contains { $0.hasPrefix(Instrumenter.environmentVariable) })
         }
         return outcome
     }
