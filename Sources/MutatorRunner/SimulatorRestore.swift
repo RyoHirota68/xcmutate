@@ -307,18 +307,16 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
         }
         let keychain = device.appendingPathComponent("Library/Keychains/keychain-2-debug.db")
         if FileManager.default.fileExists(atPath: keychain.path) {
-            let rows = try? Subprocess.capture(["/usr/bin/sqlite3", "-readonly", keychain.path,
-                                                "select agrp,count(*),max(mdat) from genp group by agrp union all select 'inet',count(*),max(mdat) from inet union all select 'keys',count(*),max(mdat) from keys"],
-                                               timeout: 30, interruptedBy: nil)
-            print["keychain"] = hash(rows?.output ?? "unreadable")
+            let rows = Self.sqlite(keychain.path, "select agrp,count(*),max(mdat) from genp group by agrp union all select 'inet',count(*),max(mdat) from inet union all select 'keys',count(*),max(mdat) from keys",
+                                   interruptedBy: nil)
+            print["keychain"] = hash(rows.map { "\($0.status) \($0.output)" } ?? "unreadable")
         }
         print["pasteboard"] = readPasteboard().value
         let tcc = device.appendingPathComponent("Library/TCC/TCC.db")
         if FileManager.default.fileExists(atPath: tcc.path) {
-            let rows = try? Subprocess.capture(["/usr/bin/sqlite3", "-readonly", tcc.path,
-                                                "select service||'='||auth_value from access where client='\(bundleIdentifier.replacingOccurrences(of: "'", with: "''"))' order by service"],
-                                               timeout: 30, interruptedBy: nil)
-            print["privacy permissions"] = hash(rows?.output ?? "unreadable")
+            let rows = Self.sqlite(tcc.path, "select service||'='||auth_value from access where client='\(bundleIdentifier.replacingOccurrences(of: "'", with: "''"))' order by service",
+                                   interruptedBy: nil)
+            print["privacy permissions"] = hash(rows.map { "\($0.status) \($0.output)" } ?? "unreadable")
         }
         // Pending and delivered notifications of this app (the folder holds the system's own files too)
         print["notifications"] = listing(device.appendingPathComponent("Library/UserNotifications"), only: bundleIdentifier)
@@ -334,8 +332,7 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
             // The first query that the database answers; the later ones are for a schema without what it needs
             var value = Self.unreadable
             for query in queries {
-                guard let rows = try? Subprocess.capture(["/usr/bin/sqlite3", "-readonly", file.path, query], timeout: 30, interruptedBy: nil),
-                      rows.status == 0 else { continue }
+                guard let rows = Self.sqlite(file.path, query, interruptedBy: nil), rows.status == 0 else { continue }
                 value = rows.output.trimmingCharacters(in: .whitespacesAndNewlines)
                 break
             }
@@ -575,6 +572,16 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
 
     /// The value of a database that sqlite3 did not answer; `putBack` takes it as a difference.
     static let unreadable = "unreadable"
+
+    /// What sqlite3 answers to `query` on `database`: its status and its standard output, nil when it could not be
+    /// started. Its standard error stays apart: the sqlite3 of some systems logs there (`[logging] automatic index on
+    /// …`, with the time and the process id), which would make a value differ at every read (#695).
+    static func sqlite(_ database: String, _ query: String, readOnly: Bool = true,
+                       interruptedBy stop: RunStop?) -> (status: Int32, output: String)? {
+        let arguments = ["/usr/bin/sqlite3"] + (readOnly ? ["-readonly"] : []) + [database, query]
+        guard let answer = try? Subprocess.captureSeparately(arguments, timeout: 30, interruptedBy: stop) else { return nil }
+        return (answer.status, String(decoding: answer.output, as: UTF8.self))
+    }
 
     /// The type that the simulator's `dtpasteboardd` gives every item it copies from the Mac's pasteboard. It does
     /// so in each booted simulator a few seconds after something is copied on the Mac, without Simulator.app and
