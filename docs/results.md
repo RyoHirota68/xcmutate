@@ -79,6 +79,32 @@ The key and the reason go into `xcmutate.accepted.json` at the root of the repos
 
 If the code should not be mutated at all, such as debug-only code, leave it out with a comment instead: `// xcmutate:disable-next-line boundary -- reason` ([configuration.md](configuration.md#disable-comments)).
 
+### When a verdict changes from run to run
+
+The same mutant can be Killed in one run and Survived in the next, with the same code and the same tests. That happens when a test's result with the mutant depends on something that differs from run to run. A common case is the order of a `Set` or a `Dictionary`: Swift hashes with a random seed that it chooses anew in each process and varies for each dictionary, so the elements can come in another order in each run, and even for two equal dictionaries in one process. Below, the mutant `lhs.label != rhs.label` -> `false` leaves only the ranks to order the keys. Both ranks are 1, so `sorted` keeps the order in which the dictionary gave the keys, and the test fails only in the processes where `zebra` came first. In twelve runs with `--runner swiftpm` on macOS, the mutant was Killed four times and Survived eight times.
+
+```swift
+public func ordered(_ counts: [Item: Int]) -> [Item] {
+    counts.keys.sorted { lhs, rhs in
+        if lhs.label != rhs.label { return lhs.label < rhs.label }
+        return lhs.rank < rhs.rank
+    }
+}
+
+func testLabelsComeFirst() {
+    let counts = [Item(label: "alpha", rank: 1): 1, Item(label: "zebra", rank: 1): 2]
+    XCTAssertEqual(ordered(counts).map(\.label), ["alpha", "zebra"])
+}
+```
+
+The tool gives a mutant the verdict of the run it was judged by. Every test passed without mutants, so nothing in one run shows the dependence. A Killed is a detection: with the mutant, a test failed. A Survived says only that no test failed in that process. The score, `--fail-on-survived` and a comparison with `--baseline-report` can then differ between two runs of the same commit. The tool runs some failures again right after a passing run without mutants, such as a Crash, or a failure that came right after the mutant's own passing run ([verification.md](verification.md#what-each-verdict-needs) lists them); with `--confirm-kills none` it runs none again. When the mutant passes then, it is Survived with the warning `unconfirmedKill`, which names this as one of the causes. A failure that is not run again keeps its verdict.
+
+To find such mutants, run twice on the same commit and compare the verdicts by stable key: `xcmutate compare first.json second.json` lists a mutant that was Killed in one run and Survived in the other as lost or added.
+
+To fix the test, choose inputs for which the code under test decides the whole result. Here, give `alpha` the higher rank (`rank: 2`, and `rank: 1` for `zebra`): then only the comparison of the labels puts `alpha` first, and the mutant failed the test in each of three runs.
+
+`SWIFT_DETERMINISTIC_HASHING=1` makes Swift hash without a random seed, so that the order repeats and so do the verdicts. With `--runner swiftpm`, set it in the environment of `xcmutate run` (checked). `xcodebuild`, and a test host that the tool starts itself, pass a variable to the tests only when its name starts with `TEST_RUNNER_` ([usage.md](usage.md#tests-that-read-environment-variables)): there, set `TEST_RUNNER_SWIFT_DETERMINISTIC_HASHING=1` (not checked). The tool sets neither. A fixed seed gives one fixed order: in the example above the mutant was Survived in each of four runs with it, so the detection that the random order gave in a third of the runs was lost. Set it where two runs must give the same verdicts, not in place of fixing the test.
+
 ## NotReached
 
 No test executed this code while the tests ran without mutants, so no test could have failed. The mutant was not run.

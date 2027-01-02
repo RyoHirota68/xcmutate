@@ -661,25 +661,25 @@ struct ControlRunTests {
             let detail = executor.results[0]?.detail ?? ""
             #expect(detail.hasPrefix("against the whole selection, only tests of suites that do not reach it failed (B/one()"), "\(detail)")
             // No run of its own came before: the mutant did not cause the failure
-            #expect(detail.hasSuffix("passed: the failure was not the mutant's doing"), "\(detail)")
+            #expect(detail.hasSuffix("passed: the failure came from a test that does not always pass or a result of the tests that differs from run to run with the mutant, such as the order of a Set or Dictionary under Swift's random hashing, which can differ even between two dictionaries of one process"), "\(detail)")
             let warning = executor.warnings.first { $0.kind == "unconfirmedKill" }
             #expect(warning?.key == ConfigJournalAndReportTests.mutant(0).key)
             #expect(warning?.message.contains("was run against the whole selection, and only tests of suites that do not reach it failed (B/one())") == true,
                     "\(warning?.message ?? "")")
             // Every failed test is named: nothing is said of tests that are not, and the warning gives the usual causes
-            #expect(warning?.message.hasSuffix("(B/one()). Run again right after the tests had passed without mutants, it passed. It is reported as Survived; the failure came from a test that does not always pass, or from state that an earlier run left behind.") == true,
+            #expect(warning?.message.hasSuffix("(B/one()). Run again right after the tests had passed without mutants, it passed. It is reported as Survived; the failure came from a test that does not always pass or a result of the tests that differs from run to run with the mutant, such as the order of a Set or Dictionary under Swift's random hashing, which can differ even between two dictionaries of one process.") == true,
                     "\(warning?.message ?? "")")
             #expect(executor.results[0]?.attempts == 2)
             #expect(executor.results[1]?.detail?.contains("confirmed: failed again right after the tests had passed without mutants") == true)
 
-            // Right after another mutant's passing run, not after one without mutants: that mutant may have left
-            // something behind, but the mutant itself made no run before, and the failure is still not its doing
+            // Right after another mutant's passing run, not after one without mutants: what that mutant may have left
+            // behind is named as a cause too (#686)
             let afterOther = project()
             afterOther.behaviours = [0: .passes, 1: .failsOnceWhenEveryTestRuns]
             let other = try run(afterOther, mutants: 2, in: directory)
             #expect((0..<2).map { other.results[$0]?.status } == [.survived, .survived])
             #expect(afterOther.log == ["m0:all", "m1:all", "c", "m1:all"], "\(afterOther.log)")
-            #expect(other.results[1]?.detail?.hasSuffix("passed: the failure was not the mutant's doing") == true, "\(other.results[1]?.detail ?? "")")
+            #expect(other.results[1]?.detail?.hasSuffix("passed: the failure came from a test that does not always pass, state that an earlier run left behind or a result of the tests that differs from run to run with the mutant, such as the order of a Set or Dictionary under Swift's random hashing, which can differ even between two dictionaries of one process") == true, "\(other.results[1]?.detail ?? "")")
 
             // --confirm-kills none: the failure counts as it is
             let plain = project()
@@ -719,7 +719,7 @@ struct ControlRunTests {
             #expect(executor.results[0]?.detail?.contains("and the run right after the tests had passed without mutants passed") == true)
             // No passing run without mutants came right before the recheck (mutant 1's narrowed run did): what an
             // earlier run left is a cause too, and the detail names both
-            #expect(executor.results[0]?.detail?.hasSuffix("the failure came from a test that does not always pass, or from state that an earlier run left behind") == true,
+            #expect(executor.results[0]?.detail?.hasSuffix("the failure came from a test that does not always pass, state that an earlier run left behind or a result of the tests that differs from run to run with the mutant, such as the order of a Set or Dictionary under Swift's random hashing, which can differ even between two dictionaries of one process") == true,
                     "\(executor.results[0]?.detail ?? "")")
 
             // A recheck right after a passing run without mutants (mutant 1 failed its suite, so every test is run
@@ -731,7 +731,7 @@ struct ControlRunTests {
             let rechecked = try run(afterControl, mutants: 2, in: directory)
             #expect((0..<2).map { rechecked.results[$0]?.status } == [.survived, .killed])
             #expect(afterControl.log == ["m0", "m1", "c:T/A", "c", "m0:all", "c", "m0:all"], "\(afterControl.log)")
-            #expect(rechecked.results[0]?.detail?.hasSuffix("passed: the failure was not the mutant's doing") == true, "\(rechecked.results[0]?.detail ?? "")")
+            #expect(rechecked.results[0]?.detail?.hasSuffix("passed: the failure came from a test that does not always pass or a result of the tests that differs from run to run with the mutant, such as the order of a Set or Dictionary under Swift's random hashing, which can differ even between two dictionaries of one process") == true, "\(rechecked.results[0]?.detail ?? "")")
 
             // --confirm-kills restore: the texts say that the destination may have been put back instead. (The snapshot
             // of a simulator that does not exist cannot be put back: the tests are run without mutants as with auto.)
@@ -748,6 +748,17 @@ struct ControlRunTests {
             let clean = "the tests had passed without mutants or the destination had been put back (--confirm-kills restore)"
             #expect(restored.results[0]?.detail?.contains("and the run right after \(clean) passed") == true, "\(restored.results[0]?.detail ?? "")")
             #expect(restored.warnings.first { $0.kind == "unconfirmedKill" }?.message.contains("Run again right after \(clean), it passed.") == true)
+
+            // --confirm-kills restore right after a passing run without mutants: a put-back does not put back
+            // everything (verification.md), so what an earlier run left is a cause even then (#686)
+            let restoringAfterControl = Project()
+            restoringAfterControl.recheck = true
+            restoringAfterControl.suites = afterControl.suites
+            restoringAfterControl.behaviours = afterControl.behaviours
+            let restoredAfterControl = try run(restoringAfterControl, mutants: 2, restore: restore, in: directory)
+            #expect((0..<2).map { restoredAfterControl.results[$0]?.status } == [.survived, .killed])
+            #expect(restoringAfterControl.log == afterControl.log, "\(restoringAfterControl.log)")
+            #expect(restoredAfterControl.results[0]?.detail?.hasSuffix("passed: the failure came from a test that does not always pass, state that an earlier run left behind or a result of the tests that differs from run to run with the mutant, such as the order of a Set or Dictionary under Swift's random hashing, which can differ even between two dictionaries of one process") == true, "\(restoredAfterControl.results[0]?.detail ?? "")")
 
             // --confirm-kills none: the failure counts as it is
             let plain = Project()

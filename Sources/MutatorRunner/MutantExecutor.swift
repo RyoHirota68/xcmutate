@@ -1483,14 +1483,50 @@ final class MutantExecutor: @unchecked Sendable {
     }
 
     /// The cause that the warning of such a failure gives.
-    static func reportedCause(_ incomplete: Bool) -> String {
-        incomplete ? unnamedFailureNotRepeated : "the failure came from a test that does not always pass, or from state that an earlier run left behind"
+    static func reportedCause(_ incomplete: Bool, crash: Bool, leftoverPossible: Bool) -> String {
+        incomplete ? unnamedFailureNotRepeated : outsideReachCause(leftoverPossible: leftoverPossible, crash: crash)
+    }
+
+    /// The cause of a failure outside the reach that did not repeat, in its detail, when every failed test is named:
+    /// a test that does not always pass, what an earlier run left when no passing run without mutants came right
+    /// before (the mutant's own passing run or another mutant's), or a result that differs from run to run. A test outside the reach can detect the mutant through what
+    /// a test of the reach leaves in the process (#559), in an order that Swift's hashing chose (#686).
+    static func outsideReachCause(leftoverPossible: Bool, crash: Bool) -> String {
+        "the failure came from " + listed(["a test that does not always pass"] + (leftoverPossible ? ["state that an earlier run left behind"] : []) + [processToProcessCause] + hostCause(crash))
+    }
+
+    /// For a Crash that did not crash again: a test host that ended for another reason, which was not seen either.
+    static func hostCause(_ crash: Bool) -> [String] {
+        crash ? ["a test host that ended for another reason (another process stopping it, a simulator being restarted)"] : []
+    }
+
+    /// A result of the tests that differs from run to run with the mutant (#686). Swift's hashing takes a random seed in
+    /// each process and varies it for each dictionary's storage, so the order of two equal dictionaries can differ in
+    /// one process too.
+    static let processToProcessCause = "a result of the tests that differs from run to run with the mutant, such as the order of a Set or Dictionary under Swift's random hashing, which can differ even between two dictionaries of one process"
+
+    /// "a", "a or b", "a, b or c".
+    static func listed(_ items: [String]) -> String {
+        items.count < 2 ? items.joined() : items.dropLast().joined(separator: ", ") + " or " + items[items.count - 1]
     }
 
     /// The test that does not always pass, in the texts of a failure after the suites run first that did not repeat.
     static func flakyCause(_ incomplete: Bool) -> String {
         incomplete ? "a test that does not always pass (the suites of the failed tests that are not named are not known)"
             : "a test outside its reach that does not always pass"
+    }
+
+    /// The causes that the detail and the warning give for a failure that did not repeat right after the tests passed
+    /// without mutants (after the suites run first, or when detections are confirmed): what an earlier run left; with
+    /// only tests outside the reach failed, a test that does not always pass; a result of the tests that differs from
+    /// run to run with the mutant, such as the order of a `Set` or a `Dictionary` under Swift's random hashing (#686),
+    /// also through what a test of the reach leaves in the process for a test outside it (#559); and for a Crash, a
+    /// test host that ended for another reason, which was not seen either.
+    /// What an earlier run left is named only when no passing run without mutants came right before the failure.
+    static func notRepeatedCauses(outsideReach: Bool, incomplete: Bool, crash: Bool, leftoverPossible: Bool) -> (detail: String, warning: String) {
+        let others = (outsideReach ? [flakyCause(incomplete)] : []) + [processToProcessCause] + hostCause(crash)
+        return (listed((leftoverPossible ? ["state left by an earlier run"] : []) + others),
+                listed((leftoverPossible ? ["state that an earlier run left behind"] : []) + others) + " (docs/results.md, \"When a verdict changes from run to run\")")
     }
 
     /// Why a run whose failed tests are not all named and did not fail again is Survived (#633): no cause was seen.
@@ -3599,6 +3635,9 @@ final class MutantExecutor: @unchecked Sendable {
         // What an earlier run left (the mutant's own passing run, or another one) can have caused this failure: no passing
         // run without mutants came right before (taken before the repeat, which comes right after one)
         let ownLeftoverPossible = afterOwnRun && !cleanAtRun
+        // Any earlier run's leftover, the mutant's own or another mutant's (#686); after a put-back of
+        // --confirm-kills restore too, which does not put back everything (verification.md)
+        let leftoverPossible = !cleanAtRun || inputs.restore != nil
         if repeatAfterControl, let first = outcome {
             guard ensureClean(worker, scope: scope) else {
                 setBackAfterRun()
@@ -3627,9 +3666,8 @@ final class MutantExecutor: @unchecked Sendable {
                         // not seen either way
                         // With failed tests that are not named, one of them may reach the mutant: no cause is stated (#633)
                         let cause = first.killedByIncomplete ? Self.unnamedFailureNotRepeated
-                            : ownLeftoverPossible ? "the failure came from a test that does not always pass, or from state that an earlier run left behind"
-                            : "the failure was not the mutant's doing"
-                        let reported = Self.reportedCause(first.killedByIncomplete)
+                            : Self.outsideReachCause(leftoverPossible: leftoverPossible, crash: first.status == .crash)
+                        let reported = Self.reportedCause(first.killedByIncomplete, crash: first.status == .crash, leftoverPossible: leftoverPossible)
                         outcome?.detail = "\(passedOwn)against the whole selection, \(outside) (\(tests); \(first.detail ?? first.status.rawValue))\(unknown), and the run right after \(clean) passed: \(cause)"
                         let ran = rechecking ? "passed the tests that reach it, and in its run against the whole selection"
                             : "was run against the whole selection, and"
@@ -3640,10 +3678,10 @@ final class MutantExecutor: @unchecked Sendable {
                         // Only tests outside the reach failed, after the mutant passed the suites run first: what an earlier
                         // run left is one cause, a test that does not always pass is the other, and neither was seen
                         // A failed test that is not named may be in a suite that reaches it (#633)
-                        let flaky = Self.flakyCause(first.killedByIncomplete)
-                        let cause = outsideReach ? "state left by an earlier run, or \(flaky)" : "state left by an earlier run"
-                        outcome?.detail = "the first run failed (\(first.detail ?? first.status.rawValue)), the run right after the tests had passed without mutants passed: the first failure came from \(cause)"
-                        warn(about: mutant, RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(Self.firstFailureText(killedBy: first.killedBy, incomplete: first.killedByIncomplete, status: first.status, detail: first.detail))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from \(outsideReach ? "state that an earlier run left behind, or from \(flaky)" : "state that an earlier run left behind").", key: mutant.key))
+                        let causes = Self.notRepeatedCauses(outsideReach: outsideReach, incomplete: first.killedByIncomplete, crash: first.status == .crash,
+                                                            leftoverPossible: leftoverPossible)
+                        outcome?.detail = "the first run failed (\(first.detail ?? first.status.rawValue)), the run right after the tests had passed without mutants passed: the first failure came from \(causes.detail)"
+                        warn(about: mutant, RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(Self.firstFailureText(killedBy: first.killedBy, incomplete: first.killedByIncomplete, status: first.status, detail: first.detail))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from \(causes.warning).", key: mutant.key))
                     }
                 }
             }
