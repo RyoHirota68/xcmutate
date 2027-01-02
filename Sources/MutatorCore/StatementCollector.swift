@@ -107,6 +107,8 @@ extension ExclusionRules {
 
         // The statement that a value-returning body ends with on some path. Without it that path would fall off the
         // end of the body, so the body would not compile even with all mutants off:
+        // - the body is the one statement (an implicit return), also when the body is one `#if` block and the statement
+        //   is the only one of its clause (#688);
         // - the body is one `if` / `switch` expression and the statement is the value of a branch
         //   (`var title: String { switch self { case .home: loc("Home") … } }`);
         // - otherwise the call does not return (a function declared `-> Never` in another module, or under a name
@@ -122,13 +124,6 @@ extension ExclusionRules {
 
         // The last statement (the value of that branch) of a branch of an if / switch expression such as `let x = if c { f() } else { 0 }`
         if isValueOfControlFlowExpression(item) {
-            return .implicitReturn
-        }
-
-        // The single expression of a value-returning function or getter whose body is one expression (nested blocks such
-        // as defer are not covered), also inside a body that is one `#if` block (#688)
-        if let owner, let list = item.parent?.as(CodeBlockItemListSyntax.self), list.count == 1, returnsValue(owner),
-           isBody(list, of: owner) {
             return .implicitReturn
         }
 
