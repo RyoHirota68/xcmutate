@@ -289,15 +289,21 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                 // What the file declares for other files (a function, a variable, a type that holds no tests, an extension of
                 // one, a type alias, a protocol, an `#if` block at file level, whose contents are not judged; a member of a
                 // type that is not selected), now or at the map's commit (a removed overload or default can change what
-                // other suites call): a suite that is not selected may use it. A type counts as selected when this file's
-                // declaration holds tests, when it is a class of this file that inherits them, when the file only extends it,
-                // or when the file declares it and no other one does; its members and extensions run with it (members that
-                // other suites reach by its name: #698)
-                let selectedHere = Set((candidates.map(\.type) + declarations.types.keys.filter { !known($0).isEmpty }).filter { type in
-                    declarations.testTypes.contains(type) || !declarations.declaredTypes.contains(type)
-                        || declarations.classes.contains { $0.name == type && superclass(of: $0) != nil }
-                        // (a struct or enum whose tests other files add: selected when no other file declares that name)
-                        || (scanned.values.filter { $0.declaredTypes.contains(type) }.count == 1 && declaredOnceInTree(type))
+                // other suites call): a suite that is not selected may use it. A type of the file (declared or extended)
+                // counts as selected when one test file, and nothing else in the tree, declares that name, and XCTest runs
+                // that declaration or a file adds Swift Testing tests to it (not by the map's names, which may be of another
+                // target or of a type that held tests then); its members and extensions run with it
+                // (members that other suites reach by its name: #698)
+                let selectedHere = Set(declarations.types.keys.filter { type in
+                    let declaring = scanned.values.filter { $0.declaredTypes.contains(type) }
+                    guard declaring.count == 1, declaredOnceInTree(type) else { return false }
+                    // (XCTest runs it when a test file adds methods named test… to it or it is a class under a class that
+                    // leads to tests, and its declaration does not show that XCTest does not run it)
+                    let declaration = declaring[0]
+                    return swiftTestingAnywhere.contains(type) || (runByXCTest(type, in: declaration) != false
+                        && (scanned.values.contains { $0.testTypes.contains(type) } || declaration.classes.contains { declared in
+                            declared.name == type && superclass(of: declared).map { inheritsTests($0, visiting: [type]) } == true
+                        }))
                 })
                 func offered(_ entries: [String]) -> [String] {
                     entries.filter { entry in

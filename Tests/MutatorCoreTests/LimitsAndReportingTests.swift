@@ -711,10 +711,12 @@ struct LimitsAndReportingTests {
         #expect(select(["AppTests/AliasBase.swift"]) == .suites(["AppTests/AliasBase", "AppTests/MemoryAliasTests"], newSuites: ["AliasBase", "MemoryAliasTests"]))
         // Classes whose tests cannot be told, and a class known by another name
         #expect(reasons(["App/Cart.swift", "AppTests/Conformance.swift"])
-                == ["AppTests/Conformance.swift declares the class StoreConformance, which the map does not know and whose tests cannot be told: it inherits from AbstractConformance, which is not known to hold tests or to hold none"])
+                == ["AppTests/Conformance.swift declares the class StoreConformance, which the map does not know and whose tests cannot be told: it inherits from AbstractConformance, which is not known to hold tests or to hold none",
+                    "AppTests/Conformance.swift declares class StoreConformance at file level besides its suites: a suite that is not selected may use it"])
         #expect(reasons(["AppTests/Leaf.swift"]).first?.contains("class Leaf, which the map does not know and whose tests cannot be told: it inherits from Middle") == true)
         #expect(reasons(["AppTests/Contract.swift"]).first?.contains("class StoreContract, which the map does not know and whose tests cannot be told") == true)
-        #expect(reasons(["AppTests/Dynamic.swift"]) == ["AppTests/Dynamic.swift declares the class PricingCases, which the map does not know and whose tests cannot be told: a subclass of XCTestCase without methods named test… may make its tests at run time"])
+        #expect(reasons(["AppTests/Dynamic.swift"]) == ["AppTests/Dynamic.swift declares the class PricingCases, which the map does not know and whose tests cannot be told: a subclass of XCTestCase without methods named test… may make its tests at run time",
+                                                 "AppTests/Dynamic.swift declares class PricingCases at file level besides its suites: a suite that is not selected may use it"])
         #expect(reasons(["AppTests/Objc.swift"]).first?.contains("with an Objective-C name") == true)
         #expect(reasons(["AppTests/ObjcMore.swift"]).first?.contains("with an Objective-C name") == true)
         // A suite of the map that is nested now: the map's identifier is not its identifier any more
@@ -904,7 +906,7 @@ struct LimitsAndReportingTests {
             "AppTests/Formatting+More.swift": "import XCTest\nextension Formatting { func testValue() {} }",
         ]
         func select(_ file: String) -> ImpactMap.Selection {
-            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys), declaredOnceInTree: { _ in true })
         }
         #expect(select("AppTests/Direct+More.swift") == .suites(["AppTests/DirectTests"], newSuites: ["DirectTests"]))
         #expect(select("AppTests/Special+More.swift") == .suites(["AppTests/SpecialCartTests"], newSuites: ["SpecialCartTests"]))
@@ -924,7 +926,7 @@ struct LimitsAndReportingTests {
             "AppTests/BNested.swift": "import XCTest\nenum Box { final class InnerTests: XCTestCase { func testA() {} } }",
         ]
         func select(_ files: [String]) -> ImpactMap.Selection {
-            map.selection(changed: files, source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+            map.selection(changed: files, source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys), declaredOnceInTree: { _ in true })
         }
         #expect(select(["AppTests/SpecialCartTests.swift"]) == .suites(["AppTests/Rules", "AppTests/SpecialCartTests"], newSuites: ["Rules", "SpecialCartTests"]))
         guard case let .all(reasons) = select(["AppTests/AHelper.swift", "AppTests/BNested.swift"]) else { Issue.record("a helper chose suites"); return }
@@ -950,7 +952,7 @@ struct LimitsAndReportingTests {
         ]
         var searched: [[String]] = []
         func select(_ file: String) -> ImpactMap.Selection {
-            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys),
+            map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys), declaredOnceInTree: { _ in true },
                           subclassesOutsideTestFiles: { searched.append($0); return [] })
         }
         // An NSObject's method named test…: a helper; a class under an unknown superclass: cannot be told
@@ -982,7 +984,7 @@ struct LimitsAndReportingTests {
         ]
         func select(_ declaration: String) -> ImpactMap.Selection {
             let sources = common.merging(["AppTests/Changed.swift": "import XCTest\nimport Testing\n@Suite struct S { @Test func a() {} }\n" + declaration]) { first, _ in first }
-            return map.selection(changed: ["AppTests/Changed.swift"], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+            return map.selection(changed: ["AppTests/Changed.swift"], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys), declaredOnceInTree: { _ in true })
         }
         for unknown in ["final class DynTests: XCTestCase {}", "final class QualTests: Kit.BaseTests {}", "final class AmbTests: Amb {}", "final class AppTests2: AppThing {}"] {
             guard case let .all(reasons) = select(unknown) else { Issue.record("\(unknown) was not reported"); continue }
@@ -996,6 +998,10 @@ struct LimitsAndReportingTests {
         #expect(select("private final class Plain: NSObject {}") == .suites(["AppTests/S"], newSuites: ["S"]))
         #expect(select("private final class Root {}") == .suites(["AppTests/S"], newSuites: ["S"]))
         #expect(select("final class MoreTests: BaseTests {}") == .suites(["AppTests/MoreTests", "AppTests/S"], newSuites: ["MoreTests", "S"]))
+        // A class beside it whose tests cannot be told is not run for it
+        #expect(select("final class MoreTests: BaseTests {}\nfinal class Aux: AppThing { static func make() -> Int { 1 } }") == .all(reasons: [
+            "AppTests/Changed.swift declares the class Aux, which the map does not know and whose tests cannot be told: it inherits from AppThing, which is not known to hold tests or to hold none",
+            "AppTests/Changed.swift declares class Aux at file level besides its suites: a suite that is not selected may use it"]))
     }
 
     /// `--select-tests impact`: what the declaration at the map's commit must show for the map's suite to be this type (#659).
@@ -1088,6 +1094,7 @@ struct LimitsAndReportingTests {
             "AppTests/Rules.swift": "import Testing\nstruct Rules { static let limit = 3 }\n@Suite struct Other { @Test func a() {} }",
             "AppTests/Rules+Tests.swift": "import Testing\nextension Rules { @Test func b() {} }",
             "AppTests/Kept.swift": "import Testing\nstruct Kept { static let limit = 3 }\n@Suite struct Other2 { @Test func a() {} }",
+            "AppTests/Kept+Tests.swift": "import Testing\nextension Kept { @Test func b() {} }",
         ]
         func select(_ file: String, _ map: ImpactMap) -> ImpactMap.Selection {
             map.selection(changed: [file], source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys), declaredOnceInTree: { _ in true })
@@ -1118,18 +1125,42 @@ struct LimitsAndReportingTests {
         // it, a class of the file without a superclass named like a suite of the map is not that suite
         let more: [String: String] = [
             "AppTests/Kept.swift": sources["AppTests/Kept.swift"]! + "\nfunc keep() {}",
+            "AppTests/Kept+Tests.swift": sources["AppTests/Kept+Tests.swift"]!,
+            "AppTests/Loose.swift": "import Testing\nstruct Loose { static let limit = 3 }\n@Suite struct Other5 { @Test func a() {} }",
             "AppTests/KeptHelpers.swift": "import Testing\nextension Kept { static func make() -> Int { 1 } }\n@Suite struct Other3 { @Test func a() {} }",
             "AppTests/Plain.swift": "import Testing\nfinal class Plain {}\n@Suite struct Other4 { @Test func a() {} }",
         ]
-        let withPlain = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: ["AppTests/Kept", "AppTests/Plain"], files: [:], wholeSuites: true)
+        let withPlain = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: ["AppTests/Kept", "AppTests/Plain", "AppTests/Loose"], files: [:], wholeSuites: true)
         func selectMore(_ file: String) -> ImpactMap.Selection {
             withPlain.selection(changed: [file], source: { more[$0] }, testTargets: ["AppTests"], testFiles: Array(more.keys),
-                                sourceAtMapCommit: { more[$0] }, declaredOnceInTree: { _ in false })
+                                sourceAtMapCommit: { more[$0] }, declaredOnceInTree: { _ in true })
         }
-        #expect(selectMore("AppTests/Kept.swift") == .all(reasons: ["AppTests/Kept.swift declares struct Kept, func keep at file level besides its suites: a suite that is not selected may use it"]))
+        #expect(selectMore("AppTests/Kept.swift") == .all(reasons: ["AppTests/Kept.swift declares func keep at file level besides its suites: a suite that is not selected may use it"]))
+        // ... not when another declaration of the name elsewhere in the tree may be what the file extends
+        #expect(withPlain.selection(changed: ["AppTests/KeptHelpers.swift"], source: { more[$0] }, testTargets: ["AppTests"], testFiles: Array(more.keys),
+                                    declaredOnceInTree: { _ in false })
+                == .all(reasons: ["AppTests/KeptHelpers.swift declares extension Kept at file level besides its suites: a suite that is not selected may use it"]))
+        // A type of the map's name to which no file adds tests any more is a helper
+        #expect(selectMore("AppTests/Loose.swift") == .all(reasons: ["AppTests/Loose.swift declares struct Loose at file level besides its suites: a suite that is not selected may use it"]))
         #expect(selectMore("AppTests/KeptHelpers.swift") == .suites(["AppTests/Kept", "AppTests/Other3"], newSuites: ["Other3"]))
         guard case let .all(plain) = selectMore("AppTests/Plain.swift") else { Issue.record("a class without a superclass was taken for the map's suite"); return }
         #expect(plain.last == "AppTests/Plain.swift declares class Plain at file level besides its suites: a suite that is not selected may use it", "\(plain)")
+        // The map's names do not make a helper a suite: a class of a framework, a type with a helper named test…, an extension
+        // of a name that another file declares as well
+        let named = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: ["AppTests/Helper", "WidgetTests/Factory", "WidgetTests/Formatting", "AppTests/Cart"],
+                              files: [:], wholeSuites: true)
+        let helpers: [String: String] = [
+            "AppTests/Helper.swift": "import Testing\nfinal class Helper: NSObject { static func make() -> Int { 1 } }\n@Suite struct Cart { @Test func a() {} }",
+            "AppTests/Factory.swift": "import Testing\nfinal class Factory { func testValue(_ x: Int) {}\n static func make() -> Int { 1 } }\n@Suite struct Cart2 { @Test func a() {} }",
+            "AppTests/Price.swift": "import Testing\nextension Formatting { static func price() -> Int { 2 } }\n@Suite struct Cart3 { @Test func a() {} }",
+            "AppTests/FormattingHelpers.swift": "import Testing\nenum Formatting {}",
+            "WidgetTests/Formatting.swift": "import Testing\n@Suite struct Formatting { @Test func a() {} }",
+        ]
+        for (file, entry) in [("AppTests/Helper.swift", "class Helper"), ("AppTests/Factory.swift", "Factory.testValue, Factory.make"), ("AppTests/Price.swift", "extension Formatting")] {
+            let selection = named.selection(changed: [file], source: { helpers[$0] }, testTargets: ["AppTests"], testFiles: Array(helpers.keys), declaredOnceInTree: { _ in true })
+            guard case let .all(reasons) = selection else { Issue.record("a helper of \(file) was taken for a suite"); continue }
+            #expect(reasons.last == "\(file) declares \(entry) at file level besides its suites: a suite that is not selected may use it", "\(reasons)")
+        }
     }
 
     /// `--select-tests impact`: the Swift name of a suite written in backticks, or nil for a raw identifier (#659).
@@ -1174,7 +1205,7 @@ struct LimitsAndReportingTests {
         ]
         func select(_ files: [String], _ declaration: String = "", targets: [String] = ["AppTests"]) -> ImpactMap.Selection {
             let sources = common.merging(["AppTests/Changed.swift": "import XCTest\nimport Testing\n@Suite struct S { @Test func a() {} }\n" + declaration]) { first, _ in first }
-            return map.selection(changed: files, source: { sources[$0] }, testTargets: targets, testFiles: Array(sources.keys))
+            return map.selection(changed: files, source: { sources[$0] }, testTargets: targets, testFiles: Array(sources.keys), declaredOnceInTree: { _ in true })
         }
         // Extending a type that holds no tests with a helper: any suite may use it, and the type is no suite (with two
         // targets, a suite of the file would add that its target cannot be told)
