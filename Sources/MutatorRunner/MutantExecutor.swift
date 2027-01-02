@@ -1504,6 +1504,23 @@ final class MutantExecutor: @unchecked Sendable {
         return named.isEmpty ? "no failed test is named" : named + ", and failed tests that are not named"
     }
 
+    /// What the first run of a mutant gave, in a warning that its failure did not repeat: its failed tests, or, when it
+    /// named none (the test process crashed or the tests timed out, #687), how it failed.
+    static func firstFailureText(killedBy: [String], incomplete: Bool, status: MutantStatus, detail: String?) -> String {
+        let tests = failedTestsText(killedBy, incomplete: incomplete)
+        guard tests.isEmpty else { return tests }
+        let how: String
+        switch status {
+        case .crash: how = "the test process crashed"
+        case .timeout: how = "the tests timed out"
+        default: how = "no failed test is named"
+        }
+        guard let detail, !detail.isEmpty else { return how }
+        // The detail's own word for the crash is not said twice
+        let said = ["crashed: ", "Crash: "].first { detail.hasPrefix($0) }.map { String(detail.dropFirst($0.count)) } ?? detail
+        return how + ": " + said
+    }
+
     /// True for a Killed whose run that decided (the last of the observations, which `killedBy` comes from) did not
     /// name every failed test (#633); nil otherwise.
     static func killedByIncomplete(_ status: MutantStatus, _ observations: [MutantObservation]) -> Bool? {
@@ -3626,7 +3643,7 @@ final class MutantExecutor: @unchecked Sendable {
                         let flaky = Self.flakyCause(first.killedByIncomplete)
                         let cause = outsideReach ? "state left by an earlier run, or \(flaky)" : "state left by an earlier run"
                         outcome?.detail = "the first run failed (\(first.detail ?? first.status.rawValue)), the run right after the tests had passed without mutants passed: the first failure came from \(cause)"
-                        warn(about: mutant, RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(Self.failedTestsText(first.killedBy, incomplete: first.killedByIncomplete))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from \(outsideReach ? "state that an earlier run left behind, or from \(flaky)" : "state that an earlier run left behind").", key: mutant.key))
+                        warn(about: mutant, RunWarning(kind: "unconfirmedKill", message: "Mutant #\(mutant.id) (\(mutant.file):\(mutant.start.line)) failed the tests once (\(Self.firstFailureText(killedBy: first.killedBy, incomplete: first.killedByIncomplete, status: first.status, detail: first.detail))) and passed when run again right after the tests had passed without mutants. It is reported as Survived; the first failure came from \(outsideReach ? "state that an earlier run left behind, or from \(flaky)" : "state that an earlier run left behind").", key: mutant.key))
                     }
                 }
             }
