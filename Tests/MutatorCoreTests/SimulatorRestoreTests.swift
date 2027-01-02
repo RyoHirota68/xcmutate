@@ -278,7 +278,7 @@ struct SimulatorRestoreTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = directory.appendingPathComponent("Calendar.sqlitedb").path
         func run(_ sql: String) throws -> String {
-            let outcome = try Subprocess.capture([sqlite, database, sql], timeout: 30, interruptedBy: nil)
+            let outcome = try #require(SimulatorRestore.sqlite(database, sql, readOnly: false, interruptedBy: nil))
             #expect(outcome.status == 0, "\(outcome.output)")
             return outcome.output.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -387,19 +387,49 @@ struct SimulatorRestoreTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = directory.appendingPathComponent("Calendar.sqlitedb").path
-        _ = try Subprocess.capture([sqlite, database, """
+        _ = SimulatorRestore.sqlite(database, """
             create table Store (ROWID integer primary key, name text, type integer);
             create table Calendar (ROWID integer primary key, store_id integer, title text);
             create table CalendarItem (ROWID integer primary key, calendar_id integer);
             insert into Store values (1, 'Default', 0), (4, 'Subscribed Calendars', 4);
             insert into Calendar values (1, 1, 'Default'), (10, 4, 'Holidays');
             insert into CalendarItem (calendar_id) values (1), (10), (10);
-            """], timeout: 30, interruptedBy: nil)
-        let first = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQuery], timeout: 30, interruptedBy: nil)
+            """, readOnly: false, interruptedBy: nil)
+        let first = try #require(SimulatorRestore.sqlite(database, SimulatorRestore.calendarQuery, interruptedBy: nil))
         #expect(first.status != 0)
-        let second = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQueryWithoutExternalID], timeout: 30, interruptedBy: nil)
+        let second = try #require(SimulatorRestore.sqlite(database, SimulatorRestore.calendarQueryWithoutExternalID, interruptedBy: nil))
         #expect(second.status == 0)
         #expect(second.output.trimmingCharacters(in: .whitespacesAndNewlines) == "1 1")
+    }
+
+    /// What sqlite3 writes to standard error is not part of its answer: the sqlite3 of some systems logs there (#695),
+    /// and a value with the time of the log in it would differ at every read. A write needs `readOnly: false`.
+    @Test func sqliteAnswersWithoutItsStandardError() throws {
+        let sqlite = "/usr/bin/sqlite3"
+        guard FileManager.default.isExecutableFile(atPath: sqlite) else { return }
+        let directory = Scratch.unique("restore-sqlite")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = directory.appendingPathComponent("Numbers.sqlitedb").path
+        let refused = try #require(SimulatorRestore.sqlite(database, "create table Numbers (value integer)", interruptedBy: nil))
+        #expect(refused.status != 0)
+        let created = try #require(SimulatorRestore.sqlite(database, "create table Numbers (value integer); insert into Numbers values (7)",
+                                                           readOnly: false, interruptedBy: nil))
+        #expect(created.status == 0)
+        // The first statement answers on standard output; the second one fails with its error on standard error
+        let answer = try #require(SimulatorRestore.sqlite(database, "select value from Numbers; select value from Missing", interruptedBy: nil))
+        #expect(answer.status != 0)
+        #expect(answer.output == "7\n")
+    }
+
+    /// A failed read of the keychain or the privacy permissions is unreadable, which never stands for the snapshot,
+    /// and not a value of what sqlite3 said: two failures, even the same one, are a difference.
+    @Test func aFailedAnswerIsUnreadable() {
+        #expect(SimulatorRestore.answered((0, "a|1\n"), { "[\($0)]" }) == "[a|1\n]")
+        #expect(SimulatorRestore.answered((0, ""), { "[\($0)]" }) == "[]")
+        #expect(SimulatorRestore.answered((1, ""), { "[\($0)]" }) == SimulatorRestore.unreadable)
+        #expect(SimulatorRestore.answered((137, "a|1\n"), { "[\($0)]" }) == SimulatorRestore.unreadable)
+        #expect(SimulatorRestore.answered(nil, { "[\($0)]" }) == SimulatorRestore.unreadable)
     }
 
     /// A database without the tables of the query (another runtime's schema): sqlite3 fails, and the fingerprint
@@ -411,10 +441,10 @@ struct SimulatorRestoreTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let database = directory.appendingPathComponent("Calendar.sqlitedb").path
-        _ = try Subprocess.capture([sqlite, database, "create table CalendarItem (ROWID integer primary key, calendar_id integer)"], timeout: 30, interruptedBy: nil)
-        let outcome = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQuery], timeout: 30, interruptedBy: nil)
+        _ = SimulatorRestore.sqlite(database, "create table CalendarItem (ROWID integer primary key, calendar_id integer)", readOnly: false, interruptedBy: nil)
+        let outcome = try #require(SimulatorRestore.sqlite(database, SimulatorRestore.calendarQuery, interruptedBy: nil))
         #expect(outcome.status != 0)
-        let older = try Subprocess.capture([sqlite, "-readonly", database, SimulatorRestore.calendarQueryWithoutExternalID], timeout: 30, interruptedBy: nil)
+        let older = try #require(SimulatorRestore.sqlite(database, SimulatorRestore.calendarQueryWithoutExternalID, interruptedBy: nil))
         #expect(older.status != 0)
     }
 
