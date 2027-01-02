@@ -153,7 +153,8 @@ extension RunSession {
     func storeForReuse(state: ReuseState?, environment: String, store earlier: ReuseStore?, declarations: [String: String],
                        results: [MutantResult], commit: RunReport.Commit?, allowed: Bool, checksNotRepeated: [String],
                        warnings: [RunWarning]) -> (storedCount: Int?, warning: RunWarning?) {
-        guard config.reuse, let state, !environment.isEmpty, allowed, checksNotRepeated.isEmpty,
+        // A state that could not be read (`unlisted`) matches no store: the earlier store is kept as it is
+        guard config.reuse, let state, state.unlisted == nil, !environment.isEmpty, allowed, checksNotRepeated.isEmpty,
               !warnings.contains(where: { $0.kind == "stateLeak" }) else { return (nil, nil) }
         let store = Reuse.updated(earlier, environment: environment, state: state, results: results,
                                   declarations: declarations, commit: commit.flatMap { $0.dirty ? nil : $0.sha },

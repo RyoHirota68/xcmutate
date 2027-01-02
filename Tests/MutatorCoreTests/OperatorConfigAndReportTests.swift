@@ -792,16 +792,16 @@ struct ConfigJournalAndReportTests {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         try "let a = 1\n".write(to: dir.appendingPathComponent("A.swift"), atomically: true, encoding: .utf8)
-        let first = RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], interruptedBy: nil)
-        #expect(first == RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], interruptedBy: nil))
-        #expect(first != RunFingerprint.compute(copyRoot: dir, parts: ["scheme=Other", "mutants=0:k"], interruptedBy: nil))
+        let first = try RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], interruptedBy: nil)
+        #expect(try first == RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], interruptedBy: nil))
+        #expect(try first != RunFingerprint.compute(copyRoot: dir, parts: ["scheme=Other", "mutants=0:k"], interruptedBy: nil))
         // A report written by the tool itself does not change the fingerprint (an interrupted run writes one).
         let reportPath = dir.appendingPathComponent("mutation.json")
         try "{}".write(to: reportPath, atomically: true, encoding: .utf8)
-        #expect(first != RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], interruptedBy: nil))
-        #expect(first == RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], ignoring: [reportPath.standardizedFileURL.path], interruptedBy: nil))
+        #expect(try first != RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], interruptedBy: nil))
+        #expect(try first == RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], ignoring: [reportPath.standardizedFileURL.path], interruptedBy: nil))
         try "let a = 2\n".write(to: dir.appendingPathComponent("A.swift"), atomically: true, encoding: .utf8)
-        #expect(first != RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], ignoring: [reportPath.standardizedFileURL.path], interruptedBy: nil))
+        #expect(try first != RunFingerprint.compute(copyRoot: dir, parts: ["scheme=App", "mutants=0:k"], ignoring: [reportPath.standardizedFileURL.path], interruptedBy: nil))
     }
 
     // MARK: judgement

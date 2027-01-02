@@ -1141,13 +1141,14 @@ public enum ProjectSetup {
     /// with the original directory in `XCMUTATE_ORIGINAL_ROOT`. The copy is `<directory>/discovery`, its log
     /// `<directory>/discovery-prepare.log`; when the command fails, the copy is removed and the log stays. Without a
     /// command, only the copy is made.
-    static func preparedCopy(_ options: Options, command: String?, directory: URL) throws -> RunLayout {
+    /// - Parameter workDirectory: the whole work directory of `init` (`directory` is a part of it), left out of the copy.
+    static func preparedCopy(_ options: Options, command: String?, directory: URL, workDirectory: URL? = nil) throws -> RunLayout {
         let top = (try? Subprocess.capture(["/usr/bin/git", "-C", options.root.path, "rev-parse", "--show-toplevel"], timeout: 60, interruptedBy: options.stop))
             .flatMap { $0.status == 0 ? $0.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
         let layout = RunLayout(root: options.root, copyRoot: top.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) },
                                workDirectory: directory.appendingPathComponent("discovery"))
         do {
-            _ = try WorkCopy.create(from: layout.copyRoot, to: layout.sourceDirectory, interruptedBy: options.stop)
+            _ = try WorkCopy.create(from: layout.copyRoot, to: layout.sourceDirectory, excluding: [workDirectory ?? directory], interruptedBy: options.stop)
         } catch {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent("discovery"))
             throw Failure(phase: "prepare", "the copy of the project for the discovery build could not be made: \(error)")
@@ -1298,6 +1299,14 @@ public enum ProjectSetup {
                 let path = strict ?? String(decoding: chunk, as: UTF8.self)
                 if strict == nil { notUTF8Names.insert(path) }
                 if seen.insert(path).inserted { paths.append(path) }
+            }
+            // As a run selects them: not a file that git does not track inside a work directory of the tool (#651)
+            paths = try GitPathList.withoutUntrackedInWorkDirectories(paths, root: URL(fileURLWithPath: root)) {
+                let tracked = try Subprocess.captureSeparately(["git", "-C", root, "ls-files", "-z", "-c", "--", "*.swift"], timeout: listingSeconds, interruptedBy: options.stop)
+                guard tracked.status == 0 else {
+                    throw Failure(phase: "discovery", "git ls-files could not list the tracked files below \(directory) (status \(tracked.status)), so the sample of the trials is unknown. git said: \(tracked.errors)")
+                }
+                return Set(GitPathList.parse(String(decoding: tracked.output, as: UTF8.self)))
             }
             let included = FileSelector.select(paths: paths, patterns: exclude) { try? String(contentsOf: options.root.appendingPathComponent($0), encoding: .utf8) }
                 .narrowed(to: directory).included
@@ -1732,6 +1741,23 @@ public enum ProjectSetup {
         ]
     }
 
+    /// The top of the repository that `git rev-parse --show-toplevel` printed, or nil when it failed or printed nothing.
+    static func topLevel(status: Int32, output: String) -> URL? {
+        let path = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return status == 0 && !path.isEmpty ? URL(fileURLWithPath: path) : nil
+    }
+
+    /// Why `--work-dir` cannot be init's work directory, checked against the tree that its copies are made of: the top
+    /// of the repository (`preparedCopy`), as for a run with its default scope.
+    static func workDirectoryRefusal(_ options: Options) -> WorkDirectoryGuard.Refusal? {
+        guard let workDir = options.workDir else { return nil }
+        let top = try? Subprocess.capture(["git", "-C", options.root.path, "rev-parse", "--show-toplevel"], timeout: 60, interruptedBy: options.stop)
+        let copyTop = top.flatMap { topLevel(status: $0.status, output: $0.output) }
+        return WorkDirectoryGuard.refusal(directory: resolved(workDir, options), root: options.root, copyRoot: copyTop,
+                                          ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: copyTop ?? options.root, interruptedBy: options.stop) },
+                                          trackedInside: { WorkDirectoryGuard.gitTracks(inside: $0, in: copyTop ?? options.root, interruptedBy: options.stop) })
+    }
+
     /// Runs `init`. Returns the exit code: 0 written (or shown with --dry-run), 1 nothing written: the file already has
     /// run options, or the JSON file of an earlier version is there (said before the trials; --force writes), 2 the
     /// project could not be tried.
@@ -1753,9 +1779,7 @@ public enum ProjectSetup {
             for line in refusal { say(line) }
             return 1
         }
-        if let workDir = options.workDir,
-           let refusal = WorkDirectoryGuard.refusal(directory: resolved(workDir, options), root: options.root, copyRoot: nil,
-                                                    ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: options.root, interruptedBy: options.stop) }) {
+        if let refusal = workDirectoryRefusal(options) {
             throw Failure(phase: "setup", refusal.description)
         }
         // Init's work: in the work directory given, else in a directory of its own in the temporary directory
@@ -1822,7 +1846,7 @@ public enum ProjectSetup {
                 : "copying the project without \(besidePackage.joined(separator: ", ")) beside Package.swift, so that xcodebuild builds the package...")
             let prepareStarted = Date()
             do {
-                layout = try preparedCopy(options, command: options.prepare, directory: work)
+                layout = try preparedCopy(options, command: options.prepare, directory: work, workDirectory: base)
             } catch {
                 let log = (try? String(contentsOf: work.appendingPathComponent("discovery-prepare.log"), encoding: .utf8)) ?? ""
                 throw diskFull(error, logs: [log]) ?? error

@@ -157,30 +157,30 @@ import Testing
             try "let a = 1\n".write(to: file, atomically: true, encoding: .utf8)
             try git(["add", "-A"], in: directory)
             try git(["commit", "-q", "-m", "one"], in: directory)
-            func fingerprint(ignoring: Set<String> = []) -> String { RunFingerprint.compute(copyRoot: directory, parts: ["p"], ignoring: ignoring, interruptedBy: nil) }
-            let committed = fingerprint()
-            #expect(committed == fingerprint())
+            func fingerprint(ignoring: Set<String> = []) throws -> String { try RunFingerprint.compute(copyRoot: directory, parts: ["p"], ignoring: ignoring, interruptedBy: nil) }
+            let committed = try fingerprint()
+            #expect(try committed == fingerprint())
             // (b) an uncommitted edit
             try "let a = 2\n".write(to: file, atomically: true, encoding: .utf8)
-            let edited = fingerprint()
+            let edited = try fingerprint()
             #expect(edited != committed)
             // (a) a new commit (the same text, now committed: HEAD is part of the state)
             try git(["commit", "-q", "-am", "two"], in: directory)
-            let second = fingerprint()
+            let second = try fingerprint()
             #expect(second != edited)
             #expect(second != committed)
             // (c) an untracked file, and its contents
             let untracked = directory.appendingPathComponent("New.swift")
             try "let n = 1\n".write(to: untracked, atomically: true, encoding: .utf8)
-            let withNew = fingerprint()
+            let withNew = try fingerprint()
             #expect(withNew != second)
             try "let n = 2\n".write(to: untracked, atomically: true, encoding: .utf8)
-            #expect(fingerprint() != withNew)
+            #expect(try fingerprint() != withNew)
             // (d) a path to ignore (a report that the tool itself wrote)
-            #expect(fingerprint(ignoring: [untracked.standardizedFileURL.path]) == second)
+            #expect(try fingerprint(ignoring: [untracked.standardizedFileURL.path]) == second)
             let report = directory.appendingPathComponent("report.json")
             try "{}".write(to: report, atomically: true, encoding: .utf8)
-            #expect(fingerprint(ignoring: [untracked.standardizedFileURL.path, report.standardizedFileURL.path]) == second)
+            #expect(try fingerprint(ignoring: [untracked.standardizedFileURL.path, report.standardizedFileURL.path]) == second)
         }
     }
 
@@ -188,15 +188,15 @@ import Testing
     @Test func item10and11_thePartsAreSeparatedAndTheToolVersionCounts() throws {
         try withTemporaryDirectory { directory in
             try "x".write(to: directory.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
-            func fingerprint(_ parts: [String], version: String = "1.0.0") -> String {
-                RunFingerprint.compute(copyRoot: directory, parts: parts, toolVersion: version, interruptedBy: nil)
+            func fingerprint(_ parts: [String], version: String = "1.0.0") throws -> String {
+                try RunFingerprint.compute(copyRoot: directory, parts: parts, toolVersion: version, interruptedBy: nil)
             }
-            #expect(fingerprint(["ab", "c"]) != fingerprint(["a", "bc"]))
-            #expect(fingerprint(["ab", "c"]) != fingerprint(["abc"]))
-            #expect(fingerprint(["ab", "c"]) == fingerprint(["ab", "c"]))
-            #expect(fingerprint(["p"], version: "1.0.0") != fingerprint(["p"], version: "1.0.1"))
+            #expect(try fingerprint(["ab", "c"]) != fingerprint(["a", "bc"]))
+            #expect(try fingerprint(["ab", "c"]) != fingerprint(["abc"]))
+            #expect(try fingerprint(["ab", "c"]) == fingerprint(["ab", "c"]))
+            #expect(try fingerprint(["p"], version: "1.0.0") != fingerprint(["p"], version: "1.0.1"))
             // The default is the version of this build
-            #expect(RunFingerprint.compute(copyRoot: directory, parts: ["p"], interruptedBy: nil) == fingerprint(["p"], version: ToolInfo.version))
+            #expect(try RunFingerprint.compute(copyRoot: directory, parts: ["p"], interruptedBy: nil) == fingerprint(["p"], version: ToolInfo.version))
         }
     }
 

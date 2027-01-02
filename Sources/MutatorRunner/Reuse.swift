@@ -105,6 +105,9 @@ public struct ReuseState: Sendable, Equatable {
 
     public var productState: String
     public var supportState: String
+    /// Why the files of the tree could not be listed (nil: they were). Then the states match no store: nothing is
+    /// reused, and the store of this run matches no later one.
+    public var unlisted: String? = nil
     /// Test-side Swift files that declare tests or types → SHA-256.
     public var testFiles: [String: String]
     /// Type name → test-side files that declare or extend a type of that name.
@@ -133,8 +136,16 @@ public struct ReuseState: Sendable, Equatable {
     ///   - ignoringUntracked: absolute paths of files this tool writes that are left out only when they are known to be
     ///     untracked (`--progress-file`, `--write-impact-map`; `RunSession.untrackedFiles`): one at the path of a
     ///     tracked file (a source or a test) does not hide a change of that file.
-    public static func scan(root: URL, ignoring: Set<String> = [], ignoringUntracked: Set<String> = [], interruptedBy stop: RunStop?) -> ReuseState {
-        let files = ((try? WorkCopy.listFiles(root: root, interruptedBy: stop)) ?? []).sorted()
+    ///   - excluding: directories left out, as the work copy leaves them out (the work directory).
+    public static func scan(root: URL, ignoring: Set<String> = [], ignoringUntracked: Set<String> = [], excluding: [URL] = [], interruptedBy stop: RunStop?) -> ReuseState {
+        let files: [String]
+        do {
+            files = try WorkCopy.listFiles(root: root, excluding: excluding, interruptedBy: stop).sorted()
+        } catch {
+            // An empty list would give the same states every time the listing fails, whatever the files hold
+            let unique = "unlisted " + UUID().uuidString
+            return ReuseState(productState: unique, supportState: unique, unlisted: "\(error)", testFiles: [:], declaringFiles: [:], inherited: [:], topLevelTests: [:])
+        }
         let excluded = RunSession.untrackedFiles(among: ignoringUntracked, root: root, interruptedBy: stop)
             .union(RunSession.pathsInside(top: root, Array(ignoring)))
         return scan(paths: files.filter { !excluded.contains($0) }) {
@@ -249,6 +260,7 @@ public enum Reuse {
     /// - Parameter confirmation: the `--confirm-kills` mode of this run.
     public static func decide(store: ReuseStore?, environment: String, state: ReuseState, declarations: [String: String],
                               baselineTests: Set<String>?, confirmation: KillConfirmation) -> Decision {
+        if let unlisted = state.unlisted { return Decision(refusal: "the files of the tree could not be read to compare them with the earlier run: \(unlisted)") }
         guard let store else { return Decision(refusal: "there are no results of an earlier run with --reuse in this work directory") }
         guard store.toolVersion == ToolInfo.version, store.environment == environment else {
             return Decision(refusal: "the tool, the toolchain, the runner or the options for building and testing differ from the earlier run")

@@ -122,7 +122,10 @@ What one run leaves for the next is used only when it belongs to the same source
 
 - exists, is not empty and was not made by the tool (no marker file, and not under `~/Library/Caches/xcmutate`);
 - is `--root`, the repository that holds it, or a directory above them; the home directory or a directory above it; or `/`;
-- is inside the tree that is copied without being ignored by git (the copy would contain the work directory). A directory under `.build/` is fine.
+- is inside the tree that is copied without being ignored by git (the copy would contain the work directory). A directory under `.build/` is fine;
+- is inside the tree that is copied and holds a file that git tracks (`git ls-files` names one), even one that the tool made: the copy leaves the work directory out, so that file would be missing from it. When git cannot list what it tracks there, the directory is refused too, with git's message.
+
+The work copy, the state that `--resume` compares and the files that `--reuse` compares all leave the work directory out, on whole path components: with `--work-dir .build/work`, `.build/work2` and `.build/workspace` are still copied. They also leave out the files that git does not track inside any directory that holds the tool's marker file: the work directories of other runs and of `init`. The files that a run selects without file arguments, the untracked files that `--since` counts as changed and the files that `init` samples leave those out too. The paths are taken relative to the tree that is copied, so this also holds with a `--root` below the top of the repository.
 
 Two runs cannot use one work directory at the same time. With a `--work-dir`, the second stops with exit code 2 and names the first; with the default, it takes another directory (above). Remove work directories with `xcmutate clean` ([usage.md](usage.md#clean)).
 

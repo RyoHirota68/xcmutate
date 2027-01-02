@@ -290,7 +290,9 @@ extension PreparationStageTests {
                 session.storeForReuse(state: state, environment: environment, store: nil, declarations: declarations, results: results, commit: nil,
                                       allowed: allowed, checksNotRepeated: checksNotRepeated, warnings: warnings)
             }
-            let refused = [store(state: nil), store(environment: ""), store(allowed: false), store(checksNotRepeated: ["worker 1"]),
+            var unlisted = state
+            unlisted.unlisted = "git ls-files failed"
+            let refused = [store(state: nil), store(state: unlisted), store(environment: ""), store(allowed: false), store(checksNotRepeated: ["worker 1"]),
                            store(warnings: [RunWarning(kind: "stateLeak", message: "")])]
             #expect(refused.allSatisfy { $0.storedCount == nil && $0.warning == nil })
             #expect(!FileManager.default.fileExists(atPath: session.reuseStoreURL.path))

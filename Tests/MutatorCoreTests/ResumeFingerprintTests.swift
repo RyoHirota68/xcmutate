@@ -219,9 +219,9 @@ import Testing
         let made = RunFingerprint.snapshot(parts: ["xcode=x"], repositoryState: "state")
         #expect(made.fingerprint == RunFingerprint.compute(parts: ["xcode=x"], repositoryState: "state"))
         #expect(made.components["sources"] == RunFingerprint.componentHash("state"))
-        let read = RunFingerprint.snapshot(copyRoot: directory, parts: ["xcode=x"], interruptedBy: nil)
-        let state = RunFingerprint.repositoryState(directory, interruptedBy: nil)
-        #expect(read.fingerprint == RunFingerprint.compute(copyRoot: directory, parts: ["xcode=x"], interruptedBy: nil))
+        let read = try RunFingerprint.snapshot(copyRoot: directory, parts: ["xcode=x"], interruptedBy: nil)
+        let state = try #require(RunFingerprint.repositoryState(directory, interruptedBy: nil))
+        #expect(try read.fingerprint == RunFingerprint.compute(copyRoot: directory, parts: ["xcode=x"], interruptedBy: nil))
         #expect(read.components["sources"] == RunFingerprint.componentHash(state))
         #expect(read == RunFingerprint.snapshot(parts: ["xcode=x"], repositoryState: state))
     }

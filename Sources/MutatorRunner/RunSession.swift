@@ -328,7 +328,8 @@ public final class RunSession {
     public static func lockWorkDirectory(_ config: RunConfiguration, stop: RunStop) throws -> WorkDirectoryLock {
         try ExecutionPolicy.validate(config)
         if let refusal = WorkDirectoryGuard.refusal(directory: config.workDirectory, root: config.root, copyRoot: config.copyRoot,
-                                                    ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: config.copyRoot ?? config.root, interruptedBy: stop) }) {
+                                                    ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: config.copyRoot ?? config.root, interruptedBy: stop) },
+                                                    trackedInside: { WorkDirectoryGuard.gitTracks(inside: $0, in: config.copyRoot ?? config.root, interruptedBy: stop) }) {
             throw RunError.stage("work-dir", refusal.description, log: nil)
         }
         do {
@@ -357,7 +358,8 @@ public final class RunSession {
             if releasesHeldLock { releasing = heldLock }
             try ExecutionPolicy.validate(config)
             if let refusal = WorkDirectoryGuard.refusal(directory: config.workDirectory, root: config.root, copyRoot: config.copyRoot,
-                                                        ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: self.config.copyRoot ?? self.config.root, interruptedBy: self.stop) }) {
+                                                        ignoredByGit: { WorkDirectoryGuard.gitIgnores($0, in: self.config.copyRoot ?? self.config.root, interruptedBy: self.stop) },
+                                                        trackedInside: { WorkDirectoryGuard.gitTracks(inside: $0, in: self.config.copyRoot ?? self.config.root, interruptedBy: self.stop) }) {
                 throw RunError.stage("work-dir", refusal.description, log: nil)
             }
         } else {
@@ -929,6 +931,10 @@ public final class RunSession {
         [config.configFile?.path].compactMap { $0 }
             + [ConfigFile.yamlName, ConfigFile.yamlAlternativeName, ConfigFile.jsonName].map { config.root.appendingPathComponent($0).path }
     }
+
+    /// What the copy, the state that `--resume` compares and the scan of `--reuse` leave out besides what git does not
+    /// track in any work directory of the tool (`WorkCopy.listFiles`): this run's work directory, marked or not yet.
+    var copyExclusions: [URL] { [config.workDirectory] }
 
     /// The files that the run writes, whose changes do not make the working tree dirty (`commit(of:ignoring:configFiles:)`):
     /// the work directory and `RunConfiguration.outputFiles`.

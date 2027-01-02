@@ -671,7 +671,8 @@ enum GitDiff {
         for (path, ranges) in DiffFilter.parseUnifiedDiff(diff) { result.lines[absolute(path)] = ranges }
         // All lines of untracked files are treated as changed.
         let untracked = try git(stableOutput + ["ls-files", "-z", "--others", "--exclude-standard", "--", "*.swift"], cwd: top)
-        for path in untracked.split(separator: "\0") where !path.isEmpty { result.lines[absolute(String(path))] = [1...Int.max] }
+        // Not those inside a work directory of the tool (its copy of the sources), which no run selects (#651)
+        for path in GitPathList.outsideWorkDirectories(GitPathList.parse(untracked), root: URL(fileURLWithPath: top)) { result.lines[absolute(path)] = [1...Int.max] }
         // `git diff` leaves out the changes of files marked assume-unchanged or skip-worktree (`git update-index`).
         // The work copy holds their changed text all the same, so they are compared here: changed means every line.
         let flagged = (try? git(stableOutput + ["ls-files", "-z", "-v", "--", "*.swift"], cwd: top)) ?? ""
@@ -1966,8 +1967,10 @@ enum WorkCopyFiles {
         let listing = try GitDiff.git(["-C", root.path, "ls-files", "-z", "-co", "--exclude-standard", "--", "*.swift"])
         // A path in a merge with a conflict is listed once per stage (up to three times): each is taken once, or its
         // mutants would be made once per listing (#511)
-        var seen: Set<String> = []
-        let paths = listing.split(separator: "\0").map(String.init).filter { seen.insert($0).inserted }
+        // Nor is a file that git does not track inside a work directory of the tool (a copy of the sources, #651)
+        let paths = try GitPathList.withoutUntrackedInWorkDirectories(GitPathList.parse(listing), root: root) {
+            Set(GitPathList.parse(try GitDiff.git(["-C", root.path, "ls-files", "-z", "-c", "--", "*.swift"])))
+        }
         return FileSelector.select(paths: paths, patterns: patterns) { path in
             try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
         }
