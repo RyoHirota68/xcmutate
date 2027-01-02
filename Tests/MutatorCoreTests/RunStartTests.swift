@@ -363,15 +363,15 @@ import Testing
             try "import XCTest\n".write(to: root.appendingPathComponent("CalcTests.swift"), atomically: true, encoding: .utf8)
             try Self.git(["add", "CalcTests.swift"], in: root)
             try Data().write(to: root.appendingPathComponent("progress.jsonl"))
-            func state(_ paths: Set<String>) -> String { RunFingerprint.repositoryState(root, ignoringUntracked: paths, interruptedBy: nil) }
+            func state(_ paths: Set<String>) -> String? { RunFingerprint.repositoryState(root, ignoringUntracked: paths, interruptedBy: nil) }
             let staged: Set<String> = [root.appendingPathComponent("CalcTests.swift").path]
             let untracked: Set<String> = [root.appendingPathComponent("progress.jsonl").path]
-            let before = (staged: state(staged), untracked: state(untracked))
+            let before = (staged: try #require(state(staged)), untracked: try #require(state(untracked)))
             try Self.append("// appended\n", to: root.appendingPathComponent("CalcTests.swift"))
             try Self.append("{}\n", to: root.appendingPathComponent("progress.jsonl"))
             #expect(state(staged) != before.staged)
             try Self.git(["add", "CalcTests.swift"], in: root)
-            let afterTest = state(untracked)
+            let afterTest = try #require(state(untracked))
             try Self.append("{}\n", to: root.appendingPathComponent("progress.jsonl"))
             #expect(state(untracked) == afterTest)
         }
