@@ -23,6 +23,8 @@ import Testing
             case crashes
             /// The test host dies during the first run of this mutant only (something else stopped it).
             case crashesOnce
+            /// As `crashesOnce`, but the crash names no test: the process ended while tests were running (#687).
+            case crashesOnceNamingNoTest
             /// A test fails with this mutant on and leaves state that fails the next two runs without mutants.
             case failsAndLeavesLastingState
             /// The test host dies with this mutant on, every time, and leaves state that fails the next run without mutants.
@@ -51,8 +53,13 @@ import Testing
             if let stopDuring, log.last == stopDuring.run { stopDuring.stop.stop(.interrupted) }
         }
 
-        private func summary(failed: Bool, crashed: Bool = false) -> TestSummary {
+        private func summary(failed: Bool, crashed: Bool = false, namingNoTest: Bool = false) -> TestSummary {
             // A crash ends the process: fewer tests ran than in the baseline
+            if crashed, namingNoTest {
+                return TestSummary(result: "Failed", totalTestCount: 2, passedTests: 1, failedTests: 1, skippedTests: 0, expectedFailures: 0,
+                                   failures: [.init(test: "?", message: "crashed: the process exited with an unexpected signal while 2 of its tests were running (a(), b())",
+                                                    target: nil, crashed: true)])
+            }
             if crashed {
                 return TestSummary(result: "Failed", totalTestCount: 2, passedTests: 1, failedTests: 1, skippedTests: 0, expectedFailures: 0,
                                    failures: [.init(test: "LeakTests/testAudit()", message: "Crash: xctest at f()")])
@@ -119,9 +126,11 @@ import Testing
                                           activated: true, runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
             case .failsWhenNotAlone: if !alone { failed = true }
             case .throwsAnError: throw CocoaError(.fileWriteUnknown)
-            case .crashes, .crashesOnce:
+            case .crashes, .crashesOnce, .crashesOnceNamingNoTest:
                 if behaviours[mutant.id] == .crashes || crashedOnce.insert(mutant.id).inserted {
-                    return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 65, timedOut: false, summary: summary(failed: true, crashed: true),
+                    let namingNoTest = behaviours[mutant.id] == .crashesOnceNamingNoTest
+                    return (MutantObservation(key: mutant.key, id: mutant.id, attempt: attempt, exitStatus: 65, timedOut: false,
+                                              summary: summary(failed: true, crashed: true, namingNoTest: namingNoTest),
                                               activated: true, runnerErrorPattern: nil, durationSeconds: 0.1, timeoutSeconds: 60), "log")
                 }
             }
@@ -425,11 +434,42 @@ import Testing
             #expect(executor.results[0]?.attempts == 2)
             #expect(executor.results[0]?.detail?.contains("confirmed") == true)
             #expect(executor.warnings.filter { $0.kind == "unconfirmedKill" }.map(\.key) == [ConfigJournalAndReportTests.mutant(1).key])
+            // The warning names the test that failed in the crash
+            #expect(executor.warnings.first { $0.kind == "unconfirmedKill" }?.message.contains("failed the tests once (LeakTests/testAudit()) and passed") == true)
             // Not with --confirm-kills none
             let old = Model()
             old.behaviours = [0: .crashesOnce]
             #expect(statuses(try run(old, mutants: 1, confirmation: .none, in: directory)) == [.crash])
         }
+    }
+
+    /// A first run that crashed without naming a test, and that passed when run again: the warning says that the test
+    /// process crashed and what was read about it, not empty parentheses (#687). The verdict is as for any crash once.
+    @Test func aCrashOnceThatNamesNoTestIsSaidInTheWarning() throws {
+        try withTemporaryDirectory { directory in
+            let model = Model()
+            model.behaviours = [0: .crashesOnceNamingNoTest]
+            let executor = try run(model, mutants: 1, in: directory)
+            #expect(statuses(executor) == [.survived])
+            let message = executor.warnings.first { $0.kind == "unconfirmedKill" }?.message ?? ""
+            #expect(!message.contains("once ()"), "\(message)")
+            #expect(message.contains("failed the tests once (the test process crashed: the process exited with an unexpected signal while 2 of its tests were running (a(), b())) and passed when run again"),
+                    "\(message)")
+        }
+    }
+
+    /// The words for a first run that named no failed test (#687), and the failed tests when it named some.
+    @Test func theFirstFailureIsSaidWithoutATest() {
+        #expect(MutantExecutor.firstFailureText(killedBy: ["A/a()", "A/b()"], incomplete: false, status: .crash, detail: "Crash: x") == "A/a(), A/b()")
+        #expect(MutantExecutor.firstFailureText(killedBy: [], incomplete: false, status: .crash, detail: "crashed: the process exited with signal 11")
+                == "the test process crashed: the process exited with signal 11")
+        #expect(MutantExecutor.firstFailureText(killedBy: [], incomplete: false, status: .crash, detail: "Crash: the test host ended unexpectedly")
+                == "the test process crashed: the test host ended unexpectedly")
+        #expect(MutantExecutor.firstFailureText(killedBy: [], incomplete: false, status: .crash, detail: nil) == "the test process crashed")
+        #expect(MutantExecutor.firstFailureText(killedBy: [], incomplete: false, status: .timeout, detail: "exceeded 60s") == "the tests timed out: exceeded 60s")
+        #expect(MutantExecutor.firstFailureText(killedBy: [], incomplete: false, status: .killed, detail: "") == "no failed test is named")
+        // Failed tests that are not named keep their own words
+        #expect(MutantExecutor.firstFailureText(killedBy: [], incomplete: true, status: .killed, detail: "x") == "no failed test is named")
     }
 
     /// Workers that share one Mac: a test fails because two test processes run at the same time.
