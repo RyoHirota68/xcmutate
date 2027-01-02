@@ -295,9 +295,13 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                 // of another target): one test file, and nothing else in the tree, declares the name, and that declaration
                 // or this file adds tests to it that run. Its members and extensions run with it (members that other suites
                 // reach by its name: #698)
+                // (a file with `#if` may declare the type or its tests in a branch that is not built: the scan reads every
+                // branch)
+                func conditional(_ path: String) -> Bool { source(path)?.contains("#if") != false }
                 func declaration(of type: String) -> TestDeclarations? {
-                    let declaring = scanned.values.filter { $0.declaredTypes.contains(type) }
-                    return declaring.count == 1 && declaredOnceInTree(type) ? declaring[0] : nil
+                    let declaring = scanned.filter { $0.value.declaredTypes.contains(type) }
+                    guard declaring.count == 1, let (path, declared) = declaring.first, declaredOnceInTree(type), !conditional(path) else { return nil }
+                    return declared
                 }
                 /// Whether a class is an XCTest case along test-file classes declared once: under XCTestCase or a Quick spec.
                 func isTestCase(_ type: String, visiting: Set<String>) -> Bool {
@@ -316,7 +320,12 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                     guard let first = declared.classes.first(where: { $0.name == type }).flatMap({ superclass(of: $0) }) else { return false }
                     return Self.specBases.contains(first) || runsTests(first)
                 }
-                let selectedHere = Set(declarations.types.keys.filter { runsTests($0) })
+                // A type that the file only extends: selected when the file adds methods named test… to it, a class that
+                // runs them (the one declaration of the name may be of another target, as a type of a dependency may be
+                // what the file extends)
+                let selectedHere = conditional(file) ? [] : Set(declarations.types.keys.filter { type in
+                    declarations.declaredTypes.contains(type) ? runsTests(type) : declarations.testTypes.contains(type) && isTestCase(type, visiting: [])
+                })
                 func offered(_ entries: [String]) -> [String] {
                     entries.filter { entry in
                         let words = entry.split(separator: " ", maxSplits: 1).map(String.init)
@@ -403,7 +412,7 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                 }
                 // (after what the suites say, which names the more specific cause)
                 if !shared.isEmpty {
-                    reasons.append("\(file) declares \(shared.joined(separator: ", ")) at file level besides its suites: a suite that is not selected may use it")
+                    reasons.append("\(file) declares \(shared.joined(separator: ", ")) besides its suites, which other files can use: a suite that is not selected may use it")
                 }
                 continue
             }
