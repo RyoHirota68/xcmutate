@@ -1016,6 +1016,22 @@ struct LimitsAndReportingTests {
         guard case let .all(base) = map.selection(changed: ["AppTests/Changed.swift"], source: { conditionalBase[$0] }, testTargets: ["AppTests"], testFiles: Array(conditionalBase.keys),
                                                   declaredOnceInTree: { _ in true }) else { Issue.record("a superclass in an #if branch was taken for a suite"); return }
         #expect(base.last == "AppTests/Changed.swift declares class MoreTests besides its suites, which other files can use: a suite that is not selected may use it", "\(base)")
+        // ... nor through a type alias (which a file may declare in a branch of `#if`), nor for methods named test… that
+        // XCTest does not run
+        let aliased = common.merging(["AppTests/Alias.swift": "import XCTest\n#if LEGACY\ntypealias Base = NSObject\n#else\ntypealias Base = XCTestCase\n#endif",
+                                      "AppTests/Changed.swift": "import XCTest\nfinal class FooTests: Base { func testA() {}\n static func fixture() -> Int { 1 } }"]) { _, new in new }
+        #expect(map.selection(changed: ["AppTests/Changed.swift"], source: { aliased[$0] }, testTargets: ["AppTests"], testFiles: Array(aliased.keys), declaredOnceInTree: { _ in true })
+                .reasonsEnd(with: "AppTests/Changed.swift declares FooTests.fixture besides its suites, which other files can use: a suite that is not selected may use it"))
+        let fixtures = common.merging(["AppTests/Changed.swift": "import XCTest\nextension BaseTests { static func testUser() -> Int { 1 }\n func testWith(_ x: Int) {}\n static func makeStore() -> Int { 1 } }\nfinal class ATests: XCTestCase { func testA() {} }"]) { _, new in new }
+        #expect(map.selection(changed: ["AppTests/Changed.swift"], source: { fixtures[$0] }, testTargets: ["AppTests"], testFiles: Array(fixtures.keys), declaredOnceInTree: { _ in true })
+                .reasonsEnd(with: "AppTests/Changed.swift declares extension BaseTests besides its suites, which other files can use: a suite that is not selected may use it"))
+        let staticOnly = common.merging(["AppTests/Changed.swift": "import XCTest\nimport Testing\n@Suite struct S { @Test func a() {} }\nfinal class Fix: XCTestCase { static func testUser() -> Int { 1 } }"]) { _, new in new }
+        #expect(map.selection(changed: ["AppTests/Changed.swift"], source: { staticOnly[$0] }, testTargets: ["AppTests"], testFiles: Array(staticOnly.keys), declaredOnceInTree: { _ in true })
+                .reasonsEnd(with: "AppTests/Changed.swift declares Fix.testUser besides its suites, which other files can use: a suite that is not selected may use it"))
+        // Names in backticks are the plain names
+        let escaped = common.merging(["AppTests/Changed.swift": "import XCTest\nextension `BaseTests` { func testMore() {}\n static func make() -> Int { 1 } }"]) { _, new in new }
+        #expect(map.selection(changed: ["AppTests/Changed.swift"], source: { escaped[$0] }, testTargets: ["AppTests"], testFiles: Array(escaped.keys), declaredOnceInTree: { _ in true })
+                == .suites(["AppTests/BaseTests"], newSuites: ["BaseTests"]))
         // A class beside it whose tests cannot be told is not run for it
         #expect(select("final class MoreTests: BaseTests {}\nfinal class Aux: AppThing { static func make() -> Int { 1 } }") == .all(reasons: [
             "AppTests/Changed.swift declares the class Aux, which the map does not know and whose tests cannot be told: it inherits from AppThing, which is not known to hold tests or to hold none",
@@ -2658,5 +2674,13 @@ struct LimitsAndReportingTests {
         let json = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(JSONReport(report: report))) as? [String: Any]
         #expect(json?["timeLimitReached"] as? Bool == true)
         #expect(json?["interrupted"] as? Bool == true)
+    }
+}
+
+extension ImpactMap.Selection {
+    /// Whether the whole selection runs and its last reason is this one.
+    func reasonsEnd(with reason: String) -> Bool {
+        guard case let .all(reasons) = self else { return false }
+        return reasons.last == reason
     }
 }

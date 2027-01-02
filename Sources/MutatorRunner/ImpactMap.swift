@@ -305,8 +305,9 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                 }
                 /// Whether a class is an XCTest case along test-file classes declared once: under XCTestCase or a Quick spec.
                 func isTestCase(_ type: String, visiting: Set<String>) -> Bool {
+                    // (not through a type alias, which a file may declare in a branch of `#if`)
                     guard let declared = declaration(of: type)?.classes.first(where: { $0.name == type }), !declared.firstInheritedQualified,
-                          let first = superclass(of: declared), !visiting.contains(first) else { return false }
+                          aliases[declared.firstInherited ?? ""] == nil, let first = superclass(of: declared), !visiting.contains(first) else { return false }
                     return first == "XCTestCase" || Self.specBases.contains(first) || isTestCase(first, visiting: visiting.union([type]))
                 }
                 /// Whether a type runs tests of its own declaration or of this file, or inherits them from such a class.
@@ -315,7 +316,7 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                     let files = [declared, declarations]
                     if files.contains(where: { $0.swiftTestingTypes.contains(type) }) { return true }
                     guard isTestCase(type, visiting: []) else { return false }
-                    if files.contains(where: { $0.testTypes.contains(type) }) { return true }
+                    if files.contains(where: { $0.xctestTypes.contains(type) }) { return true }
                     // (isTestCase has shown that the chain ends; a Quick spec makes its tests from its own spec())
                     guard let first = declared.classes.first(where: { $0.name == type }).flatMap({ superclass(of: $0) }) else { return false }
                     return Self.specBases.contains(first) || runsTests(first)
@@ -324,15 +325,17 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                 // runs them (the one declaration of the name may be of another target, as a type of a dependency may be
                 // what the file extends)
                 let selectedHere = conditional(file) ? [] : Set(declarations.types.keys.filter { type in
-                    declarations.declaredTypes.contains(type) ? runsTests(type) : declarations.testTypes.contains(type) && isTestCase(type, visiting: [])
+                    declarations.declaredTypes.contains(type) ? runsTests(type) : declarations.xctestTypes.contains(type) && isTestCase(type, visiting: [])
                 })
                 func offered(_ entries: [String]) -> [String] {
                     entries.filter { entry in
                         let words = entry.split(separator: " ", maxSplits: 1).map(String.init)
-                        if ["class", "struct", "enum", "actor", "extension"].contains(words[0]) { return !selectedHere.contains(words.last ?? "") }
+                        // (names as the selected ones are, without backticks around a plain name)
+                        func isSelected(_ name: String) -> Bool { selectedHere.contains(Self.plainIdentifier(name) ?? name) }
+                        if ["class", "struct", "enum", "actor", "extension"].contains(words[0]) { return !isSelected(words.last ?? "") }
                         // "Type.member" and "Type: …" are members of a type that holds tests in this file
                         guard let end = words[0].firstIndex(where: { $0 == "." || $0 == ":" }) else { return true }
-                        return !selectedHere.contains(String(words[0][..<end]))
+                        return !isSelected(String(words[0][..<end]))
                     }
                 }
                 let now = offered(declarations.sharedDeclarations)
@@ -438,6 +441,7 @@ public struct ImpactMap: Codable, Sendable, Equatable {
         result.types = Dictionary(declarations.types.map { (plain($0.key), Set($0.value.map(plain))) }, uniquingKeysWith: { $0.union($1) })
         result.testTypes = Set(declarations.testTypes.map(plain))
         result.swiftTestingTypes = Set(declarations.swiftTestingTypes.map(plain))
+        result.xctestTypes = Set(declarations.xctestTypes.map(plain))
         result.declaredTypes = Set(declarations.declaredTypes.map(plain))
         result.nestedTypes = Set(declarations.nestedTypes.map(plain))
         result.protocols = Set(declarations.protocols.map(plain))

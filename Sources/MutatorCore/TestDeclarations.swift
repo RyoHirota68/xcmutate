@@ -68,6 +68,9 @@ public struct TestDeclarations: Sendable, Equatable {
     public var classes: [DeclaredClass] = []
     /// Types that hold Swift Testing tests: marked `@Suite`, or holding an `@Test` function.
     public var swiftTestingTypes: Set<String> = []
+    /// Types with a method that XCTest runs if the type is a test case: an instance method named test… without
+    /// parameters (`testTypes` also has types with a static method or one with parameters named so, which it never runs).
+    public var xctestTypes: Set<String> = []
     /// Types declared (not only extended) in the file, at any nesting level.
     public var declaredTypes: Set<String> = []
     /// Protocols declared at file level.
@@ -162,6 +165,11 @@ public struct TestDeclarations: Sendable, Equatable {
                 if classDepth > 0, node.name.text.hasPrefix("test") { result.declaresTests = true }
                 if isTest || (classDepth > 0 && node.name.text.hasPrefix("test")), let type = typeStack.last { result.testTypes.insert(type) }
                 if isTest, let type = typeStack.last { result.swiftTestingTypes.insert(type) }
+                let modifiers = node.modifiers.map(\.name.text)
+                if node.name.text.hasPrefix("test"), node.signature.parameterClause.parameters.isEmpty,
+                   !modifiers.contains("static"), !modifiers.contains("class"), let type = typeStack.last {
+                    result.xctestTypes.insert(type)
+                }
                 return .visitChildren
             }
         }
