@@ -290,21 +290,33 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                 // one, a type alias, a protocol, an `#if` block at file level, whose contents are not judged; a member of a
                 // type that is not selected), now or at the map's commit (a removed overload or default can change what
                 // other suites call): a suite that is not selected may use it. A type of the file (declared or extended)
-                // counts as selected when one test file, and nothing else in the tree, declares that name, and XCTest runs
-                // that declaration or a file adds Swift Testing tests to it (not by the map's names, which may be of another
-                // target or of a type that held tests then); its members and extensions run with it
-                // (members that other suites reach by its name: #698)
-                let selectedHere = Set(declarations.types.keys.filter { type in
+                // counts as selected only when the test files show that it runs tests, without the map's names (which may be
+                // of another target, or of a type that held tests then) and without tests that other files add (which may be
+                // of another target): one test file, and nothing else in the tree, declares the name, and that declaration
+                // or this file adds tests to it that run. Its members and extensions run with it (members that other suites
+                // reach by its name: #698)
+                func declaration(of type: String) -> TestDeclarations? {
                     let declaring = scanned.values.filter { $0.declaredTypes.contains(type) }
-                    guard declaring.count == 1, declaredOnceInTree(type) else { return false }
-                    // (XCTest runs it when a test file adds methods named test… to it or it is a class under a class that
-                    // leads to tests, and its declaration does not show that XCTest does not run it)
-                    let declaration = declaring[0]
-                    return swiftTestingAnywhere.contains(type) || (runByXCTest(type, in: declaration) != false
-                        && (scanned.values.contains { $0.testTypes.contains(type) } || declaration.classes.contains { declared in
-                            declared.name == type && superclass(of: declared).map { inheritsTests($0, visiting: [type]) } == true
-                        }))
-                })
+                    return declaring.count == 1 && declaredOnceInTree(type) ? declaring[0] : nil
+                }
+                /// Whether a class is an XCTest case along test-file classes declared once: under XCTestCase or a Quick spec.
+                func isTestCase(_ type: String, visiting: Set<String>) -> Bool {
+                    guard let declared = declaration(of: type)?.classes.first(where: { $0.name == type }), !declared.firstInheritedQualified,
+                          let first = superclass(of: declared), !visiting.contains(first) else { return false }
+                    return first == "XCTestCase" || Self.specBases.contains(first) || isTestCase(first, visiting: visiting.union([type]))
+                }
+                /// Whether a type runs tests of its own declaration or of this file, or inherits them from such a class.
+                func runsTests(_ type: String) -> Bool {
+                    guard let declared = declaration(of: type) else { return false }
+                    let files = [declared, declarations]
+                    if files.contains(where: { $0.swiftTestingTypes.contains(type) }) { return true }
+                    guard isTestCase(type, visiting: []) else { return false }
+                    if files.contains(where: { $0.testTypes.contains(type) }) { return true }
+                    // (isTestCase has shown that the chain ends; a Quick spec makes its tests from its own spec())
+                    guard let first = declared.classes.first(where: { $0.name == type }).flatMap({ superclass(of: $0) }) else { return false }
+                    return Self.specBases.contains(first) || runsTests(first)
+                }
+                let selectedHere = Set(declarations.types.keys.filter { runsTests($0) })
                 func offered(_ entries: [String]) -> [String] {
                     entries.filter { entry in
                         let words = entry.split(separator: " ", maxSplits: 1).map(String.init)
