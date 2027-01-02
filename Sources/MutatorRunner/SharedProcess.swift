@@ -880,7 +880,7 @@ enum SharedProcess {
                 }
                 return .killed(failed: again.failed, tests: again.tests, seconds: end.seconds + again.seconds)
             case "pass":
-                return .alone("it failed once in the shared process and passed when run again right after the tests had passed without mutants: the first failure came from state left by an earlier mutant")
+                return .alone("it failed once in the shared process and passed when run again right after the tests had passed without mutants: the first failure came from state left by an earlier mutant, or from a result of the tests that differs from run to run with the mutant, such as the order of a Set or Dictionary (#686)")
             default:
                 return .alone("the second run in the shared process was incomplete or ran a different number of tests")
             }

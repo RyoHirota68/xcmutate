@@ -414,10 +414,33 @@ import Testing
             #expect(strict.confirmationRuns == 2)
             #expect(strict.unconfirmedKills == 1)
             #expect(strict.warnings.filter { $0.kind == "unconfirmedKill" }.map(\.key) == [ConfigJournalAndReportTests.mutant(1).key])
-            // No test failed outside a reach (there is none): the leftover is the one cause named
-            #expect(strict.results[1]?.detail?.hasSuffix("passed: the first failure came from state left by an earlier run") == true,
+            // No test failed outside a reach (there is none): the leftover is named, and a result that differs from
+            // run to run with the mutant (#686)
+            let hashing = "a result of the tests that differs from run to run with the mutant, such as the order of a Set or Dictionary under Swift's random hashing, which can differ even between two dictionaries of one process"
+            #expect(strict.results[1]?.detail?.hasSuffix("passed: the first failure came from state left by an earlier run or \(hashing)") == true,
                     "\(strict.results[1]?.detail ?? "")")
-            #expect(strict.warnings.first { $0.kind == "unconfirmedKill" }?.message.hasSuffix("the first failure came from state that an earlier run left behind.") == true)
+            #expect(strict.warnings.first { $0.kind == "unconfirmedKill" }?.message.hasSuffix("the first failure came from state that an earlier run left behind or \(hashing) (docs/results.md, \"When a verdict changes from run to run\").") == true,
+                    "\(strict.warnings.first { $0.kind == "unconfirmedKill" }?.message ?? "")")
+            // Only tests outside the reach failed: a test that does not always pass too, and the order of the hashing
+            // still, since a test outside the reach can detect the mutant through what a test of the reach left in
+            // the process (#559)
+            #expect(MutantExecutor.notRepeatedCauses(outsideReach: true, incomplete: false, crash: false, leftoverPossible: true).detail
+                == "state left by an earlier run, a test outside its reach that does not always pass or \(hashing)")
+            // A Crash that did not crash again: a test host that ended for another reason was not seen either
+            let crash = MutantExecutor.notRepeatedCauses(outsideReach: false, incomplete: false, crash: true, leftoverPossible: true)
+            #expect(crash.detail == "state left by an earlier run, \(hashing) or a test host that ended for another reason (another process stopping it, a simulator being restarted)")
+            #expect(crash.warning.hasPrefix("state that an earlier run left behind, \(hashing) or a test host that ended"))
+            // Right after a passing run without mutants (a Crash is repeated also then), nothing was left: not named
+            #expect(MutantExecutor.notRepeatedCauses(outsideReach: false, incomplete: false, crash: true, leftoverPossible: false).detail
+                == "\(hashing) or a test host that ended for another reason (another process stopping it, a simulator being restarted)")
+            // so too for a Crash outside the reach that did not crash again, in its detail and its warning
+            let host = "a test host that ended for another reason (another process stopping it, a simulator being restarted)"
+            #expect(MutantExecutor.outsideReachCause(leftoverPossible: false, crash: true) == "the failure came from a test that does not always pass, \(hashing) or \(host)")
+            #expect(MutantExecutor.outsideReachCause(leftoverPossible: true, crash: false) == "the failure came from a test that does not always pass, state that an earlier run left behind or \(hashing)")
+            #expect(MutantExecutor.reportedCause(false, crash: true, leftoverPossible: true).hasSuffix("\(hashing) or \(host)"))
+            // The warning and the detail name the same causes
+            #expect(MutantExecutor.reportedCause(false, crash: false, leftoverPossible: false) == MutantExecutor.outsideReachCause(leftoverPossible: false, crash: false))
+            #expect(MutantExecutor.listed([]) == "" && MutantExecutor.listed(["a"]) == "a" && MutantExecutor.listed(["a", "b"]) == "a or b")
             #expect(strict.results[2]?.detail?.contains("confirmed") == true)
             #expect(strict.results[2]?.attempts == 2)
         }

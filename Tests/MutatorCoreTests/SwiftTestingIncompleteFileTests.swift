@@ -779,8 +779,8 @@ struct SwiftTestingIncompleteFileTests {
         #expect(!MutantExecutor.unnamedFailureNotRepeated.contains("not the mutant's doing"))
         #expect(MutantExecutor.unnamedSuitesNote(true) == "; the suites of the failed tests that are not named are not known")
         #expect(MutantExecutor.unnamedSuitesNote(false) == "")
-        #expect(MutantExecutor.reportedCause(true) == MutantExecutor.unnamedFailureNotRepeated)
-        #expect(MutantExecutor.reportedCause(false) == "the failure came from a test that does not always pass, or from state that an earlier run left behind")
+        #expect(MutantExecutor.reportedCause(true, crash: true, leftoverPossible: true) == MutantExecutor.unnamedFailureNotRepeated)
+        #expect(MutantExecutor.reportedCause(false, crash: false, leftoverPossible: true) == "the failure came from a test that does not always pass, state that an earlier run left behind or a result of the tests that differs from run to run with the mutant, such as the order of a Set or Dictionary under Swift's random hashing, which can differ even between two dictionaries of one process")
         #expect(MutantExecutor.flakyCause(true) == "a test that does not always pass (the suites of the failed tests that are not named are not known)")
         #expect(MutantExecutor.flakyCause(false) == "a test outside its reach that does not always pass")
         // The run that decided is the last one
