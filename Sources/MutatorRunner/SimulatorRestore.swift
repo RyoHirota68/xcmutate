@@ -307,16 +307,16 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
         }
         let keychain = device.appendingPathComponent("Library/Keychains/keychain-2-debug.db")
         if FileManager.default.fileExists(atPath: keychain.path) {
-            let rows = Self.sqlite(keychain.path, "select agrp,count(*),max(mdat) from genp group by agrp union all select 'inet',count(*),max(mdat) from inet union all select 'keys',count(*),max(mdat) from keys",
+            let rows = Self.sqliteOnACopy(keychain, "select agrp,count(*),max(mdat) from genp group by agrp union all select 'inet',count(*),max(mdat) from inet union all select 'keys',count(*),max(mdat) from keys",
                                    interruptedBy: nil)
-            print["keychain"] = hash(rows.map { "\($0.status) \($0.output)" } ?? "unreadable")
+            print["keychain"] = Self.answered(rows, hash)
         }
         print["pasteboard"] = readPasteboard().value
         let tcc = device.appendingPathComponent("Library/TCC/TCC.db")
         if FileManager.default.fileExists(atPath: tcc.path) {
-            let rows = Self.sqlite(tcc.path, "select service||'='||auth_value from access where client='\(bundleIdentifier.replacingOccurrences(of: "'", with: "''"))' order by service",
+            let rows = Self.sqliteOnACopy(tcc, "select service||'='||auth_value from access where client='\(bundleIdentifier.replacingOccurrences(of: "'", with: "''"))' order by service",
                                    interruptedBy: nil)
-            print["privacy permissions"] = hash(rows.map { "\($0.status) \($0.output)" } ?? "unreadable")
+            print["privacy permissions"] = Self.answered(rows, hash)
         }
         // Pending and delivered notifications of this app (the folder holds the system's own files too)
         print["notifications"] = listing(device.appendingPathComponent("Library/UserNotifications"), only: bundleIdentifier)
@@ -332,7 +332,7 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
             // The first query that the database answers; the later ones are for a schema without what it needs
             var value = Self.unreadable
             for query in queries {
-                guard let rows = Self.sqlite(file.path, query, interruptedBy: nil), rows.status == 0 else { continue }
+                guard let rows = Self.sqliteOnACopy(file, query, interruptedBy: nil), rows.status == 0 else { continue }
                 value = rows.output.trimmingCharacters(in: .whitespacesAndNewlines)
                 break
             }
@@ -581,6 +581,37 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
         let arguments = ["/usr/bin/sqlite3"] + (readOnly ? ["-readonly"] : []) + [database, query]
         guard let answer = try? Subprocess.captureSeparately(arguments, timeout: 30, interruptedBy: stop) else { return nil }
         return (answer.status, String(decoding: answer.output, as: UTF8.self))
+    }
+
+    /// What sqlite3 answers to `query` on a copy of `database` with its journals, nil when the copy or sqlite3 could not
+    /// be made or started. The restore stops the simulator's daemons, and one stopped in a transaction leaves a hot
+    /// rollback journal (`-journal`) behind: a read-only connection cannot roll it back and fails ("attempt to write a
+    /// readonly database"), as it did in about one read in twenty of the keychain on the macOS runner of GitHub Actions
+    /// (#699). The copy is rolled back as the daemon will do when it starts again, and the simulator's files stay as
+    /// they are. The `-shm` index is left out: sqlite3 builds it again from the `-wal` file.
+    static func sqliteOnACopy(_ database: URL, _ query: String, interruptedBy stop: RunStop?) -> (status: Int32, output: String)? {
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent("\(ToolInfo.name)-database-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: directory) }
+        let copy = directory.appendingPathComponent(database.lastPathComponent)
+        guard fm.fileExists(atPath: database.path) else { return nil }
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            for suffix in ["", "-wal", "-journal"] where fm.fileExists(atPath: database.path + suffix) {
+                try fm.copyItem(atPath: database.path + suffix, toPath: copy.path + suffix)
+            }
+        } catch {
+            return nil
+        }
+        return sqlite(copy.path, query, readOnly: false, interruptedBy: stop)
+    }
+
+    /// The value of sqlite3's answer `rows`: `value` of its output, or `unreadable` (a difference for `putBack`) when
+    /// sqlite3 could not be started or failed, whatever it said: the same failure before and after a test says nothing
+    /// about what the test left.
+    static func answered(_ rows: (status: Int32, output: String)?, _ value: (String) -> String) -> String {
+        guard let rows, rows.status == 0 else { return unreadable }
+        return value(rows.output)
     }
 
     /// The type that the simulator's `dtpasteboardd` gives every item it copies from the Mac's pasteboard. It does

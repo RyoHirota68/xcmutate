@@ -422,6 +422,83 @@ struct SimulatorRestoreTests {
         #expect(answer.output == "7\n")
     }
 
+    /// Runs the sqlite3 commands `script` on `database` in one connection (its dot commands too, such as `.shell`, which
+    /// copies the files while a transaction or a write-ahead log is open).
+    static func sqliteScript(_ database: String, _ script: String, in directory: URL) throws {
+        let file = directory.appendingPathComponent("script-\(UUID().uuidString).sql")
+        try Data(script.utf8).write(to: file)
+        let outcome = try Subprocess.capture(["/bin/sh", "-c", "cd \"$2\" && /usr/bin/sqlite3 \"$0\" < \"$1\"", database, file.path, directory.path],
+                                             timeout: 60, interruptedBy: nil)
+        #expect(outcome.status == 0, "\(outcome.output)")
+    }
+
+    /// A database that a daemon left in a transaction when the restore stopped it, with a hot rollback journal: a
+    /// read-only connection fails on it (#699), and the copy that `sqliteOnACopy` reads is rolled back to what the
+    /// daemon will find when it starts again. The database itself is left as it was.
+    @Test func aDatabaseWithAHotJournalIsReadFromARolledBackCopy() throws {
+        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/sqlite3") else { return }
+        let directory = Scratch.unique("restore-hot-journal")
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("stopped"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // In a transaction that changes more pages than the cache holds, so that some reach the file and the journal
+        // is hot, the files are copied as a stopped daemon leaves them
+        try Self.sqliteScript("live.db", """
+            pragma journal_mode = delete;
+            create table genp (agrp text, mdat integer);
+            insert into genp with recursive n(value) as (select 1 union all select value + 1 from n where value < 2000) select 'group', value from n;
+            pragma cache_size = 1;
+            pragma cache_spill = 1;
+            begin;
+            update genp set agrp = agrp || hex(randomblob(500));
+            update genp set agrp = substr(agrp, 1, 5);
+            .shell cp live.db stopped/keychain-2-debug.db && cp live.db-journal stopped/keychain-2-debug.db-journal
+            rollback;
+            """, in: directory)
+        let database = directory.appendingPathComponent("stopped/keychain-2-debug.db")
+        let query = "select agrp, count(*) from genp group by agrp"
+
+        let readOnly = try #require(SimulatorRestore.sqlite(database.path, query, interruptedBy: nil))
+        #expect(readOnly.status != 0)
+        let copied = try #require(SimulatorRestore.sqliteOnACopy(database, query, interruptedBy: nil))
+        #expect(copied.status == 0)
+        #expect(copied.output == "group|2000\n")
+        // The stopped daemon's files are not touched: the journal is still there for the daemon
+        #expect(FileManager.default.fileExists(atPath: database.path + "-journal"))
+        #expect(try #require(SimulatorRestore.sqlite(database.path, query, interruptedBy: nil)).status != 0)
+        // A database that is not there is not read (sqlite3 would make an empty one)
+        #expect(SimulatorRestore.sqliteOnACopy(directory.appendingPathComponent("missing.db"), query, interruptedBy: nil) == nil)
+        #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("missing.db").path))
+    }
+
+    /// A database in write-ahead mode: its `-wal` file, where the last changes are, is copied with it.
+    @Test func aDatabaseIsCopiedWithItsWriteAheadLog() throws {
+        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/sqlite3") else { return }
+        let directory = Scratch.unique("restore-wal")
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("stopped"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Self.sqliteScript("live.db", """
+            pragma journal_mode = wal;
+            pragma wal_autocheckpoint = 0;
+            create table access (service text);
+            insert into access values ('camera');
+            .shell cp live.db stopped/TCC.db && cp live.db-wal stopped/TCC.db-wal && cp live.db-shm stopped/TCC.db-shm
+            """, in: directory)
+        let database = directory.appendingPathComponent("stopped/TCC.db")
+        let copied = try #require(SimulatorRestore.sqliteOnACopy(database, "select service from access", interruptedBy: nil))
+        #expect(copied.status == 0)
+        #expect(copied.output == "camera\n")
+    }
+
+    /// A failed read of the keychain or the privacy permissions is unreadable, which never stands for the snapshot,
+    /// and not a value of what sqlite3 said: two failures, even the same one, are a difference.
+    @Test func aFailedAnswerIsUnreadable() {
+        #expect(SimulatorRestore.answered((0, "a|1\n"), { "[\($0)]" }) == "[a|1\n]")
+        #expect(SimulatorRestore.answered((0, ""), { "[\($0)]" }) == "[]")
+        #expect(SimulatorRestore.answered((8, ""), { "[\($0)]" }) == SimulatorRestore.unreadable)
+        #expect(SimulatorRestore.answered((137, "a|1\n"), { "[\($0)]" }) == SimulatorRestore.unreadable)
+        #expect(SimulatorRestore.answered(nil, { "[\($0)]" }) == SimulatorRestore.unreadable)
+    }
+
     /// A database without the tables of the query (another runtime's schema): sqlite3 fails, and the fingerprint
     /// uses the next query (all the items) instead of the error text.
     @Test func calendarQueryFailsWithoutTheStoreTable() throws {
