@@ -1116,6 +1116,41 @@ struct LimitsAndReportingTests {
         #expect(selection == .suites(["AppTests/CartTests", "AppTests/PriceTests"], newSuites: []))
     }
 
+    /// `--select-tests impact`: a type holds tests only by what the test files show (a protocol or class of the fixed lists
+    /// that another file extends with methods named test… holds none, nor does a type that XCTest does not run), a class
+    /// under a test-file class without a superclass cannot be told, and every changed file is read to its end (#659).
+    @Test func anImpactMapTakesOnlyWhatHoldsTestsAndReadsEveryFile() {
+        let map = ImpactMap(tool: "0", commit: "abc", dirty: true, suites: [], files: [:], wholeSuites: true)
+        let common: [String: String] = [
+            "AppTests/EquatableChecks.swift": "import XCTest\nimport Testing\nextension Equatable { @Test func same() {} }",
+            "AppTests/EquatableValues.swift": "import XCTest\nextension Hashable { func testValue() {} }",
+            "AppTests/Helper.swift": "import XCTest\nstruct Helper {}\nextension Helper { func testValue() {} }",
+            "AppTests/Root.swift": "import XCTest\nclass Root {}",
+            "AppTests/Framework.swift": "import XCTest\nextension XCTestCase { func testShared() {} }\nextension NSObject { func testOther() {} }",
+            "AppTests/Protocol.swift": "import XCTest\nextension Comparable { func testOrder() {} }",
+            "AppTests/ZHelper.swift": "import XCTest\nstruct Builder {}",
+        ]
+        func select(_ files: [String], _ declaration: String = "") -> ImpactMap.Selection {
+            let sources = common.merging(["AppTests/Changed.swift": "import XCTest\nimport Testing\n@Suite struct S { @Test func a() {} }\n" + declaration]) { first, _ in first }
+            return map.selection(changed: files, source: { sources[$0] }, testTargets: ["AppTests"], testFiles: Array(sources.keys))
+        }
+        // Extending a type that holds no tests with a helper adds no suite
+        for helper in ["extension Equatable { func helper() {} }", "extension Hashable { func helper() {} }", "extension Helper { func other() {} }",
+                       "extension Unknown { func helper() {} }"] {
+            #expect(select(["AppTests/Changed.swift"], helper) == .suites(["AppTests/S"], newSuites: ["S"]), "\(helper)")
+        }
+        guard case let .all(root) = select(["AppTests/Changed.swift"], "final class SubTests: Root {}") else { Issue.record("a class under Root was left out"); return }
+        #expect(root.contains { $0.contains("declares the class SubTests") }, "\(root)")
+        // Every type of the fixed lists that the file extends with methods named test…, and the files after it
+        guard case let .all(framework) = select(["AppTests/AGone.swift", "AppTests/Framework.swift", "AppTests/Protocol.swift", "AppTests/ZHelper.swift"]) else {
+            Issue.record("a framework extension chose suites"); return
+        }
+        #expect(framework.count == 3, "\(framework)")
+        #expect(framework.first?.contains("to NSObject, XCTestCase:") == true, "\(framework)")
+        #expect(framework.dropFirst().first?.contains("adds methods named test… to Comparable") == true, "\(framework)")
+        #expect(framework.last?.hasPrefix("AppTests/ZHelper.swift") == true, "\(framework)")
+    }
+
     /// `--stop-when-gate-decided`: the gates' result is decided when no result of the mutants still to come can change it.
     @Test func aGateIsDecidedWhenTheMutantsStillToComeCannotChangeIt() {
         let results = ConfigJournalAndReportTests.report([(.killed, "A.swift"), (.killed, "A.swift"), (.survived, "A.swift"), (.notReached, "B.swift")]).results
