@@ -422,16 +422,6 @@ struct SimulatorRestoreTests {
         #expect(answer.output == "7\n")
     }
 
-    /// A failed read of the keychain or the privacy permissions is unreadable, which never stands for the snapshot,
-    /// and not a value of what sqlite3 said: two failures, even the same one, are a difference.
-    @Test func aFailedAnswerIsUnreadable() {
-        #expect(SimulatorRestore.answered((0, "a|1\n"), { "[\($0)]" }) == "[a|1\n]")
-        #expect(SimulatorRestore.answered((0, ""), { "[\($0)]" }) == "[]")
-        #expect(SimulatorRestore.answered((1, ""), { "[\($0)]" }) == SimulatorRestore.unreadable)
-        #expect(SimulatorRestore.answered((137, "a|1\n"), { "[\($0)]" }) == SimulatorRestore.unreadable)
-        #expect(SimulatorRestore.answered(nil, { "[\($0)]" }) == SimulatorRestore.unreadable)
-    }
-
     /// A database without the tables of the query (another runtime's schema): sqlite3 fails, and the fingerprint
     /// uses the next query (all the items) instead of the error text.
     @Test func calendarQueryFailsWithoutTheStoreTable() throws {

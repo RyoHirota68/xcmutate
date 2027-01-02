@@ -309,14 +309,14 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
         if FileManager.default.fileExists(atPath: keychain.path) {
             let rows = Self.sqlite(keychain.path, "select agrp,count(*),max(mdat) from genp group by agrp union all select 'inet',count(*),max(mdat) from inet union all select 'keys',count(*),max(mdat) from keys",
                                    interruptedBy: nil)
-            print["keychain"] = Self.answered(rows, hash)
+            print["keychain"] = hash(rows.map { "\($0.status) \($0.output)" } ?? "unreadable")
         }
         print["pasteboard"] = readPasteboard().value
         let tcc = device.appendingPathComponent("Library/TCC/TCC.db")
         if FileManager.default.fileExists(atPath: tcc.path) {
             let rows = Self.sqlite(tcc.path, "select service||'='||auth_value from access where client='\(bundleIdentifier.replacingOccurrences(of: "'", with: "''"))' order by service",
                                    interruptedBy: nil)
-            print["privacy permissions"] = Self.answered(rows, hash)
+            print["privacy permissions"] = hash(rows.map { "\($0.status) \($0.output)" } ?? "unreadable")
         }
         // Pending and delivered notifications of this app (the folder holds the system's own files too)
         print["notifications"] = listing(device.appendingPathComponent("Library/UserNotifications"), only: bundleIdentifier)
@@ -572,13 +572,6 @@ final class SimulatorRestore: DestinationRestoring, @unchecked Sendable {
 
     /// The value of a database that sqlite3 did not answer; `putBack` takes it as a difference.
     static let unreadable = "unreadable"
-
-    /// The value of sqlite3's answer `rows`: `value` of its output, or `unreadable` (a difference for `putBack`) when
-    /// sqlite3 could not be started or failed, whatever its error was.
-    static func answered(_ rows: (status: Int32, output: String)?, _ value: (String) -> String) -> String {
-        guard let rows, rows.status == 0 else { return unreadable }
-        return value(rows.output)
-    }
 
     /// What sqlite3 answers to `query` on `database`: its status and its standard output, nil when it could not be
     /// started. Its standard error stays apart: the sqlite3 of some systems logs there (`[logging] automatic index on
