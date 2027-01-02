@@ -42,6 +42,9 @@ public struct DeclaredClass: Sendable, Equatable, Hashable {
     /// The first inherited name was written with a module or an outer type (`TestKit.ContractTests`): the plain name
     /// may be another type of the tree.
     public var firstInheritedQualified = false
+    /// Declared with generic parameters: the Objective-C runtime does not see its methods, so XCTest runs none of them
+    /// in it (a subclass that fixes the parameters runs them).
+    public var isGeneric = false
 }
 
 public struct TestDeclarations: Sendable, Equatable {
@@ -124,7 +127,7 @@ public struct TestDeclarations: Sendable, Equatable {
                 result.classes.append(DeclaredClass(name: node.name.text, firstInherited: first, objcRenamed: objcRenamed,
                                                     isFinal: node.modifiers.contains { $0.name.text == "final" },
                                                     isPrivate: node.modifiers.contains { ["private", "fileprivate"].contains($0.name.text) },
-                                                    firstInheritedQualified: qualified))
+                                                    firstInheritedQualified: qualified, isGeneric: node.genericParameterClause != nil))
                 classDepth += 1
                 return .visitChildren
             }
@@ -165,15 +168,9 @@ public struct TestDeclarations: Sendable, Equatable {
                 if classDepth > 0, node.name.text.hasPrefix("test") { result.declaresTests = true }
                 if isTest || (classDepth > 0 && node.name.text.hasPrefix("test")), let type = typeStack.last { result.testTypes.insert(type) }
                 if isTest, let type = typeStack.last { result.swiftTestingTypes.insert(type) }
-                // XCTest runs an instance method of the type named test… without parameters, generic parameters or a
-                // result, that Objective-C sees; not a function inside a body
-                let modifiers = node.modifiers.map(\.name.text)
-                let result = node.signature.returnClause?.type.trimmedDescription
-                if node.name.text.hasPrefix("test"), node.signature.parameterClause.parameters.isEmpty, node.genericParameterClause == nil,
-                   result == nil || result == "Void" || result == "()", !attributeNames(node.attributes).contains("nonobjc"),
-                   !modifiers.contains("static"), !modifiers.contains("class"), node.parent?.parent?.parent?.is(MemberBlockSyntax.self) == true,
-                   let type = typeStack.last {
-                    self.result.xctestTypes.insert(type)
+                // (a member of the type, not a function inside a body)
+                if TestDeclarations.isXCTestMethod(node), node.parent?.parent?.parent?.is(MemberBlockSyntax.self) == true, let type = typeStack.last {
+                    result.xctestTypes.insert(type)
                 }
                 return .visitChildren
             }
@@ -204,10 +201,8 @@ public struct TestDeclarations: Sendable, Equatable {
                         return attribute.attributeName.trimmedDescription
                     }
                     let modifiers = function.modifiers.map(\.name.text)
-                    // XCTest runs instance methods named test… without parameters, of classes only
-                    let isTest = names.contains { $0 == "Test" || $0 == "Testing.Test" }
-                        || (isClass && function.name.text.hasPrefix("test") && function.signature.parameterClause.parameters.isEmpty
-                            && !modifiers.contains("static") && !modifiers.contains("class"))
+                    // XCTest runs such methods of classes only
+                    let isTest = names.contains { $0 == "Test" || $0 == "Testing.Test" } || (isClass && TestDeclarations.isXCTestMethod(function))
                     if isTest || hidden(function.modifiers) || modifiers.contains("override") { continue }
                     result.sharedDeclarations.append("\(type).\(function.name.text)")
                 } else if let variable = decl.as(VariableDeclSyntax.self) {
@@ -267,6 +262,23 @@ public struct TestDeclarations: Sendable, Equatable {
             }
         }
         return result
+    }
+
+    /// Whether XCTest runs the method in a test case: an instance method named test… without parameters, generic
+    /// parameters, a result (other than `Void`) or typed throws, whose Objective-C selector is its name (no `@nonobjc`,
+    /// no `@objc(name)`).
+    static func isXCTestMethod(_ function: FunctionDeclSyntax) -> Bool {
+        let modifiers = function.modifiers.map(\.name.text)
+        let result = function.signature.returnClause?.type.trimmedDescription
+        let objcNamed = function.attributes.contains { element in
+            guard case let .attribute(attribute) = element else { return false }
+            let name = attribute.attributeName.trimmedDescription
+            return name == "nonobjc" || (name == "objc" && attribute.arguments != nil)
+        }
+        return function.name.text.hasPrefix("test") && function.signature.parameterClause.parameters.isEmpty
+            && function.genericParameterClause == nil && (result == nil || result == "Void" || result == "()")
+            && function.signature.effectSpecifiers?.throwsClause?.type == nil && !objcNamed
+            && !modifiers.contains("static") && !modifiers.contains("class")
     }
 
     /// The tokens that start on the given lines, joined by a space: the text of a declaration without comments,

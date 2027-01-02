@@ -310,8 +310,8 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                           aliases[declared.firstInherited ?? ""] == nil, let first = superclass(of: declared), !visiting.contains(first) else { return false }
                     return first == "XCTestCase" || Self.specBases.contains(first) || isTestCase(first, visiting: visiting.union([type]))
                 }
-                /// Whether a type runs tests of its own declaration or of this file, or inherits them from such a class.
-                func runsTests(_ type: String) -> Bool {
+                /// Whether a type holds tests of its own declaration or of this file, or inherits them from such a class.
+                func holdsTests(_ type: String) -> Bool {
                     guard let declared = declaration(of: type) else { return false }
                     let files = [declared, declarations]
                     if files.contains(where: { $0.swiftTestingTypes.contains(type) }) { return true }
@@ -319,13 +319,18 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                     if files.contains(where: { $0.xctestTypes.contains(type) }) { return true }
                     // (isTestCase has shown that the chain ends; a Quick spec makes its tests from its own spec())
                     guard let first = declared.classes.first(where: { $0.name == type }).flatMap({ superclass(of: $0) }) else { return false }
-                    return Self.specBases.contains(first) || runsTests(first)
+                    return Self.specBases.contains(first) || holdsTests(first)
+                }
+                /// A generic class runs no tests under its own name
+                func isGeneric(_ type: String) -> Bool { declaration(of: type)?.classes.contains { $0.name == type && $0.isGeneric } == true }
+                func runsTests(_ type: String) -> Bool {
+                    holdsTests(type) && !isGeneric(type)
                 }
                 // A type that the file only extends: selected when the file adds methods named test… to it, a class that
                 // runs them (the one declaration of the name may be of another target, as a type of a dependency may be
                 // what the file extends)
                 let selectedHere = conditional(file) ? [] : Set(declarations.types.keys.filter { type in
-                    declarations.declaredTypes.contains(type) ? runsTests(type) : declarations.xctestTypes.contains(type) && isTestCase(type, visiting: [])
+                    declarations.declaredTypes.contains(type) ? runsTests(type) : declarations.xctestTypes.contains(type) && isTestCase(type, visiting: []) && !isGeneric(type)
                 })
                 func offered(_ entries: [String]) -> [String] {
                     entries.filter { entry in

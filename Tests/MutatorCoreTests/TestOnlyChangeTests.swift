@@ -82,9 +82,16 @@ struct TestOnlyChangeTests {
             extension D { func testUser() -> Int { 1 }\n func testG<T>() {}\n @nonobjc func testN() {}\n func make() { func testLocal() {} } }
             extension E { func testUnit() -> () {} }
             extension F { func testVoid2() -> Void {} }
+            extension G { @objc(verifyLayout) func testLayout() {}\n func testParse() throws(ParseError) {} }
+            extension H { @objc func testShown() {} }\n            extension I { func testThrows() throws {} }
+            class Generic<T>: XCTestCase { func testRoundTrip() {} }
             """)
-        #expect(runs.xctestTypes == ["A", "E", "F"])
-        #expect(runs.testTypes == ["A", "B", "C", "D", "E", "F"])
+        #expect(runs.xctestTypes == ["A", "E", "F", "H", "I", "Generic"])
+        #expect(runs.testTypes == ["A", "B", "C", "D", "E", "F", "G", "H", "I", "Generic"])
+        #expect(runs.classes.map { ($0.name, $0.isGeneric) }.filter(\.1).map(\.0) == ["Generic"])
+        // What other files can use of a test class: its methods that XCTest does not run
+        let members = TestDeclarations.scan(source: "class FixtureTests: XCTestCase { func testableFixture() -> Int { 1 }\n func testA() {} }")
+        #expect(members.sharedDeclarations == ["FixtureTests.testableFixture"])
     }
 
     @Test func aChangedTestFileNamesItsTestsAndTarget() {

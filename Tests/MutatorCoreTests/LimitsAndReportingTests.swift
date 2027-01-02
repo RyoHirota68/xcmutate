@@ -1028,6 +1028,14 @@ struct LimitsAndReportingTests {
         let staticOnly = common.merging(["AppTests/Changed.swift": "import XCTest\nimport Testing\n@Suite struct S { @Test func a() {} }\nfinal class Fix: XCTestCase { static func testUser() -> Int { 1 } }"]) { _, new in new }
         #expect(map.selection(changed: ["AppTests/Changed.swift"], source: { staticOnly[$0] }, testTargets: ["AppTests"], testFiles: Array(staticOnly.keys), declaredOnceInTree: { _ in true })
                 .reasonsEnd(with: "AppTests/Changed.swift declares Fix.testUser besides its suites, which other files can use: a suite that is not selected may use it"))
+        // A generic class runs no tests under its own name (a class that fixes its parameters does)
+        let generic = common.merging(["AppTests/Changed.swift": "import XCTest\nimport Testing\n@Suite struct S { @Test func a() {} }\nclass ContractTests<T>: XCTestCase { func testRoundTrip() {}\n static func sample() -> Int { 1 } }"]) { _, new in new }
+        #expect(map.selection(changed: ["AppTests/Changed.swift"], source: { generic[$0] }, testTargets: ["AppTests"], testFiles: Array(generic.keys), declaredOnceInTree: { _ in true })
+                .reasonsEnd(with: "AppTests/Changed.swift declares ContractTests.sample besides its suites, which other files can use: a suite that is not selected may use it"))
+        let genericBase = common.merging(["AppTests/Contract.swift": "import XCTest\nclass ContractTests<T>: XCTestCase { func testRoundTrip() {} }",
+                                          "AppTests/Changed.swift": "import XCTest\nextension ContractTests { func testMore() {}\n static func sample() -> Int { 1 } }\nfinal class IntContractTests: ContractTests<Int> { static func make() -> Int { 1 } }"]) { _, new in new }
+        #expect(map.selection(changed: ["AppTests/Changed.swift"], source: { genericBase[$0] }, testTargets: ["AppTests"], testFiles: Array(genericBase.keys), declaredOnceInTree: { _ in true })
+                .reasonsEnd(with: "AppTests/Changed.swift declares extension ContractTests besides its suites, which other files can use: a suite that is not selected may use it"))
         // Names in backticks are the plain names
         let escaped = common.merging(["AppTests/Changed.swift": "import XCTest\nextension `BaseTests` { func testMore() {}\n static func make() -> Int { 1 } }"]) { _, new in new }
         #expect(map.selection(changed: ["AppTests/Changed.swift"], source: { escaped[$0] }, testTargets: ["AppTests"], testFiles: Array(escaped.keys), declaredOnceInTree: { _ in true })
