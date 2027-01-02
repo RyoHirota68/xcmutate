@@ -211,7 +211,7 @@ Everything else in a closure (`VStack { … }`, `map { transform($0) }`, a closu
 |---------------|-----------|
 | (not a candidate) | Statements at file top level, and in closure bodies other than those described above; compound assignments such as `i += 1` |
 | `result-builder` | Statements inside a result builder: a declaration with an attribute that names a `@resultBuilder` type declared anywhere in the project or whose name ends in `Builder`, and `var body: some …` |
-| `implicit-return` | The single expression of a body that returns a value, and the value of each branch when the body is one `switch` / `if` expression (`var title: String { switch self { case .home: text("Home") … } }`) |
+| `implicit-return` | The single expression of a body that returns a value, and the value of each branch when the body is one `switch` / `if` expression (`var title: String { switch self { case .home: text("Home") … } }`). A body that is one `#if` block counts as the clause that is compiled: the single expression of each clause too (nested `#if` as well) |
 | `never-returning` | `fatalError` and the like; functions declared `-> Never` in any file of the project; and any call that a value-returning body ends with on some path (it cannot return, or the original would not compile: this covers a `-> Never` function of another module) |
 | `initializer-delegation` | `super.init` / `self.init` |
 | `arid-call` | Logging, `layoutIfNeeded` and the like, and your `aridCalls` |

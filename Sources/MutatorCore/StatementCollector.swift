@@ -107,6 +107,8 @@ extension ExclusionRules {
 
         // The statement that a value-returning body ends with on some path. Without it that path would fall off the
         // end of the body, so the body would not compile even with all mutants off:
+        // - the body is the one statement (an implicit return), also when the body is one `#if` block and the statement
+        //   is the only one of its clause (#688);
         // - the body is one `if` / `switch` expression and the statement is the value of a branch
         //   (`var title: String { switch self { case .home: loc("Home") … } }`);
         // - otherwise the call does not return (a function declared `-> Never` in another module, or under a name
@@ -122,12 +124,6 @@ extension ExclusionRules {
 
         // The last statement (the value of that branch) of a branch of an if / switch expression such as `let x = if c { f() } else { 0 }`
         if isValueOfControlFlowExpression(item) {
-            return .implicitReturn
-        }
-
-        // The single expression of a value-returning function or getter whose body is one expression (nested blocks such as defer are not covered)
-        if let owner, let list = item.parent?.as(CodeBlockItemListSyntax.self), list.count == 1, returnsValue(owner),
-           isDirectBody(list, of: owner) {
             return .implicitReturn
         }
 
@@ -177,7 +173,7 @@ extension ExclusionRules {
         var current = item
         while true {
             guard let list = current.parent?.as(CodeBlockItemListSyntax.self), list.last?.id == current.id else { return nil }
-            if isDirectBody(list, of: owner) { return list.count == 1 }
+            if isBody(list, of: owner) { return list.count == 1 }
             guard let holder = branchHolder(of: list) else { return nil }
             current = holder
         }
@@ -225,6 +221,18 @@ extension ExclusionRules {
         // The `var x: T { expr }` shorthand
         if parent.is(AccessorBlockSyntax.self) { return parent.parent?.id == owner.id }
         return false
+    }
+
+    /// Whether the statement list is what the declaration's body consists of: the body itself, or a clause of an `#if`
+    /// block that is the only statement of such a list (nested `#if` too). After the compiler keeps one clause, that
+    /// clause's statements are the body, so its single expression is an implicit return (#688).
+    static func isBody(_ list: CodeBlockItemListSyntax, of owner: Syntax) -> Bool {
+        if isDirectBody(list, of: owner) { return true }
+        guard let clause = list.parent?.as(IfConfigClauseSyntax.self),
+              let block = clause.parent?.parent?.as(IfConfigDeclSyntax.self),
+              let item = block.parent?.as(CodeBlockItemSyntax.self),
+              let outer = item.parent?.as(CodeBlockItemListSyntax.self), outer.count == 1 else { return false }
+        return isBody(outer, of: owner)
     }
 
     static func isResultBuilderBody(_ owner: Syntax, options: GeneratorOptions) -> Bool {

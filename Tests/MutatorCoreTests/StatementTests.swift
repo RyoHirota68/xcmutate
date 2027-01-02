@@ -187,6 +187,56 @@ struct StatementTests {
         #expect(r.ignored.map(\.reason) == [.resultBuilder, .implicitReturn, .resultBuilder, .resultBuilder])
     }
 
+    /// A body that is one `#if` block: the single expression of each clause is the implicit return of the body that
+    /// the compiler keeps (#688), also in a nested `#if`. Removing it would leave the function without a return.
+    @Test func theSingleExpressionOfAClauseOfABodyThatIsOneIfConfigIsAnImplicitReturn() {
+        let r = statements("""
+        func measured(_ v: Int) -> Int {
+            #if DEBUG
+                wrap(v)
+            #else
+                wrap(v + 1)
+            #endif
+        }
+        func nested(_ v: Int) -> Int {
+            #if DEBUG
+                #if os(macOS)
+                    wrap(v)
+                #endif
+            #else
+                wrap(v)
+            #endif
+        }
+        func several(_ v: Int) -> Int {
+            #if DEBUG
+                log()
+                return wrap(v)
+            #else
+                wrap(v)
+            #endif
+        }
+        func noValue(_ v: Int) {
+            #if DEBUG
+                log()
+            #endif
+        }
+        func notAlone(_ v: Int) -> Int {
+            #if DEBUG
+                log()
+            #endif
+            return v
+        }
+        func wrap(_ v: Int) -> Int { v }
+        func log() {}
+
+        """)
+        let reasons = r.ignored.map { "\($0.start.line):\($0.reason.rawValue)" }
+        #expect(reasons == ["3:implicit-return", "5:implicit-return", "11:implicit-return", "14:implicit-return", "22:implicit-return"],
+                "\(reasons)")
+        // The statement before the last of a clause, a function without a value, and a body with more than the #if
+        #expect(r.mutants.map { "\($0.start.line):\($0.original)" } == ["19:log()", "27:log()", "32:log()"])
+    }
+
     @Test func voidSingleStatementBodyIsACandidate() {
         let r = statements("final class C { var v = 0; func set() { update() }; func update() { v += 1 } }\n")
         #expect(r.mutants.map(\.original) == ["update()"])

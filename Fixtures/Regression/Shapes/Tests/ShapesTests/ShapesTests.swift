@@ -31,6 +31,13 @@ final class ShapesTests: XCTestCase {
         XCTAssertEqual(screenScale(7), 7)
     }
 
+    func testWrapped() {
+        XCTAssertEqual(measured(3), 6)
+        XCTAssertEqual(measured(0), 200)
+        XCTAssertEqual(measuredNested(1), 100)
+        XCTAssertEqual(measuredNested(3), 6)
+    }
+
     func testInRange() {
         XCTAssertTrue(inRange(2, 8))
         XCTAssertFalse(inRange(1, 8))

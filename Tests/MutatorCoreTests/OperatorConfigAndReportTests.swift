@@ -165,10 +165,18 @@ struct BodyAndConditionOperatorTests {
         }
         func implicit(_ s: String) -> Int? { try? load(s) }
         func nonOptional(_ s: String) throws -> Int { try load(s) }
+        func wrapped(_ s: String) -> Int? {
+        #if os(iOS)
+            try? load(s)
+        #else
+            try? load(s + "!")
+        #endif
+        }
 
         """
         let result = only(.tryOptionalNil, source)
-        #expect(result.mutants.map(\.start.line) == [3, 4, 7, 10, 12])
+        // The clauses of a body that is one `#if` block are implicit returns too (#688)
+        #expect(result.mutants.map(\.start.line) == [3, 4, 7, 10, 12, 16, 18])
         #expect(result.mutants.allSatisfy { $0.replacement == "nil" })
         // With return-value on, `return try? load(s)` in an Optional function is left to return-value.
         let both = process(source, options: GeneratorOptions(operators: [.tryOptionalNil, .returnValue]))

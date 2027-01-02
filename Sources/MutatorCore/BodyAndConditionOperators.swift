@@ -137,11 +137,12 @@ final class BodyAndConditionOperatorCollector: SyntaxVisitor {
         guard options.operators.contains(.tryOptionalNil), node.questionOrExclamationMark?.tokenKind == .postfixQuestionMark,
               let parent = node.parent else { return .visitChildren }
         // As a statement, or assigned to `_`: the same as removing the statement (side-effect-removal).
-        // The exception is the single expression of a function or getter that returns a value (an implicit return).
+        // The exception is the single expression of a function or getter that returns a value (an implicit return), also
+        // of a clause of a body that is one `#if` block (#688).
         if let item = parent.as(CodeBlockItemSyntax.self) {
             guard let list = item.parent?.as(CodeBlockItemListSyntax.self), list.count == 1,
                   let owner = StatementCollector.bodyOwner(of: item), ExclusionRules.returnsValue(owner),
-                  ExclusionRules.isDirectBody(list, of: owner) else { return .visitChildren }
+                  ExclusionRules.isBody(list, of: owner) else { return .visitChildren }
         }
         if let infix = parent.as(InfixOperatorExprSyntax.self), infix.operator.is(AssignmentExprSyntax.self),
            infix.leftOperand.is(DiscardAssignmentExprSyntax.self) { return .visitChildren }
