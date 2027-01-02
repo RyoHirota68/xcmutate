@@ -165,10 +165,15 @@ public struct TestDeclarations: Sendable, Equatable {
                 if classDepth > 0, node.name.text.hasPrefix("test") { result.declaresTests = true }
                 if isTest || (classDepth > 0 && node.name.text.hasPrefix("test")), let type = typeStack.last { result.testTypes.insert(type) }
                 if isTest, let type = typeStack.last { result.swiftTestingTypes.insert(type) }
+                // XCTest runs an instance method of the type named test… without parameters, generic parameters or a
+                // result, that Objective-C sees; not a function inside a body
                 let modifiers = node.modifiers.map(\.name.text)
-                if node.name.text.hasPrefix("test"), node.signature.parameterClause.parameters.isEmpty,
-                   !modifiers.contains("static"), !modifiers.contains("class"), let type = typeStack.last {
-                    result.xctestTypes.insert(type)
+                let result = node.signature.returnClause?.type.trimmedDescription
+                if node.name.text.hasPrefix("test"), node.signature.parameterClause.parameters.isEmpty, node.genericParameterClause == nil,
+                   result == nil || result == "Void" || result == "()", !attributeNames(node.attributes).contains("nonobjc"),
+                   !modifiers.contains("static"), !modifiers.contains("class"), node.parent?.parent?.parent?.is(MemberBlockSyntax.self) == true,
+                   let type = typeStack.last {
+                    self.result.xctestTypes.insert(type)
                 }
                 return .visitChildren
             }

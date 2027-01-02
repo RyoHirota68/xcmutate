@@ -74,9 +74,17 @@ struct TestOnlyChangeTests {
         #expect(extended.swiftTestingTypes == ["Inner", "Plain"])
         #expect(extended.declaredTypes.isEmpty)
         // Methods that XCTest runs: instance methods named test… without parameters
-        let runs = TestDeclarations.scan(source: "class A: XCTestCase { func testA() {} }\nextension B { static func testUser() {}\n func testValue(_ x: Int) {} }\nextension C { class func testC() {} }\nfunc testTop() {}")
-        #expect(runs.xctestTypes == ["A"])
-        #expect(runs.testTypes == ["A", "B", "C"])
+        let runs = TestDeclarations.scan(source: """
+            class A: XCTestCase { func testA() {} }
+            extension B { static func testUser() {}\n func testValue(_ x: Int) {} }
+            extension C { class func testC() {} }
+            func testTop() {}
+            extension D { func testUser() -> Int { 1 }\n func testG<T>() {}\n @nonobjc func testN() {}\n func make() { func testLocal() {} } }
+            extension E { func testUnit() -> () {} }
+            extension F { func testVoid2() -> Void {} }
+            """)
+        #expect(runs.xctestTypes == ["A", "E", "F"])
+        #expect(runs.testTypes == ["A", "B", "C", "D", "E", "F"])
     }
 
     @Test func aChangedTestFileNamesItsTestsAndTarget() {
