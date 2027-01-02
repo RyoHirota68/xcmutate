@@ -125,9 +125,10 @@ extension ExclusionRules {
             return .implicitReturn
         }
 
-        // The single expression of a value-returning function or getter whose body is one expression (nested blocks such as defer are not covered)
+        // The single expression of a value-returning function or getter whose body is one expression (nested blocks such
+        // as defer are not covered), also inside a body that is one `#if` block (#688)
         if let owner, let list = item.parent?.as(CodeBlockItemListSyntax.self), list.count == 1, returnsValue(owner),
-           isDirectBody(list, of: owner) {
+           isBody(list, of: owner) {
             return .implicitReturn
         }
 
@@ -177,7 +178,7 @@ extension ExclusionRules {
         var current = item
         while true {
             guard let list = current.parent?.as(CodeBlockItemListSyntax.self), list.last?.id == current.id else { return nil }
-            if isDirectBody(list, of: owner) { return list.count == 1 }
+            if isBody(list, of: owner) { return list.count == 1 }
             guard let holder = branchHolder(of: list) else { return nil }
             current = holder
         }
@@ -225,6 +226,18 @@ extension ExclusionRules {
         // The `var x: T { expr }` shorthand
         if parent.is(AccessorBlockSyntax.self) { return parent.parent?.id == owner.id }
         return false
+    }
+
+    /// Whether the statement list is what the declaration's body consists of: the body itself, or a clause of an `#if`
+    /// block that is the only statement of such a list (nested `#if` too). After the compiler keeps one clause, that
+    /// clause's statements are the body, so its single expression is an implicit return (#688).
+    static func isBody(_ list: CodeBlockItemListSyntax, of owner: Syntax) -> Bool {
+        if isDirectBody(list, of: owner) { return true }
+        guard let clause = list.parent?.as(IfConfigClauseSyntax.self),
+              let block = clause.parent?.parent?.as(IfConfigDeclSyntax.self),
+              let item = block.parent?.as(CodeBlockItemSyntax.self),
+              let outer = item.parent?.as(CodeBlockItemListSyntax.self), outer.count == 1 else { return false }
+        return isBody(outer, of: owner)
     }
 
     static func isResultBuilderBody(_ owner: Syntax, options: GeneratorOptions) -> Bool {
