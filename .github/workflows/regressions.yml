@@ -136,7 +136,7 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: xcmutate
           path: .build/ci-tool
@@ -186,7 +186,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         # No batch may have left results (the build failed): the next step says which fixtures have none
         continue-on-error: true
         with:
