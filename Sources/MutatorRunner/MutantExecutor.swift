@@ -1515,10 +1515,20 @@ final class MutantExecutor: @unchecked Sendable {
         case .timeout: how = "the tests timed out"
         default: how = "no failed test is named"
         }
-        guard let detail, !detail.isEmpty else { return how }
+        guard let line = detail.flatMap(crashLine) else { return how }
         // The detail's own word for the crash is not said twice
-        let said = ["crashed: ", "Crash: "].first { detail.hasPrefix($0) }.map { String(detail.dropFirst($0.count)) } ?? detail
+        let said = line.hasPrefix("Crash: ") ? String(line.dropFirst("Crash: ".count)) : line
         return how + ": " + said
+    }
+
+    /// The first line of what a runner said about a crash, without its "crashed: ", cut at 300 characters: a result
+    /// bundle's text of a crash goes on with the underlying error and stack frames, and a warning is one line (#701).
+    /// nil when the first line is empty.
+    static func crashLine(_ text: String) -> String? {
+        guard let first = text.split(whereSeparator: \.isNewline).first.map(String.init), !first.isEmpty else { return nil }
+        var line = first.hasPrefix("crashed: ") ? String(first.dropFirst("crashed: ".count)) : first
+        if line.count > 300 { line = String(line.prefix(300)) + "…" }
+        return line
     }
 
     /// True for a Killed whose run that decided (the last of the observations, which `killedBy` comes from) did not
@@ -2205,11 +2215,8 @@ final class MutantExecutor: @unchecked Sendable {
         let crashed = Array(Set(crashes.filter(\.namesATest).map(\.test))).sorted()
         var words = "the test process crashed"
         if !crashed.isEmpty { words += " in " + crashed.prefix(3).joined(separator: ", ") + (crashed.count > 3 ? ", …" : "") }
-        // What the runner read about the crash (the tests that were running, the signal), without its "crashed: "
-        // Its first line: a result bundle's text of a crash goes on with stack frames
-        if let first = crashes.first?.message.split(whereSeparator: \.isNewline).first.map(String.init), !first.isEmpty {
-            var detail = first.hasPrefix("crashed: ") ? String(first.dropFirst("crashed: ".count)) : first
-            if detail.count > 300 { detail = String(detail.prefix(300)) + "…" }
+        // What the runner read about the crash (the tests that were running, the signal)
+        if let detail = crashes.first.flatMap({ crashLine($0.message) }) {
             words += ": " + detail
         }
         // The tests that failed besides the crash (an entry of the crash itself, such as the host's, is not one)

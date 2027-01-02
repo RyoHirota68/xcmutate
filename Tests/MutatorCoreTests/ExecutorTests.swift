@@ -468,6 +468,13 @@ import Testing
         #expect(MutantExecutor.firstFailureText(killedBy: [], incomplete: false, status: .crash, detail: nil) == "the test process crashed")
         #expect(MutantExecutor.firstFailureText(killedBy: [], incomplete: false, status: .timeout, detail: "exceeded 60s") == "the tests timed out: exceeded 60s")
         #expect(MutantExecutor.firstFailureText(killedBy: [], incomplete: false, status: .killed, detail: "") == "no failed test is named")
+        // A detail of several lines (a result bundle's text of a host crash): its first line, cut at 300 characters (#701)
+        #expect(MutantExecutor.firstFailureText(killedBy: [], incomplete: false, status: .crash,
+                                                detail: "Crash: App (123) encountered an error: Early unexpected exit\n(Underlying Error: the test runner crashed)\n0 frame")
+                == "the test process crashed: App (123) encountered an error: Early unexpected exit")
+        let long = String(repeating: "x", count: 400)
+        #expect(MutantExecutor.firstFailureText(killedBy: [], incomplete: false, status: .crash, detail: "crashed: " + long)
+                == "the test process crashed: " + String(repeating: "x", count: 300) + "…")
         // Failed tests that are not named keep their own words
         #expect(MutantExecutor.firstFailureText(killedBy: [], incomplete: true, status: .killed, detail: "x") == "no failed test is named")
     }
