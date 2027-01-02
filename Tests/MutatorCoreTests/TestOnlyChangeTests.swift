@@ -89,6 +89,7 @@ struct TestOnlyChangeTests {
         #expect(runs.xctestTypes == ["A", "E", "F", "H", "I", "Generic"])
         #expect(runs.testTypes == ["A", "B", "C", "D", "E", "F", "G", "H", "I", "Generic"])
         #expect(runs.classes.map { ($0.name, $0.isGeneric) }.filter(\.1).map(\.0) == ["Generic"])
+        #expect(runs.xctestDeclaredTypes == ["A", "Generic"])
         // What other files can use of a test class: its methods that XCTest does not run
         let members = TestDeclarations.scan(source: "class FixtureTests: XCTestCase { func testableFixture() -> Int { 1 }\n func testA() {} }")
         #expect(members.sharedDeclarations == ["FixtureTests.testableFixture"])

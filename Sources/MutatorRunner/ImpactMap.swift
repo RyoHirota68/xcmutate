@@ -316,13 +316,22 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                     let files = [declared, declarations]
                     if files.contains(where: { $0.swiftTestingTypes.contains(type) }) { return true }
                     guard isTestCase(type, visiting: []) else { return false }
-                    if files.contains(where: { $0.xctestTypes.contains(type) }) { return true }
+                    // (with a generic class along its chain, only methods of declarations: see xctestDeclaredTypes)
+                    let generic = genericInChain(type)
+                    if files.contains(where: { (generic ? $0.xctestDeclaredTypes : $0.xctestTypes).contains(type) }) { return true }
                     // (isTestCase has shown that the chain ends; a Quick spec makes its tests from its own spec())
                     guard let first = declared.classes.first(where: { $0.name == type }).flatMap({ superclass(of: $0) }) else { return false }
                     return Self.specBases.contains(first) || holdsTests(first)
                 }
                 /// A generic class runs no tests under its own name
                 func isGeneric(_ type: String) -> Bool { declaration(of: type)?.classes.contains { $0.name == type && $0.isGeneric } == true }
+                /// Whether the class or a class along its chain is generic (called after isTestCase, which has shown that
+                /// the chain ends).
+                func genericInChain(_ type: String) -> Bool {
+                    guard let declared = declaration(of: type)?.classes.first(where: { $0.name == type }) else { return false }
+                    guard !declared.isGeneric else { return true }
+                    return superclass(of: declared).map(genericInChain) ?? false
+                }
                 func runsTests(_ type: String) -> Bool {
                     holdsTests(type) && !isGeneric(type)
                 }
@@ -330,7 +339,7 @@ public struct ImpactMap: Codable, Sendable, Equatable {
                 // runs them (the one declaration of the name may be of another target, as a type of a dependency may be
                 // what the file extends)
                 let selectedHere = conditional(file) ? [] : Set(declarations.types.keys.filter { type in
-                    declarations.declaredTypes.contains(type) ? runsTests(type) : declarations.xctestTypes.contains(type) && isTestCase(type, visiting: []) && !isGeneric(type)
+                    declarations.declaredTypes.contains(type) ? runsTests(type) : declarations.xctestTypes.contains(type) && isTestCase(type, visiting: []) && !genericInChain(type)
                 })
                 func offered(_ entries: [String]) -> [String] {
                     entries.filter { entry in
@@ -447,6 +456,7 @@ public struct ImpactMap: Codable, Sendable, Equatable {
         result.testTypes = Set(declarations.testTypes.map(plain))
         result.swiftTestingTypes = Set(declarations.swiftTestingTypes.map(plain))
         result.xctestTypes = Set(declarations.xctestTypes.map(plain))
+        result.xctestDeclaredTypes = Set(declarations.xctestDeclaredTypes.map(plain))
         result.declaredTypes = Set(declarations.declaredTypes.map(plain))
         result.nestedTypes = Set(declarations.nestedTypes.map(plain))
         result.protocols = Set(declarations.protocols.map(plain))

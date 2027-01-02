@@ -1036,6 +1036,26 @@ struct LimitsAndReportingTests {
                                           "AppTests/Changed.swift": "import XCTest\nextension ContractTests { func testMore() {}\n static func sample() -> Int { 1 } }\nfinal class IntContractTests: ContractTests<Int> { static func make() -> Int { 1 } }"]) { _, new in new }
         #expect(map.selection(changed: ["AppTests/Changed.swift"], source: { genericBase[$0] }, testTargets: ["AppTests"], testFiles: Array(genericBase.keys), declaredOnceInTree: { _ in true })
                 .reasonsEnd(with: "AppTests/Changed.swift declares extension ContractTests besides its suites, which other files can use: a suite that is not selected may use it"))
+        // Objective-C does not see a method of an extension of a subclass of a generic class: XCTest does not run it
+        let contract = ["AppTests/Contract.swift": "import XCTest\nclass ContractTests<T>: XCTestCase { func check(_ v: T) {} }",
+                        "AppTests/IntTests.swift": "import XCTest\nfinal class IntContractTests: ContractTests<Int> {}"]
+        let viaExtension = contract.merging(["AppTests/Changed.swift": "import XCTest\nextension IntContractTests { func testRoundTrip() {}\n static func make() -> Int { 1 } }"]) { _, new in new }
+        #expect(map.selection(changed: ["AppTests/Changed.swift"], source: { viaExtension[$0] }, testTargets: ["AppTests"], testFiles: Array(viaExtension.keys), declaredOnceInTree: { _ in true })
+                .reasonsEnd(with: "AppTests/Changed.swift declares extension IntContractTests besides its suites, which other files can use: a suite that is not selected may use it"))
+        let inBody = contract.merging(["AppTests/IntTests.swift": "import XCTest\nfinal class IntContractTests: ContractTests<Int> { func testRoundTrip() {}\n static func make() -> Int { 1 } }",
+                                       "AppTests/Other.swift": "import XCTest\nextension IntContractTests { func testMore() {} }"]) { _, new in new }
+        #expect(map.selection(changed: ["AppTests/IntTests.swift"], source: { inBody[$0] }, testTargets: ["AppTests"], testFiles: Array(inBody.keys), declaredOnceInTree: { _ in true })
+                == .suites(["AppTests/IntContractTests"], newSuites: ["IntContractTests"]))
+        let onlyExtended = contract.merging(["AppTests/IntTests.swift": "import XCTest\nfinal class IntContractTests: ContractTests<Int> { static func make() -> Int { 1 } }\nextension IntContractTests { func testRoundTrip() {} }"]) { _, new in new }
+        #expect(map.selection(changed: ["AppTests/IntTests.swift"], source: { onlyExtended[$0] }, testTargets: ["AppTests"], testFiles: Array(onlyExtended.keys), declaredOnceInTree: { _ in true })
+                .reasonsEnd(with: "AppTests/IntTests.swift declares IntContractTests.make besides its suites, which other files can use: a suite that is not selected may use it"))
+        let escapedGeneric = contract.merging(["AppTests/IntTests.swift": "import XCTest\nfinal class `IntContractTests`: ContractTests<Int> { func testRoundTrip() {}\n static func make() -> Int { 1 } }"]) { _, new in new }
+        #expect(map.selection(changed: ["AppTests/IntTests.swift"], source: { escapedGeneric[$0] }, testTargets: ["AppTests"], testFiles: Array(escapedGeneric.keys), declaredOnceInTree: { _ in true })
+                == .suites(["AppTests/IntContractTests"], newSuites: ["IntContractTests"]))
+        // Without a generic class, methods of an extension count
+        let extended = common.merging(["AppTests/Changed.swift": "import XCTest\nfinal class MoreTests: XCTestCase { static func make() -> Int { 1 } }\nextension MoreTests { func testA() {} }"]) { _, new in new }
+        #expect(map.selection(changed: ["AppTests/Changed.swift"], source: { extended[$0] }, testTargets: ["AppTests"], testFiles: Array(extended.keys), declaredOnceInTree: { _ in true })
+                == .suites(["AppTests/MoreTests"], newSuites: ["MoreTests"]))
         // Names in backticks are the plain names
         let escaped = common.merging(["AppTests/Changed.swift": "import XCTest\nextension `BaseTests` { func testMore() {}\n static func make() -> Int { 1 } }"]) { _, new in new }
         #expect(map.selection(changed: ["AppTests/Changed.swift"], source: { escaped[$0] }, testTargets: ["AppTests"], testFiles: Array(escaped.keys), declaredOnceInTree: { _ in true })

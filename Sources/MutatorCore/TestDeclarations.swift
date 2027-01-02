@@ -74,6 +74,9 @@ public struct TestDeclarations: Sendable, Equatable {
     /// Types with a method that XCTest runs if the type is a test case: an instance method named test… without
     /// parameters (`testTypes` also has types with a static method or one with parameters named so, which it never runs).
     public var xctestTypes: Set<String> = []
+    /// The types of `xctestTypes` with such a method in their declaration, not only in an extension (Objective-C does
+    /// not see a method of an extension of a generic class or of a subclass of one, so XCTest does not run it).
+    public var xctestDeclaredTypes: Set<String> = []
     /// Types declared (not only extended) in the file, at any nesting level.
     public var declaredTypes: Set<String> = []
     /// Protocols declared at file level.
@@ -169,8 +172,9 @@ public struct TestDeclarations: Sendable, Equatable {
                 if isTest || (classDepth > 0 && node.name.text.hasPrefix("test")), let type = typeStack.last { result.testTypes.insert(type) }
                 if isTest, let type = typeStack.last { result.swiftTestingTypes.insert(type) }
                 // (a member of the type, not a function inside a body)
-                if TestDeclarations.isXCTestMethod(node), node.parent?.parent?.parent?.is(MemberBlockSyntax.self) == true, let type = typeStack.last {
+                if TestDeclarations.isXCTestMethod(node), let block = node.parent?.parent?.parent, block.is(MemberBlockSyntax.self), let type = typeStack.last {
                     result.xctestTypes.insert(type)
+                    if block.parent?.is(ExtensionDeclSyntax.self) == false { result.xctestDeclaredTypes.insert(type) }
                 }
                 return .visitChildren
             }
