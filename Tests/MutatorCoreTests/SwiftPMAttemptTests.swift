@@ -250,6 +250,14 @@ struct SwiftPMAttemptTests {
         #expect(SwiftPMResults.withoutCrashLinesOfPassedTests(attempt, cases: [], testingModules: []).contains(line))
     }
 
+    /// The lines read for crashes are the log's own lines, empty ones included, less the crash lines that it drops: a
+    /// log without such a line comes back as it is.
+    @Test func aLogWithoutCrashLinesIsReadForCrashesAsItIs() {
+        let log = "[1/2] Testing A.B/test1\n\nTest Case '-[A.B test1]' passed (0.001 seconds).\n\n"
+        let attempt = SwiftPMAttempt(log: log, xctest: nil, testing: nil)
+        #expect(SwiftPMResults.withoutCrashLinesOfPassedTests(attempt, cases: [], testingModules: []) == log)
+    }
+
     /// The line that an attempt adds to its log starts a line of its own, and an empty log gets no empty line first.
     @Test func theLineAddedToTheLogStartsALineOfItsOwn() throws {
         for (text, expected) in [("", "L\n"), ("a", "a\nL\n"), ("a\n", "a\nL\n")] {
